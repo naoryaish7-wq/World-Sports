@@ -197,6 +197,16 @@ function safeAddSourceFile(xcodeProject, filePathInIos, targetUuid, groupUuid) {
   } catch (_) {}
 }
 
+function safeAddBuildPhase(xcodeProject, files, buildPhaseType, comment, targetUuid, subfolderPath) {
+  try {
+    if (subfolderPath) {
+      xcodeProject.addBuildPhase(files, buildPhaseType, comment, targetUuid, 'app_extension', subfolderPath);
+    } else {
+      xcodeProject.addBuildPhase(files, buildPhaseType, comment, targetUuid);
+    }
+  } catch (_) {}
+}
+
 function readTeamFromEasJson(projectRoot) {
   try {
     const easPath = path.join(projectRoot, 'eas.json');
@@ -248,6 +258,8 @@ function getTargetConfigKeys(xcodeProject, targetName) {
 }
 
 function applyWidgetBuildSettings(settings, { deploymentTarget, targetName, widgetBundleId, teamId }) {
+  settings.SDKROOT = 'iphoneos';
+  settings.ARCHS = 'arm64';
   settings.IPHONEOS_DEPLOYMENT_TARGET = deploymentTarget;
   settings.SWIFT_VERSION = '5.0';
   settings.INFOPLIST_FILE = `${targetName}/Info.plist`;
@@ -257,6 +269,7 @@ function applyWidgetBuildSettings(settings, { deploymentTarget, targetName, widg
   settings.APPLICATION_EXTENSION_API_ONLY = 'YES';
   settings.PRODUCT_NAME = `"$(TARGET_NAME)"`;
   settings.PRODUCT_BUNDLE_IDENTIFIER = `"${widgetBundleId}"`;
+  settings.LD_RUNPATH_SEARCH_PATHS = '"$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"';
   settings.CODE_SIGN_STYLE = 'Manual';
   settings.DEVELOPMENT_TEAM = teamId;
 }
@@ -268,7 +281,7 @@ function withWidgetXcodeConfiguration(config) {
     const targetName = WIDGET_NAME;
     const mainBundleId = mod.ios?.bundleIdentifier || DEFAULT_MAIN_BUNDLE_ID;
     const widgetBundleId = `${mainBundleId}.${WIDGET_BUNDLE_SUFFIX}`;
-    const deploymentTarget = mod.ios?.deploymentTarget || '16.0';
+    const deploymentTarget = mod.ios?.deploymentTarget || '16.4';
     const mainGroupKey = xcodeProject.getFirstProject().firstProject.mainGroup;
     const mainTargetUuid = xcodeProject.getFirstTarget()?.uuid;
 
@@ -299,9 +312,9 @@ function withWidgetXcodeConfiguration(config) {
       );
 
       if (target?.uuid) {
-        xcodeProject.addBuildPhase([], 'PBXFrameworksBuildPhase', 'Frameworks', target.uuid, 'app_extension', targetName);
-        xcodeProject.addBuildPhase([], 'PBXResourcesBuildPhase', 'Resources', target.uuid, 'app_extension', targetName);
-        xcodeProject.addBuildPhase([], 'PBXSourcesBuildPhase', 'Sources', target.uuid, 'app_extension', targetName);
+        safeAddBuildPhase(xcodeProject, [], 'PBXFrameworksBuildPhase', 'Frameworks', target.uuid);
+        safeAddBuildPhase(xcodeProject, [], 'PBXResourcesBuildPhase', 'Resources', target.uuid);
+        safeAddBuildPhase(xcodeProject, [], 'PBXSourcesBuildPhase', 'Sources', target.uuid);
 
         safeAddSourceFile(
           xcodeProject,
@@ -312,6 +325,14 @@ function withWidgetXcodeConfiguration(config) {
 
         if (mainTargetUuid) {
           xcodeProject.addTargetDependency(mainTargetUuid, [target.uuid]);
+          safeAddBuildPhase(
+            xcodeProject,
+            [`${targetName}.appex`],
+            'PBXCopyFilesBuildPhase',
+            'Embed Foundation Extensions',
+            mainTargetUuid,
+            '$(BUILT_PRODUCTS_DIR)'
+          );
         }
       }
     }
