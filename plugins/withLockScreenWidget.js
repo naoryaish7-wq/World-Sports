@@ -193,22 +193,35 @@ function safeAddSourceFile(xcodeProject, filePathInIos, targetUuid, groupUuid) {
     } else {
       xcodeProject.addSourceFile(filePathInIos, {}, groupUuid);
     }
-  } catch (_) {
-    // מונע קריסה אם הקובץ כבר קיים ב-target
-  }
+  } catch (_) {}
 }
 
-function findMainDevelopmentTeam(configurations, mainBundleId) {
+function readTeamFromEasJson(projectRoot) {
+  try {
+    const easPath = path.join(projectRoot, 'eas.json');
+    if (!fs.existsSync(easPath)) return null;
+    const raw = JSON.parse(fs.readFileSync(easPath, 'utf8'));
+    const buildProfiles = raw?.build || {};
+    for (const profileName of Object.keys(buildProfiles)) {
+      const iosCfg = buildProfiles[profileName]?.ios;
+      if (iosCfg?.appleTeamId) return iosCfg.appleTeamId;
+    }
+  } catch (_) {}
+  return null;
+}
+
+function findMainDevelopmentTeam(configurations, mainBundleId, projectRoot) {
   let detectedTeam = null;
   Object.keys(configurations).forEach((key) => {
     const item = configurations[key];
     if (!item || !item.buildSettings) return;
     const bundleId = String(item.buildSettings.PRODUCT_BUNDLE_IDENTIFIER || '').replace(/^"|"$/g, '');
     if (bundleId === mainBundleId && item.buildSettings.DEVELOPMENT_TEAM) {
-      detectedTeam = item.buildSettings.DEVELOPMENT_TEAM;
+      detectedTeam = String(item.buildSettings.DEVELOPMENT_TEAM).replace(/^"|"$/g, '');
     }
   });
-  return detectedTeam;
+  if (detectedTeam) return detectedTeam;
+  return readTeamFromEasJson(projectRoot);
 }
 
 function withWidgetXcodeConfiguration(config) {
@@ -229,7 +242,7 @@ function withWidgetXcodeConfiguration(config) {
 
     const bridgingHeaderRelPath = ensureBridgingHeader(mod.modRequest.platformProjectRoot, appName);
     const configurations = xcodeProject.pbxXCBuildConfigurationSection();
-    const mainTeam = findMainDevelopmentTeam(configurations, mainBundleId);
+    const mainTeam = findMainDevelopmentTeam(configurations, mainBundleId, mod.modRequest.projectRoot);
 
     Object.keys(configurations).forEach((key) => {
       const item = configurations[key];
