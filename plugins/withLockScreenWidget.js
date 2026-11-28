@@ -197,13 +197,9 @@ function safeAddSourceFile(xcodeProject, filePathInIos, targetUuid, groupUuid) {
   } catch (_) {}
 }
 
-function safeAddBuildPhase(xcodeProject, files, buildPhaseType, comment, targetUuid, subfolderPath) {
+function safeAddBuildPhase(xcodeProject, files, buildPhaseType, comment, targetUuid) {
   try {
-    if (subfolderPath) {
-      xcodeProject.addBuildPhase(files, buildPhaseType, comment, targetUuid, 'app_extension', subfolderPath);
-    } else {
-      xcodeProject.addBuildPhase(files, buildPhaseType, comment, targetUuid);
-    }
+    xcodeProject.addBuildPhase(files, buildPhaseType, comment, targetUuid);
   } catch (_) {}
 }
 
@@ -325,14 +321,6 @@ function withWidgetXcodeConfiguration(config) {
 
         if (mainTargetUuid) {
           xcodeProject.addTargetDependency(mainTargetUuid, [target.uuid]);
-          safeAddBuildPhase(
-            xcodeProject,
-            [`${targetName}.appex`],
-            'PBXCopyFilesBuildPhase',
-            'Embed Foundation Extensions',
-            mainTargetUuid,
-            '$(BUILT_PRODUCTS_DIR)'
-          );
         }
       }
     }
