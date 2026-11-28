@@ -10,6 +10,7 @@ const APP_GROUP_ID = 'group.com.naor823.WorldSports';
 const WIDGET_NAME = 'WorldSportsLockWidget';
 const WIDGET_BUNDLE_SUFFIX = 'LockWidget';
 const DEFAULT_MAIN_BUNDLE_ID = 'com.naor823.WorldSports';
+const DEFAULT_TEAM_ID = 'YZW4P92V77';
 
 function ensureDir(dirPath) {
   fs.mkdirSync(dirPath, { recursive: true });
@@ -210,7 +211,7 @@ function readTeamFromEasJson(projectRoot) {
   return null;
 }
 
-function findMainDevelopmentTeam(configurations, mainBundleId, projectRoot) {
+function findTeamId(configurations, mainBundleId, projectRoot) {
   let detectedTeam = null;
   Object.keys(configurations).forEach((key) => {
     const item = configurations[key];
@@ -220,8 +221,44 @@ function findMainDevelopmentTeam(configurations, mainBundleId, projectRoot) {
       detectedTeam = String(item.buildSettings.DEVELOPMENT_TEAM).replace(/^"|"$/g, '');
     }
   });
-  if (detectedTeam) return detectedTeam;
-  return readTeamFromEasJson(projectRoot);
+  return detectedTeam || readTeamFromEasJson(projectRoot) || DEFAULT_TEAM_ID;
+}
+
+function getTargetConfigKeys(xcodeProject, targetName) {
+  const keys = new Set();
+  const nativeTargets = xcodeProject.pbxNativeTargetSection();
+  const configLists = xcodeProject.pbxXCConfigurationList();
+
+  Object.keys(nativeTargets).forEach((targetKey) => {
+    const targetObj = nativeTargets[targetKey];
+    if (!targetObj || typeof targetObj !== 'object') return;
+    const cleanName = String(targetObj.name || '').replace(/^"|"$/g, '');
+    if (cleanName === targetName && targetObj.buildConfigurationList) {
+      const configList = configLists[targetObj.buildConfigurationList];
+      const buildConfigs = configList?.buildConfigurations || [];
+      buildConfigs.forEach((cfgEntry) => {
+        if (cfgEntry?.value) {
+          keys.add(cfgEntry.value);
+        }
+      });
+    }
+  });
+
+  return keys;
+}
+
+function applyWidgetBuildSettings(settings, { deploymentTarget, targetName, widgetBundleId, teamId }) {
+  settings.IPHONEOS_DEPLOYMENT_TARGET = deploymentTarget;
+  settings.SWIFT_VERSION = '5.0';
+  settings.INFOPLIST_FILE = `${targetName}/Info.plist`;
+  settings.CODE_SIGN_ENTITLEMENTS = `${targetName}/${targetName}.entitlements`;
+  settings.TARGETED_DEVICE_FAMILY = '"1"';
+  settings.SKIP_INSTALL = 'YES';
+  settings.APPLICATION_EXTENSION_API_ONLY = 'YES';
+  settings.PRODUCT_NAME = `"$(TARGET_NAME)"`;
+  settings.PRODUCT_BUNDLE_IDENTIFIER = `"${widgetBundleId}"`;
+  settings.CODE_SIGN_STYLE = 'Automatic';
+  settings.DEVELOPMENT_TEAM = teamId;
 }
 
 function withWidgetXcodeConfiguration(config) {
@@ -241,8 +278,47 @@ function withWidgetXcodeConfiguration(config) {
     safeAddSourceFile(xcodeProject, `${appName}/LockWidgetBridge.m`, mainTargetUuid, appGroupUuid);
 
     const bridgingHeaderRelPath = ensureBridgingHeader(mod.modRequest.platformProjectRoot, appName);
+
+    if (!xcodeProject.pbxTargetByName(targetName)) {
+      const widgetGroup = xcodeProject.addPbxGroup(
+        [
+          `${targetName}/${targetName}.swift`,
+          `${targetName}/Info.plist`,
+          `${targetName}/${targetName}.entitlements`,
+        ],
+        targetName,
+        targetName
+      );
+      xcodeProject.addToPbxGroup(widgetGroup.uuid, mainGroupKey);
+
+      const target = xcodeProject.addTarget(
+        targetName,
+        'app_extension',
+        targetName,
+        widgetBundleId
+      );
+
+      if (target?.uuid) {
+        xcodeProject.addBuildPhase([], 'PBXFrameworksBuildPhase', 'Frameworks', target.uuid, 'app_extension', targetName);
+        xcodeProject.addBuildPhase([], 'PBXResourcesBuildPhase', 'Resources', target.uuid, 'app_extension', targetName);
+        xcodeProject.addBuildPhase([], 'PBXSourcesBuildPhase', 'Sources', target.uuid, 'app_extension', targetName);
+
+        safeAddSourceFile(
+          xcodeProject,
+          `${targetName}/${targetName}.swift`,
+          target.uuid,
+          widgetGroup.uuid
+        );
+
+        if (mainTargetUuid) {
+          xcodeProject.addTargetDependency(mainTargetUuid, [target.uuid]);
+        }
+      }
+    }
+
     const configurations = xcodeProject.pbxXCBuildConfigurationSection();
-    const mainTeam = findMainDevelopmentTeam(configurations, mainBundleId, mod.modRequest.projectRoot);
+    const teamId = findTeamId(configurations, mainBundleId, mod.modRequest.projectRoot);
+    const widgetConfigKeys = getTargetConfigKeys(xcodeProject, targetName);
 
     Object.keys(configurations).forEach((key) => {
       const item = configurations[key];
@@ -254,60 +330,15 @@ function withWidgetXcodeConfiguration(config) {
         item.buildSettings.SWIFT_VERSION = item.buildSettings.SWIFT_VERSION || '5.0';
       }
 
-      if (bundleId === widgetBundleId) {
-        item.buildSettings.IPHONEOS_DEPLOYMENT_TARGET = deploymentTarget;
-        item.buildSettings.SWIFT_VERSION = '5.0';
-        item.buildSettings.INFOPLIST_FILE = `${targetName}/Info.plist`;
-        item.buildSettings.CODE_SIGN_ENTITLEMENTS = `${targetName}/${targetName}.entitlements`;
-        item.buildSettings.TARGETED_DEVICE_FAMILY = '"1"';
-        item.buildSettings.SKIP_INSTALL = 'YES';
-        item.buildSettings.APPLICATION_EXTENSION_API_ONLY = 'YES';
-        item.buildSettings.PRODUCT_NAME = `"$(TARGET_NAME)"`;
-        item.buildSettings.CODE_SIGN_STYLE = 'Automatic';
-        if (mainTeam) {
-          item.buildSettings.DEVELOPMENT_TEAM = mainTeam;
-        }
+      if (widgetConfigKeys.has(key) || bundleId === widgetBundleId) {
+        applyWidgetBuildSettings(item.buildSettings, {
+          deploymentTarget,
+          targetName,
+          widgetBundleId,
+          teamId,
+        });
       }
     });
-
-    if (xcodeProject.pbxTargetByName(targetName)) {
-      return mod;
-    }
-
-    const widgetGroup = xcodeProject.addPbxGroup(
-      [
-        `${targetName}/${targetName}.swift`,
-        `${targetName}/Info.plist`,
-        `${targetName}/${targetName}.entitlements`,
-      ],
-      targetName,
-      targetName
-    );
-    xcodeProject.addToPbxGroup(widgetGroup.uuid, mainGroupKey);
-
-    const target = xcodeProject.addTarget(
-      targetName,
-      'app_extension',
-      targetName,
-      widgetBundleId
-    );
-
-    if (target?.uuid) {
-      xcodeProject.addBuildPhase([], 'PBXFrameworksBuildPhase', 'Frameworks', target.uuid, 'app_extension', targetName);
-      xcodeProject.addBuildPhase([], 'PBXResourcesBuildPhase', 'Resources', target.uuid, 'app_extension', targetName);
-      xcodeProject.addBuildPhase([], 'PBXSourcesBuildPhase', 'Sources', target.uuid, 'app_extension', targetName);
-
-      safeAddSourceFile(
-        xcodeProject,
-        `${targetName}/${targetName}.swift`,
-        target.uuid,
-        widgetGroup.uuid
-      );
-
-      if (mainTargetUuid) {
-        xcodeProject.addTargetDependency(mainTargetUuid, [target.uuid]);
-      }
-    }
 
     return mod;
   });
