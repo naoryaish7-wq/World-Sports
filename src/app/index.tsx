@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { StyleSheet, Text, View, TextInput, TouchableOpacity, ScrollView, Alert, KeyboardAvoidingView, Platform, Modal, FlatList, Dimensions, ActivityIndicator } from 'react-native';
+import { StyleSheet, Text, View, TextInput, TouchableOpacity, ScrollView, Alert, KeyboardAvoidingView, Platform, Modal, FlatList, Dimensions, ActivityIndicator, Image } from 'react-native';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { sendEmailVerification, signOut, GoogleAuthProvider, signInWithCredential } from 'firebase/auth';
 import { db, auth } from '../firebase';
@@ -277,9 +277,16 @@ export default function LoginScreen() {
 
         <View style={styles.heroSection}>
           <View style={styles.badgeIconBox}>
-            <Ionicons name="trophy" size={32} color="#EAB308" />
+            <Image
+              source={require('../../assets/notification-icon.png')}
+              style={styles.logoImage}
+              resizeMode="cover"
+            />
           </View>
-          <Text style={styles.title}>WORLD SPORTS</Text>
+          <Text style={styles.title}>
+            <Text style={styles.titleWhite}>World </Text>
+            <Text style={styles.titleYellow}>Sports</Text>
+          </Text>
           <Text style={styles.subtitle}>
             {isLoginMode ? 'Welcome back, champion! Ready to dominate?' : 'Join the global community of elite athletes'}
           </Text>
@@ -462,8 +469,11 @@ const styles = StyleSheet.create({
   scrollContent: { padding: 20, paddingTop: 60, paddingBottom: 40 },
 
   heroSection: { alignItems: 'center', marginBottom: 25 },
-  badgeIconBox: { width: 64, height: 64, borderRadius: 32, backgroundColor: '#18181B', borderWidth: 1, borderColor: '#27272A', justifyContent: 'center', alignItems: 'center', marginBottom: 12, shadowColor: '#EAB308', shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.2, shadowRadius: 10, elevation: 5 },
-  title: { fontSize: 24, fontWeight: '900', color: '#FAFAFA', fontStyle: 'italic', letterSpacing: 1 },
+  badgeIconBox: { width: 72, height: 72, borderRadius: 20, backgroundColor: '#18181B', borderWidth: 1.5, borderColor: '#EAB308', justifyContent: 'center', alignItems: 'center', overflow: 'hidden', marginBottom: 12, shadowColor: '#EAB308', shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.2, shadowRadius: 10, elevation: 5 },
+  logoImage: { width: '100%', height: '100%' },
+  title: { fontSize: 30, fontWeight: '900', fontStyle: 'italic', letterSpacing: 0.5, textAlign: 'center' },
+  titleWhite: { color: '#FAFAFA' },
+  titleYellow: { color: '#EAB308' },
   subtitle: { fontSize: 13, color: '#A1A1AA', textAlign: 'center', marginTop: 6, paddingHorizontal: 20 },
 
   modeSwitchRow: { flexDirection: 'row', backgroundColor: '#121215', borderRadius: 14, padding: 4, borderWidth: 1, borderColor: '#27272A', marginBottom: 20 },

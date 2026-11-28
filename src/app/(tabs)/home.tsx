@@ -4,7 +4,6 @@ import { StyleSheet, Text, View, ScrollView, FlatList, Image, TouchableOpacity, 
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
 import * as ImagePicker from 'expo-image-picker';
-import { uploadAsync, FileSystemUploadType } from 'expo-file-system/legacy';
 import { doc, onSnapshot, collection, addDoc, updateDoc, deleteDoc, serverTimestamp, query, orderBy, limit, getDoc, arrayUnion, arrayRemove } from 'firebase/firestore';
 import { db } from '../../firebase';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -468,26 +467,29 @@ export default function HomeScreen() {
       const resourceType = mediaType === 'video' ? 'video' : 'image';
       const uploadUrl = `https://api.cloudinary.com/v1_1/${CLOUD_NAME}/${resourceType}/upload`;
 
-      const response = await uploadAsync(uploadUrl, localUri, {
-        httpMethod: 'POST',
-        uploadType: FileSystemUploadType.MULTIPART,
-        fieldName: 'file',
-        parameters: {
-          upload_preset: UPLOAD_PRESET,
-          folder: `world_sports/${folder}`,
-        },
+      const fileResponse = await fetch(localUri);
+      const fileBlob = await fileResponse.blob();
+
+      const formData = new FormData();
+      formData.append(
+        'file',
+        fileBlob,
+        mediaType === 'video' ? `upload_${Date.now()}.mp4` : `upload_${Date.now()}.jpg`
+      );
+      formData.append('upload_preset', UPLOAD_PRESET);
+      formData.append('folder', `world_sports/${folder}`);
+
+      const res = await fetch(uploadUrl, {
+        method: 'POST',
+        body: formData,
       });
 
-      if (response.status < 200 || response.status >= 300) {
-        throw new Error(`Cloudinary upload failed (${response.status}): ${response.body}`);
+      const data = await res.json();
+      if (!res.ok || !data.secure_url) {
+        throw new Error(data?.error?.message || `Cloudinary upload failed (${res.status})`);
       }
 
-      const parsed = response.body ? JSON.parse(response.body) : {};
-      if (!parsed.secure_url) {
-        throw new Error('Missing secure_url in Cloudinary response');
-      }
-
-      return parsed.secure_url;
+      return data.secure_url;
     },
     []
   );
@@ -722,7 +724,7 @@ export default function HomeScreen() {
                 message: msg,
                 createdAt: serverTimestamp()
               });
-              await sendExpoPushNotification(currentUserId, 'World Sports ⚽', msg);
+              await sendExpoPushNotification(currentUserId, 'World Sports ', msg);
             } catch (e) {
               console.error('Error adding post notification:', e);
             }
@@ -1184,7 +1186,7 @@ export default function HomeScreen() {
         status: 'accepted',
         createdAt: serverTimestamp()
       });
-      await sendExpoPushNotification(requesterUid, 'World Sports ⚽', acceptMsg);
+      await sendExpoPushNotification(requesterUid, 'World Sports ', acceptMsg);
 
       Alert.alert('Success', 'Follow request approved! 🎉');
     } catch (error) {
@@ -1276,7 +1278,7 @@ export default function HomeScreen() {
           status: 'pending',
           createdAt: serverTimestamp()
         });
-        await sendExpoPushNotification(targetProfileUser.uid, 'World Sports ⚽', reqMsg);
+        await sendExpoPushNotification(targetProfileUser.uid, 'World Sports ', reqMsg);
 
         setTargetProfileUser({
           ...targetProfileUser,
@@ -1300,7 +1302,7 @@ export default function HomeScreen() {
           status: 'accepted',
           createdAt: serverTimestamp()
         });
-        await sendExpoPushNotification(targetProfileUser.uid, 'World Sports ⚽', followMsg);
+        await sendExpoPushNotification(targetProfileUser.uid, 'World Sports ', followMsg);
       }
     } catch (error) {
       console.error('Error updating follow status / sending follow request notification:', error);
@@ -1447,7 +1449,7 @@ export default function HomeScreen() {
           createdAt: serverTimestamp(),
           status: 'unread'
         });
-        await sendExpoPushNotification(post.userId, 'World Sports ⚽', likeMsg);
+        await sendExpoPushNotification(post.userId, 'World Sports ', likeMsg);
       }
 
       if (selectedPostModal && selectedPostModal.id === postId) {
@@ -1496,7 +1498,7 @@ export default function HomeScreen() {
           createdAt: serverTimestamp(),
           status: 'unread'
         });
-        await sendExpoPushNotification(story.userUid, 'World Sports ⚽', storyLikeMsg);
+        await sendExpoPushNotification(story.userUid, 'World Sports ', storyLikeMsg);
       }
     } catch (e) {
       console.error('Error toggling story like:', e);
@@ -1534,7 +1536,7 @@ export default function HomeScreen() {
             createdAt: serverTimestamp(),
             status: 'unread'
           });
-          await sendExpoPushNotification(story.userUid, 'World Sports ⚽', replyMsg);
+          await sendExpoPushNotification(story.userUid, 'World Sports ', replyMsg);
         }
 
         setStories(prevStories => prevStories.map(st => st.id === storyId ? { ...st, storyComments: updatedStoryComments } : st));
@@ -1593,7 +1595,7 @@ export default function HomeScreen() {
       mediaTypes: ['images', 'videos'],
       allowsEditing: true,
       aspect: [9, 16],
-      quality: 0.8,
+      quality: 0.5,
     });
 
     if (!result.canceled && result.assets && result.assets.length > 0) {
@@ -1647,10 +1649,13 @@ export default function HomeScreen() {
       setStoryModalVisible(false);
       setSelectedStoryUri(null);
       setStoryCaption('');
-      Alert.alert('Success', 'Story published and saved for 24 hours! 📸');
-    } catch (e) {
+
+      setTimeout(() => {
+        Alert.alert('Success', 'Story published and saved for 24 hours! 📸');
+      }, 400);
+    } catch (e: any) {
       console.error('Error publishing story:', e);
-      Alert.alert('Error', 'Could not upload or publish story. Check your connection and Storage permissions.');
+      Alert.alert('Upload Error', e?.message || 'Could not upload or publish story.');
     } finally {
       setIsUploadingMedia(false);
     }
@@ -1703,7 +1708,7 @@ export default function HomeScreen() {
 
     try {
       setIsUploadingMedia(true);
-      const savedEmail = await AsyncStorage.getItem('@saved_user_email') || '';
+      const savedEmail = (await AsyncStorage.getItem('@saved_user_email')) || '';
       const uploadedImageUrl = newPostImage
         ? await uploadMediaToStorage(newPostImage, 'posts', newPostMediaType)
         : '';
@@ -1729,10 +1734,13 @@ export default function HomeScreen() {
       setNewPostMediaType('image');
       setSelectedPostSport('');
       setCreatePostVisible(false);
-      Alert.alert('Success', 'Post published successfully! 🚀');
-    } catch (e) {
+
+      setTimeout(() => {
+        Alert.alert('Success', 'Post published successfully! 🚀');
+      }, 400);
+    } catch (e: any) {
       console.error('Error creating post:', e);
-      Alert.alert('Error', 'Could not upload media or publish post. Check your connection and Storage permissions.');
+      Alert.alert('Upload Error', e?.message || 'Could not upload media or publish post.');
     } finally {
       setIsUploadingMedia(false);
     }
@@ -1742,7 +1750,7 @@ export default function HomeScreen() {
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images', 'videos'],
       allowsEditing: true,
-      quality: 0.8,
+      quality: 0.5,
     });
     if (!result.canceled && result.assets && result.assets.length > 0) {
       const asset = result.assets[0];
@@ -1791,7 +1799,7 @@ export default function HomeScreen() {
           createdAt: serverTimestamp(),
           status: 'unread'
         });
-        await sendExpoPushNotification(post.userId, 'World Sports ⚽', commentMsg);
+        await sendExpoPushNotification(post.userId, 'World Sports ', commentMsg);
       }
 
       if (isModal) {
