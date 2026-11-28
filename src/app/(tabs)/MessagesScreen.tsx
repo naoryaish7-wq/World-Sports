@@ -18,6 +18,7 @@ import {
   Dimensions,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Location from 'expo-location';
 import * as ImagePicker from 'expo-image-picker';
 import { VideoView, useVideoPlayer } from 'expo-video';
@@ -898,9 +899,16 @@ function SwipeableMessageBubble({
 }
 
 export default function MessagesScreen() {
+  const insets = useSafeAreaInsets();
+  const topSafePadding = Math.max(insets.top + 8, Platform.OS === 'ios' ? 48 : 24);
+  const roomTopSafePadding = Math.max(insets.top + 6, Platform.OS === 'ios' ? 46 : 18);
+
   const [isLightMode, setIsLightMode] = useState(false);
   const theme = useMemo(() => getMessagesTheme(isLightMode), [isLightMode]);
-  const styles = useMemo(() => createStyles(theme), [theme]);
+  const styles = useMemo(
+    () => createStyles(theme, topSafePadding, roomTopSafePadding),
+    [theme, topSafePadding, roomTopSafePadding]
+  );
 
   const [activeTab, setActiveTab] = useState<'personal' | 'groups' | 'leaderboard'>('personal');
   const [currentUserId, setCurrentUserId] = useState('');
@@ -930,6 +938,9 @@ export default function MessagesScreen() {
 
   const [activePersonalUser, setActivePersonalUser] = useState<UserProfile | null>(null);
   const [inRoomProfileUser, setInRoomProfileUser] = useState<UserProfile | null>(null);
+  const [inRoomFollowersListMode, setInRoomFollowersListMode] = useState<'followers' | 'following' | null>(null);
+  const [inRoomPostDetail, setInRoomPostDetail] = useState<UserPostSummary | null>(null);
+  const [inRoomCommentsPost, setInRoomCommentsPost] = useState<UserPostSummary | null>(null);
   const [inRoomLightboxMedia, setInRoomLightboxMedia] = useState<LightboxMedia | null>(null);
   const [personalMessages, setPersonalMessages] = useState<ChatMessage[]>([]);
   const [personalMessageInput, setPersonalMessageInput] = useState('');
@@ -990,6 +1001,7 @@ export default function MessagesScreen() {
   const [editMessageDraft, setEditMessageDraft] = useState('');
 
   const groupScrollRef = useRef<any>(null);
+  const overlayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const activeGroup = cityGroups.find(g => g.id === activeGroupId) || null;
   const settingsGroup = activeGroup;
@@ -1005,10 +1017,27 @@ export default function MessagesScreen() {
   const activePersonalConv =
     personalConversations.find(c => c.chatId === personalChatId) || null;
 
+  useEffect(() => {
+    return () => {
+      if (overlayTimerRef.current) {
+        clearTimeout(overlayTimerRef.current);
+      }
+    };
+  }, []);
+
   const closeAllChatRooms = useCallback(() => {
+    if (overlayTimerRef.current) {
+      clearTimeout(overlayTimerRef.current);
+      overlayTimerRef.current = null;
+    }
     setMessageActionSheet(null);
+    setEditingMessageTarget(null);
+    setEditMessageDraft('');
     setPersonalSettingsVisible(false);
     setInRoomProfileUser(null);
+    setInRoomFollowersListMode(null);
+    setInRoomPostDetail(null);
+    setInRoomCommentsPost(null);
     setInRoomLightboxMedia(null);
     setGroupSettingsModalVisible(false);
     setPendingPersonalMedia(null);
@@ -1500,6 +1529,11 @@ export default function MessagesScreen() {
       const cleanName = (fallbackName || '').trim().toLowerCase();
       if (!targetUid && !cleanName) return;
 
+      if (overlayTimerRef.current) {
+        clearTimeout(overlayTimerRef.current);
+        overlayTimerRef.current = null;
+      }
+
       const found =
         allUsers.find(
           u =>
@@ -1522,6 +1556,9 @@ export default function MessagesScreen() {
       setMessageActionSheet(null);
       setLightboxMedia(null);
       setInRoomLightboxMedia(null);
+      setInRoomPostDetail(null);
+      setInRoomCommentsPost(null);
+      setInRoomFollowersListMode(null);
       setPersonalSettingsVisible(false);
       setGroupSettingsModalVisible(false);
       setPendingPersonalMedia(null);
@@ -1541,25 +1578,71 @@ export default function MessagesScreen() {
 
   const handleOpenMediaLightbox = useCallback(
     (media: LightboxMedia) => {
+      if (!media?.uri) return;
+
+      if (overlayTimerRef.current) {
+        clearTimeout(overlayTimerRef.current);
+        overlayTimerRef.current = null;
+      }
+
       setMessageActionSheet(null);
-      setInRoomProfileUser(null);
+      setInRoomLightboxMedia(null);
+      setLightboxMedia(null);
 
       if (activePersonalUser || activeGroupId) {
-        setInRoomLightboxMedia(media);
+        setInRoomPostDetail(null);
+        setInRoomCommentsPost(null);
+        setInRoomFollowersListMode(null);
+        setInRoomProfileUser(null);
+
+        overlayTimerRef.current = setTimeout(() => {
+          setInRoomLightboxMedia(media);
+        }, 70);
         return;
       }
 
-      setLightboxMedia(media);
+      setSelectedPostModal(null);
+      setCommentsModalPost(null);
+      setTargetActiveModalList(null);
+      setProfileModalUser(null);
+
+      overlayTimerRef.current = setTimeout(() => {
+        setLightboxMedia(media);
+      }, 70);
     },
     [activePersonalUser, activeGroupId]
   );
 
+  const handleCloseInRoomLightbox = useCallback(() => {
+    if (overlayTimerRef.current) {
+      clearTimeout(overlayTimerRef.current);
+      overlayTimerRef.current = null;
+    }
+    setInRoomLightboxMedia(null);
+  }, []);
+
+  const handleCloseOuterLightbox = useCallback(() => {
+    if (overlayTimerRef.current) {
+      clearTimeout(overlayTimerRef.current);
+      overlayTimerRef.current = null;
+    }
+    setLightboxMedia(null);
+  }, []);
+
   const handleCloseProfileModal = useCallback(() => {
+    if (overlayTimerRef.current) {
+      clearTimeout(overlayTimerRef.current);
+      overlayTimerRef.current = null;
+    }
     setSelectedPostModal(null);
     setCommentsModalPost(null);
     setTargetActiveModalList(null);
     setProfileModalUser(null);
     setInRoomProfileUser(null);
+    setInRoomFollowersListMode(null);
+    setInRoomPostDetail(null);
+    setInRoomCommentsPost(null);
+    setInRoomLightboxMedia(null);
   }, []);
 
   const handleToggleFollowInProfileModal = async (targetUser: UserProfile) => {
@@ -1707,11 +1790,7 @@ export default function MessagesScreen() {
                 followers: arrayRemove(currentUserId),
                 pendingRequests: arrayRemove(currentUserId),
               });
-              setSelectedPostModal(null);
-              setCommentsModalPost(null);
-              setTargetActiveModalList(null);
-              setProfileModalUser(null);
-              setInRoomProfileUser(null);
+              handleCloseProfileModal();
               if (activePersonalUser?.uid === targetUser.uid) {
                 setActivePersonalUser(null);
                 setPersonalSettingsVisible(false);
@@ -1728,7 +1807,12 @@ export default function MessagesScreen() {
 
   const toggleProfilePostLike = async (postId: string) => {
     if (!currentUserId) return;
-    const post = allPosts.find(p => p.id === postId) || selectedPostModal || commentsModalPost;
+    const post =
+      allPosts.find(p => p.id === postId) ||
+      selectedPostModal ||
+      commentsModalPost ||
+      inRoomPostDetail ||
+      inRoomCommentsPost;
     if (!post) return;
     if (isBlockedBidirectional(post.userId, post.userName || post.authorName)) return;
 
@@ -1746,6 +1830,12 @@ export default function MessagesScreen() {
       }
       if (commentsModalPost?.id === postId) {
         setCommentsModalPost({ ...commentsModalPost, likesList: updatedLikes });
+      }
+      if (inRoomPostDetail?.id === postId) {
+        setInRoomPostDetail({ ...inRoomPostDetail, likesList: updatedLikes });
+      }
+      if (inRoomCommentsPost?.id === postId) {
+        setInRoomCommentsPost({ ...inRoomCommentsPost, likesList: updatedLikes });
       }
 
       if (!hasLiked && post.userId && post.userId !== currentUserId) {
@@ -1767,7 +1857,12 @@ export default function MessagesScreen() {
 
   const handleAddProfilePostComment = async (postId: string) => {
     if (!modalCommentInput.trim() || !currentUserId) return;
-    const post = allPosts.find(p => p.id === postId) || commentsModalPost || selectedPostModal;
+    const post =
+      allPosts.find(p => p.id === postId) ||
+      commentsModalPost ||
+      selectedPostModal ||
+      inRoomCommentsPost ||
+      inRoomPostDetail;
     if (!post) return;
     if (isBlockedBidirectional(post.userId, post.userName || post.authorName)) {
       Alert.alert('Blocked', 'You cannot comment on posts from this user because a block is active.');
@@ -1795,6 +1890,12 @@ export default function MessagesScreen() {
       }
       if (selectedPostModal?.id === postId) {
         setSelectedPostModal(prev => (prev ? { ...prev, comments: updatedComments } : null));
+      }
+      if (inRoomCommentsPost?.id === postId) {
+        setInRoomCommentsPost(prev => (prev ? { ...prev, comments: updatedComments } : null));
+      }
+      if (inRoomPostDetail?.id === postId) {
+        setInRoomPostDetail(prev => (prev ? { ...prev, comments: updatedComments } : null));
       }
 
       if (post.userId && post.userId !== currentUserId) {
@@ -2556,7 +2657,14 @@ export default function MessagesScreen() {
       Alert.alert('Unavailable', 'You cannot chat with this user.');
       return;
     }
+    if (overlayTimerRef.current) {
+      clearTimeout(overlayTimerRef.current);
+      overlayTimerRef.current = null;
+    }
     setInRoomProfileUser(null);
+    setInRoomFollowersListMode(null);
+    setInRoomPostDetail(null);
+    setInRoomCommentsPost(null);
     setInRoomLightboxMedia(null);
     setNewChatModalVisible(false);
     setNewChatSearch('');
@@ -3147,6 +3255,750 @@ export default function MessagesScreen() {
       )
     : [];
 
+  const renderDiscoverStylePostDetailBody = (
+    postItem: UserPostSummary,
+    isVideoPaused: boolean,
+    onSelectAuthor: (uid?: string, name?: string) => void,
+    onOpenComments: (postObj: UserPostSummary) => void
+  ) => {
+    const postOwner = allUsers.find(
+      u =>
+        u.uid === postItem.userId ||
+        u.name === postItem.userName ||
+        u.name === postItem.authorName
+    );
+    const resolved = resolvePostMedia(postItem);
+    const isVid = resolved.type === 'video';
+    const ownerDisplay =
+      getDisplayName(postOwner) || postItem.userName || postItem.authorName || 'Player';
+    const hasLiked = !!(currentUserId && postItem.likesList?.includes(currentUserId));
+
+    return (
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={{ paddingBottom: 30 }}
+        showsVerticalScrollIndicator={false}
+        nestedScrollEnabled={true}
+      >
+        <View style={styles.postDetailCard}>
+          <View style={styles.postDetailHeader}>
+            <TouchableOpacity
+              style={styles.postDetailAvatarBox}
+              onPress={() => onSelectAuthor(postItem.userId, ownerDisplay)}
+              activeOpacity={0.85}
+            >
+              {postOwner?.avatar || postItem.avatarUrl ? (
+                <Image
+                  source={{ uri: postOwner?.avatar || postItem.avatarUrl }}
+                  style={styles.avatarImg}
+                />
+              ) : (
+                <View style={styles.postDetailAvatarPlaceholder}>
+                  <Text style={styles.postDetailAvatarPlaceholderText}>
+                    {ownerDisplay[0]?.toUpperCase() || 'P'}
+                  </Text>
+                </View>
+              )}
+            </TouchableOpacity>
+
+            <View style={styles.postDetailUserInfo}>
+              <TouchableOpacity
+                onPress={() => onSelectAuthor(postItem.userId, ownerDisplay)}
+                activeOpacity={0.85}
+              >
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                  <Text style={styles.postDetailUserName}>{ownerDisplay}</Text>
+                  {postOwner?.isVip && (
+                    <Ionicons name="checkmark-circle" size={14} color="#EAB308" />
+                  )}
+                </View>
+              </TouchableOpacity>
+            </View>
+
+            {postItem.sport && (
+              <View style={styles.postSportBadge}>
+                <Text style={styles.postSportBadgeText}>{postItem.sport}</Text>
+              </View>
+            )}
+            <Text style={styles.postDetailTime}>{getTimeAgo(postItem.createdAt)}</Text>
+          </View>
+
+          <Text style={styles.postDetailBodyText}>
+            {postItem.caption || postItem.text}
+          </Text>
+
+          {resolved.uri ? (
+            <View style={styles.postDetailMediaBox}>
+              {isVid ? (
+                <PostVideoPlayer
+                  key={`discover_style_vid_${postItem.id}`}
+                  uri={resolved.uri}
+                  isPaused={isVideoPaused}
+                  style={styles.postDetailMediaContent}
+                />
+              ) : (
+                <TouchableOpacity
+                  activeOpacity={0.9}
+                  style={{ flex: 1 }}
+                  onPress={() =>
+                    handleOpenMediaLightbox({
+                      uri: resolved.uri!,
+                      type: 'image',
+                      caption: postItem.caption || postItem.text,
+                      senderName: ownerDisplay,
+                    })
+                  }
+                >
+                  <Image
+                    source={{ uri: resolved.uri }}
+                    style={styles.postDetailMediaContent}
+                  />
+                </TouchableOpacity>
+              )}
+            </View>
+          ) : null}
+
+          <View style={styles.postDetailActionsRow}>
+            <TouchableOpacity
+              style={styles.postActionBtn}
+              onPress={() => toggleProfilePostLike(postItem.id)}
+              activeOpacity={0.7}
+            >
+              <Ionicons
+                name={hasLiked ? 'heart' : 'heart-outline'}
+                size={20}
+                color={hasLiked ? '#EF4444' : theme.textMuted}
+              />
+              <Text
+                style={[
+                  styles.postActionText,
+                  hasLiked && {
+                    color: '#EF4444',
+                    fontWeight: 'bold',
+                  },
+                ]}
+              >
+                {postItem.likesList?.length || 0} Likes
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.postActionBtn}
+              onPress={() => onOpenComments(postItem)}
+              activeOpacity={0.7}
+            >
+              <Ionicons name="chatbubble-outline" size={18} color={theme.textMuted} />
+              <Text style={styles.postActionText}>
+                {postItem.comments?.length || 0} Comments
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </ScrollView>
+    );
+  };
+
+  const renderDiscoverStyleCommentsBody = (
+    postItem: UserPostSummary,
+    onSelectCommentAuthor: (uid?: string, name?: string) => void
+  ) => {
+    const liveCommentsPost = allPosts.find(p => p.id === postItem.id) || postItem;
+    const visibleComments = (liveCommentsPost.comments || []).filter(
+      c => !isBlockedBidirectional(c.userId, c.user)
+    );
+
+    return (
+      <View style={{ flex: 1, width: '100%' }}>
+        <ScrollView
+          style={{ flex: 1, marginVertical: 10 }}
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={{ paddingBottom: 15 }}
+          keyboardShouldPersistTaps="handled"
+        >
+          {visibleComments.length === 0 ? (
+            <Text
+              style={{
+                color: theme.textMuted,
+                textAlign: 'center',
+                marginVertical: 30,
+                fontSize: 13,
+              }}
+            >
+              No comments yet. Be the first to comment!
+            </Text>
+          ) : (
+            visibleComments.map(c => {
+              const commentTimeAgo = getTimeAgo(c.createdAt);
+              const commentUserObj = allUsers.find(
+                u => u.uid === c.userId || u.name === c.user
+              );
+              return (
+                <View key={c.id} style={styles.commentRow}>
+                  <TouchableOpacity
+                    onPress={() => onSelectCommentAuthor(c.userId, c.user)}
+                    activeOpacity={0.85}
+                  >
+                    {c.avatarUrl ? (
+                      <Image source={{ uri: c.avatarUrl }} style={styles.commentAvatar} />
+                    ) : (
+                      <View style={styles.commentAvatarPlaceholder}>
+                        <Text
+                          style={{ color: '#EAB308', fontSize: 10, fontWeight: 'bold' }}
+                        >
+                          {c.user ? c.user[0].toUpperCase() : 'U'}
+                        </Text>
+                      </View>
+                    )}
+                  </TouchableOpacity>
+                  <View style={styles.commentBubble}>
+                    <View
+                      style={{
+                        flexDirection: 'row',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        marginBottom: 2,
+                      }}
+                    >
+                      <TouchableOpacity
+                        onPress={() => onSelectCommentAuthor(c.userId, c.user)}
+                        activeOpacity={0.85}
+                      >
+                        <View
+                          style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
+                        >
+                          <Text style={styles.commentUser}>{c.user}</Text>
+                          {commentUserObj?.isVip && (
+                            <Ionicons name="checkmark-circle" size={12} color="#EAB308" />
+                          )}
+                        </View>
+                      </TouchableOpacity>
+                      <Text style={styles.commentTimeText}>{commentTimeAgo}</Text>
+                    </View>
+                    <Text style={styles.commentText}>{c.text}</Text>
+                  </View>
+                </View>
+              );
+            })
+          )}
+        </ScrollView>
+
+        <View style={styles.commentInputRow}>
+          <TextInput
+            style={styles.commentInput}
+            placeholder="Write a comment..."
+            placeholderTextColor={theme.textSubtle}
+            value={modalCommentInput}
+            onChangeText={setModalCommentInput}
+          />
+          <TouchableOpacity
+            style={styles.commentSendBtn}
+            onPress={() => handleAddProfilePostComment(liveCommentsPost.id)}
+            activeOpacity={0.85}
+          >
+            <Ionicons name="send" size={14} color="#09090B" />
+          </TouchableOpacity>
+        </View>
+      </View>
+    );
+  };
+
+  const renderDiscoverStyleProfileBody = (
+    profileTarget: UserProfile,
+    options: {
+      followersCount: number;
+      followingCount: number;
+      postsList: UserPostSummary[];
+      isAnyBlock: boolean;
+      isBlockedByMe: boolean;
+      isBlockingMe: boolean;
+      onOpenFollowersList: () => void;
+      onOpenFollowingList: () => void;
+      onOpenPost: (post: UserPostSummary) => void;
+      onSecondaryActionPress: () => void;
+      secondaryActionLabel: string;
+      secondaryActionIcon: keyof typeof Ionicons.glyphMap;
+      isSecondaryOutline?: boolean;
+      showFollowButton?: boolean;
+    }
+  ) => {
+    const pName = getDisplayName(profileTarget);
+    const sportsArr =
+      Array.isArray(profileTarget.sports) && profileTarget.sports.length > 0
+        ? profileTarget.sports
+        : [profileTarget.sport || 'Football'];
+    const isMe = !!currentUserId && profileTarget.uid === currentUserId;
+    const isFollowing =
+      Array.isArray(profileTarget.followers) &&
+      profileTarget.followers.includes(currentUserId);
+    const hasRequested =
+      Array.isArray(profileTarget.pendingRequests) &&
+      profileTarget.pendingRequests.includes(currentUserId);
+    const isPrivate = profileTarget.isPrivate === true;
+    const canSeePosts = !options.isAnyBlock && (isMe || !isPrivate || isFollowing);
+
+    return (
+      <ScrollView
+        style={{ flex: 1 }}
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingBottom: 32 }}
+        nestedScrollEnabled={true}
+      >
+        <View style={styles.profileCenterHeader}>
+          <TouchableOpacity
+            style={styles.profileAvatarLg}
+            activeOpacity={0.7}
+            onPress={() => {
+              if (profileTarget.avatar && !options.isAnyBlock) {
+                handleOpenMediaLightbox({
+                  uri: profileTarget.avatar,
+                  type: 'image',
+                  senderName: pName,
+                });
+              }
+            }}
+          >
+            {profileTarget.avatar && !options.isAnyBlock ? (
+              <Image source={{ uri: profileTarget.avatar }} style={styles.avatarImage} />
+            ) : (
+              <Text style={styles.profileAvatarLgText}>
+                {pName[0]?.toUpperCase() || 'P'}
+              </Text>
+            )}
+          </TouchableOpacity>
+
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 }}>
+            <Text style={styles.profileModalName}>{pName}</Text>
+            {profileTarget.isVip && (
+              <Ionicons name="checkmark-circle" size={18} color="#EAB308" />
+            )}
+            {profileTarget.isPrivate && (
+              <Ionicons name="lock-closed" size={14} color="#EF4444" />
+            )}
+          </View>
+
+          {!options.isAnyBlock && (
+            <>
+              <View style={styles.profileSportsRow}>
+                {sportsArr.map((sp, idx) => (
+                  <View key={idx} style={styles.profileSportPill}>
+                    <Text style={styles.profileSportPillText}> {sp}</Text>
+                  </View>
+                ))}
+              </View>
+              <Text style={styles.profileMetaLine}>
+                📍 {normalizeCity(profileTarget.city)}, {profileTarget.country || 'Israel'} | Age:{' '}
+                {profileTarget.age || 20}
+              </Text>
+            </>
+          )}
+        </View>
+
+        {!options.isAnyBlock && (
+          <View style={styles.profileStatsBar}>
+            <TouchableOpacity
+              style={styles.profileStatItem}
+              activeOpacity={canSeePosts ? 0.8 : 1}
+              onPress={() => {
+                if (!canSeePosts) return;
+                options.onOpenFollowersList();
+              }}
+            >
+              <Text style={styles.profileStatNum}>{options.followersCount}</Text>
+              <Text style={styles.profileStatLabel}>Followers</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.profileStatItem}
+              activeOpacity={canSeePosts ? 0.8 : 1}
+              onPress={() => {
+                if (!canSeePosts) return;
+                options.onOpenFollowingList();
+              }}
+            >
+              <Text style={styles.profileStatNum}>{options.followingCount}</Text>
+              <Text style={styles.profileStatLabel}>Following</Text>
+            </TouchableOpacity>
+
+            <View style={styles.profileStatItem}>
+              <Text style={styles.profileStatNum}>{options.postsList.length}</Text>
+              <Text style={styles.profileStatLabel}>Posts</Text>
+            </View>
+          </View>
+        )}
+
+        {!isMe && currentUserId && (
+          <View style={{ marginBottom: 16, gap: 10 }}>
+            {!options.isAnyBlock && (
+              <View style={{ gap: 8 }}>
+                {options.showFollowButton !== false && (
+                  <TouchableOpacity
+                    style={[
+                      styles.profileFollowBtn,
+                      isFollowing && styles.profileFollowingBtnAlt,
+                      hasRequested && {
+                        backgroundColor: theme.surfaceAlt,
+                        borderWidth: 1,
+                        borderColor: theme.border,
+                      },
+                    ]}
+                    onPress={() => handleToggleFollowInProfileModal(profileTarget)}
+                    activeOpacity={0.85}
+                  >
+                    <Text
+                      style={[
+                        styles.profileFollowBtnText,
+                        isFollowing && { color: '#EAB308' },
+                        hasRequested && { color: theme.text },
+                      ]}
+                    >
+                      {isFollowing
+                        ? 'Following ✓'
+                        : hasRequested
+                        ? 'Requested ⏳'
+                        : 'Follow Player 🤝'}
+                    </Text>
+                  </TouchableOpacity>
+                )}
+
+                <TouchableOpacity
+                  style={[
+                    styles.profilePrimaryBtn,
+                    options.isSecondaryOutline && {
+                      backgroundColor: theme.surfaceAlt,
+                      borderWidth: 1,
+                      borderColor: '#EAB308',
+                    },
+                  ]}
+                  onPress={options.onSecondaryActionPress}
+                  activeOpacity={0.85}
+                >
+                  <Ionicons
+                    name={options.secondaryActionIcon}
+                    size={16}
+                    color={options.isSecondaryOutline ? '#EAB308' : '#09090B'}
+                  />
+                  <Text
+                    style={[
+                      styles.profilePrimaryBtnText,
+                      options.isSecondaryOutline && { color: '#EAB308' },
+                    ]}
+                  >
+                    {options.secondaryActionLabel}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            )}
+
+            {!options.isBlockingMe && (
+              <TouchableOpacity
+                style={[
+                  styles.profileBlockBtn,
+                  options.isBlockedByMe && {
+                    backgroundColor: theme.surfaceAlt,
+                    borderColor: theme.borderSubtle,
+                  },
+                ]}
+                onPress={() => handleToggleBlockInProfileModal(profileTarget)}
+                activeOpacity={0.85}
+              >
+                <Ionicons
+                  name={options.isBlockedByMe ? 'person-add-outline' : 'ban-outline'}
+                  size={12}
+                  color={options.isBlockedByMe ? theme.text : '#EF4444'}
+                />
+                <Text
+                  style={[
+                    styles.profileBlockBtnText,
+                    options.isBlockedByMe && { color: theme.text },
+                  ]}
+                >
+                  {options.isBlockedByMe ? 'Unblock' : 'Block'}
+                </Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        )}
+
+        {options.isAnyBlock ? (
+          <View style={styles.privateAccountBox}>
+            <Ionicons name="ban" size={40} color="#EF4444" style={{ marginBottom: 8 }} />
+            <Text style={styles.privateAccountTitle}>
+              {options.isBlockedByMe ? 'You Blocked This User' : 'Content Unavailable'}
+            </Text>
+            <Text style={styles.privateAccountText}>
+              {options.isBlockedByMe
+                ? 'Unblock this user to view their profile or posts.'
+                : 'You cannot view this profile.'}
+            </Text>
+          </View>
+        ) : !canSeePosts ? (
+          <View style={styles.privateAccountBox}>
+            <Ionicons name="lock-closed" size={40} color="#EAB308" style={{ marginBottom: 8 }} />
+            <Text style={styles.privateAccountTitle}>This Account is Private 🔒</Text>
+            <Text style={styles.privateAccountText}>
+              Follow this account to see their photos and videos.
+            </Text>
+          </View>
+        ) : (
+          <>
+            <View style={styles.postsSectionHeader}>
+              <Ionicons name="grid-outline" size={18} color="#EAB308" />
+              <Text style={styles.profileSectionTitle}>Player Posts</Text>
+            </View>
+
+            {options.postsList.length === 0 ? (
+              <View style={styles.emptyPostsBox}>
+                <Ionicons name="images-outline" size={32} color={theme.textSubtle} />
+                <Text style={styles.emptyPostsText}>No posts shared yet by this user.</Text>
+              </View>
+            ) : (
+              <View style={styles.postsGrid}>
+                {options.postsList.map(p => {
+                  const resolved = resolvePostMedia(p);
+                  if (!resolved.uri) return null;
+                  const isVid = resolved.type === 'video';
+
+                  return (
+                    <TouchableOpacity
+                      key={p.id}
+                      style={styles.postThumbnailBox}
+                      activeOpacity={0.7}
+                      onPress={() =>
+                        options.onOpenPost({
+                          ...p,
+                          imageUrl: resolved.uri!,
+                          mediaType: resolved.type,
+                        })
+                      }
+                    >
+                      {isVid ? (
+                        <View
+                          style={[
+                            styles.postThumbnailImage,
+                            { backgroundColor: '#000', position: 'relative' },
+                          ]}
+                        >
+                          <ProfileVideoThumbnail
+                            uri={resolved.uri!}
+                            style={styles.postThumbnailImage}
+                          />
+                          <View style={styles.videoBadgeOverlay}>
+                            <Ionicons name="play" size={14} color="#FAFAFA" />
+                          </View>
+                        </View>
+                      ) : (
+                        <Image
+                          source={{ uri: resolved.uri! }}
+                          style={styles.postThumbnailImage}
+                        />
+                      )}
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            )}
+          </>
+        )}
+      </ScrollView>
+    );
+  };
+
+  const renderInRoomProfileView = (
+    profileTarget: UserProfile,
+    backToChatLabel: string,
+    onMessageAction?: () => void
+  ) => {
+    const isMe = !!currentUserId && profileTarget.uid === currentUserId;
+    const isBlockedByMe = blockedUsers.includes(profileTarget.uid);
+    const isBlockingMe =
+      Array.isArray(profileTarget.blockedUsers) && currentUserId
+        ? profileTarget.blockedUsers.includes(currentUserId)
+        : false;
+    const anyBlock =
+      !isMe && (isBlockedByMe || isBlockingMe || isInRoomProfileBlockedBidirectional);
+
+    const roomFollowers = allUsers.filter(
+      u =>
+        Array.isArray(profileTarget.followers) &&
+        profileTarget.followers.includes(u.uid) &&
+        !isBlockedBidirectional(u.uid, getDisplayName(u))
+    );
+    const roomFollowing = allUsers.filter(
+      u =>
+        Array.isArray(profileTarget.following) &&
+        profileTarget.following.includes(u.uid) &&
+        !isBlockedBidirectional(u.uid, getDisplayName(u))
+    );
+
+    if (inRoomCommentsPost) {
+      return (
+        <View style={{ flex: 1 }}>
+          <View style={styles.modalHeader}>
+            <Text style={styles.modalTitle}>Comments 💬</Text>
+            <TouchableOpacity
+              style={styles.closeFullScreenBtn}
+              onPress={() => setInRoomCommentsPost(null)}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="close" size={22} color={theme.text} />
+            </TouchableOpacity>
+          </View>
+
+          {renderDiscoverStyleCommentsBody(inRoomCommentsPost, (uid, name) => {
+            setInRoomCommentsPost(null);
+            setInRoomPostDetail(null);
+            handleOpenUserProfile(uid, name);
+          })}
+        </View>
+      );
+    }
+
+    if (inRoomPostDetail) {
+      const livePost =
+        allPosts.find(p => p.id === inRoomPostDetail.id) || inRoomPostDetail;
+
+      return (
+        <View style={{ flex: 1 }}>
+          <View style={styles.modalHeader}>
+            <Text style={styles.modalTitle}>Post Details 📷</Text>
+            <TouchableOpacity
+              style={styles.closeFullScreenBtn}
+              onPress={() => setInRoomPostDetail(null)}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="close" size={22} color={theme.text} />
+            </TouchableOpacity>
+          </View>
+
+          {renderDiscoverStylePostDetailBody(
+            livePost,
+            !inRoomPostDetail || !!inRoomCommentsPost || !!inRoomLightboxMedia,
+            (uid, name) => {
+              setInRoomPostDetail(null);
+              handleOpenUserProfile(uid, name);
+            },
+            postObj => {
+              setInRoomPostDetail(null);
+              setInRoomCommentsPost(postObj);
+            }
+          )}
+        </View>
+      );
+    }
+
+    if (inRoomFollowersListMode) {
+      const listUsers = inRoomFollowersListMode === 'followers' ? roomFollowers : roomFollowing;
+      return (
+        <View style={{ flex: 1 }}>
+          <View style={styles.modalHeader}>
+            <Text style={styles.modalTitle}>
+              {inRoomFollowersListMode === 'followers' ? 'Followers 👥' : 'Following 🤝'}
+            </Text>
+            <TouchableOpacity
+              style={styles.closeFullScreenBtn}
+              onPress={() => setInRoomFollowersListMode(null)}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="close" size={22} color={theme.text} />
+            </TouchableOpacity>
+          </View>
+
+          <ScrollView
+            style={{ maxHeight: 420 }}
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={{ paddingBottom: 24 }}
+          >
+            {listUsers.length === 0 ? (
+              <Text style={styles.mutedNote}>No users in this list yet.</Text>
+            ) : (
+              listUsers.map(item => {
+                const itemName = getDisplayName(item);
+                return (
+                  <TouchableOpacity
+                    key={item.uid}
+                    style={styles.listItem}
+                    onPress={() => {
+                      setInRoomFollowersListMode(null);
+                      handleOpenUserProfile(item.uid, itemName);
+                    }}
+                    activeOpacity={0.85}
+                  >
+                    <View style={styles.smallAvatar}>
+                      {item.avatar ? (
+                        <Image source={{ uri: item.avatar }} style={styles.avatarImg} />
+                      ) : (
+                        <Text style={styles.avatarLetter}>
+                          {itemName[0]?.toUpperCase() || 'P'}
+                        </Text>
+                      )}
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                        <Text style={styles.cardTitle}>{itemName}</Text>
+                        {item.isVip && (
+                          <Ionicons name="checkmark-circle" size={14} color="#EAB308" />
+                        )}
+                      </View>
+                      <Text style={styles.cardSubtitle}>
+                        📍 {normalizeCity(item.city)}, {normalizeCountry(item.country)}
+                        {item.age ? ` | Age: ${item.age}` : ''}
+                      </Text>
+                    </View>
+                    <Ionicons name="chevron-forward" size={18} color={theme.textSubtle} />
+                  </TouchableOpacity>
+                );
+              })
+            )}
+          </ScrollView>
+        </View>
+      );
+    }
+
+    return (
+      <View style={{ flex: 1 }}>
+        <View style={styles.modalHeader}>
+          <View>
+            <Text style={styles.eyebrow}>Player Profile</Text>
+            <Text style={styles.headerTitle}>
+              World <Text style={styles.accent}>Sports</Text>
+            </Text>
+          </View>
+
+          <TouchableOpacity
+            style={styles.closeFullScreenBtn}
+            onPress={() => setInRoomProfileUser(null)}
+            activeOpacity={0.8}
+          >
+            <Ionicons name="close" size={22} color={theme.text} />
+          </TouchableOpacity>
+        </View>
+
+        {renderDiscoverStyleProfileBody(profileTarget, {
+          followersCount: roomFollowers.length,
+          followingCount: roomFollowing.length,
+          postsList: liveInRoomProfilePosts,
+          isAnyBlock: anyBlock,
+          isBlockedByMe,
+          isBlockingMe,
+          onOpenFollowersList: () => setInRoomFollowersListMode('followers'),
+          onOpenFollowingList: () => setInRoomFollowersListMode('following'),
+          onOpenPost: postObj => setInRoomPostDetail(postObj),
+          onSecondaryActionPress: () => {
+            if (onMessageAction) {
+              onMessageAction();
+            } else {
+              setInRoomProfileUser(null);
+            }
+          },
+          secondaryActionLabel: backToChatLabel,
+          secondaryActionIcon: 'chatbubble-ellipses-outline',
+          isSecondaryOutline: true,
+          showFollowButton: true,
+        })}
+      </View>
+    );
+  };
+
   const renderMessageOverlays = () => (
     <>
       {Boolean(inRoomLightboxMedia) && inRoomLightboxMedia ? (
@@ -3167,7 +4019,7 @@ export default function MessagesScreen() {
           <View style={styles.lightboxTopBar}>
             <TouchableOpacity
               style={styles.closeFullScreenBtn}
-              onPress={() => setInRoomLightboxMedia(null)}
+              onPress={handleCloseInRoomLightbox}
             >
               <Ionicons name="close" size={24} color="#FAFAFA" />
             </TouchableOpacity>
@@ -4093,259 +4945,11 @@ export default function MessagesScreen() {
         <View style={styles.modalOverlay}>
           <View style={styles.roomSheet}>
             {liveInRoomProfileUser && activePersonalUser ? (
-              <>
-                <View style={styles.roomHeader}>
-                  <TouchableOpacity
-                    style={styles.backIconBtn}
-                    onPress={() => setInRoomProfileUser(null)}
-                  >
-                    <Ionicons name="arrow-back" size={20} color={theme.text} />
-                  </TouchableOpacity>
-
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.eyebrow}>Player Profile</Text>
-                    <Text style={styles.roomTitle}>{getDisplayName(liveInRoomProfileUser)}</Text>
-                  </View>
-
-                  <TouchableOpacity
-                    style={styles.closeFullScreenBtn}
-                    onPress={() => setInRoomProfileUser(null)}
-                  >
-                    <Ionicons name="close" size={20} color={theme.text} />
-                  </TouchableOpacity>
-                </View>
-
-                {(() => {
-                  const pName = getDisplayName(liveInRoomProfileUser);
-                  const sportsArr =
-                    Array.isArray(liveInRoomProfileUser.sports) && liveInRoomProfileUser.sports.length > 0
-                      ? liveInRoomProfileUser.sports
-                      : [liveInRoomProfileUser.sport || 'Football'];
-                  const isMe = !!currentUserId && liveInRoomProfileUser.uid === currentUserId;
-                  const isBlockedByMe = blockedUsers.includes(liveInRoomProfileUser.uid);
-                  const isBlockingMe =
-                    Array.isArray(liveInRoomProfileUser.blockedUsers) && currentUserId
-                      ? liveInRoomProfileUser.blockedUsers.includes(currentUserId)
-                      : false;
-                  const anyBlock =
-                    !isMe && (isBlockedByMe || isBlockingMe || isInRoomProfileBlockedBidirectional);
-                  const isFollowing =
-                    Array.isArray(liveInRoomProfileUser.followers) &&
-                    liveInRoomProfileUser.followers.includes(currentUserId);
-                  const hasRequested =
-                    Array.isArray(liveInRoomProfileUser.pendingRequests) &&
-                    liveInRoomProfileUser.pendingRequests.includes(currentUserId);
-                  const isPrivate = liveInRoomProfileUser.isPrivate === true;
-                  const canSeePosts = !anyBlock && (isMe || !isPrivate || isFollowing);
-
-                  const roomFollowers = allUsers.filter(
-                    u =>
-                      Array.isArray(liveInRoomProfileUser.followers) &&
-                      liveInRoomProfileUser.followers.includes(u.uid) &&
-                      !isBlockedBidirectional(u.uid, getDisplayName(u))
-                  );
-                  const roomFollowing = allUsers.filter(
-                    u =>
-                      Array.isArray(liveInRoomProfileUser.following) &&
-                      liveInRoomProfileUser.following.includes(u.uid) &&
-                      !isBlockedBidirectional(u.uid, getDisplayName(u))
-                  );
-
-                  return (
-                    <ScrollView
-                      showsVerticalScrollIndicator={false}
-                      contentContainerStyle={{ paddingBottom: 32 }}
-                    >
-                      <View style={[styles.profileCenterHeader, { marginTop: 14 }]}>
-                        <View style={styles.profileAvatarLg}>
-                          {liveInRoomProfileUser.avatar && !anyBlock ? (
-                            <Image
-                              source={{ uri: liveInRoomProfileUser.avatar }}
-                              style={styles.avatarImage}
-                            />
-                          ) : (
-                            <Text style={styles.profileAvatarLgText}>
-                              {pName[0]?.toUpperCase() || 'P'}
-                            </Text>
-                          )}
-                        </View>
-
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 }}>
-                          <Text style={styles.profileModalName}>{pName}</Text>
-                          {liveInRoomProfileUser.isVip && (
-                            <Ionicons name="checkmark-circle" size={18} color="#EAB308" />
-                          )}
-                          {liveInRoomProfileUser.isPrivate && (
-                            <Ionicons name="lock-closed" size={14} color="#EF4444" />
-                          )}
-                        </View>
-
-                        {!anyBlock && (
-                          <>
-                            <View style={styles.profileSportsRow}>
-                              {sportsArr.map((sp, idx) => (
-                                <View key={idx} style={styles.profileSportPill}>
-                                  <Text style={styles.profileSportPillText}> {sp}</Text>
-                                </View>
-                              ))}
-                            </View>
-                            <Text style={styles.profileMetaLine}>
-                              📍 {normalizeCity(liveInRoomProfileUser.city)},{' '}
-                              {liveInRoomProfileUser.country || 'Israel'} | Age:{' '}
-                              {liveInRoomProfileUser.age || 20}
-                            </Text>
-                          </>
-                        )}
-                      </View>
-
-                      {!anyBlock && (
-                        <View style={styles.profileStatsBar}>
-                          <View style={styles.profileStatItem}>
-                            <Text style={styles.profileStatNum}>{roomFollowers.length}</Text>
-                            <Text style={styles.profileStatLabel}>Followers</Text>
-                          </View>
-
-                          <View style={styles.profileStatItem}>
-                            <Text style={styles.profileStatNum}>{roomFollowing.length}</Text>
-                            <Text style={styles.profileStatLabel}>Following</Text>
-                          </View>
-
-                          <View style={styles.profileStatItem}>
-                            <Text style={styles.profileStatNum}>{liveInRoomProfilePosts.length}</Text>
-                            <Text style={styles.profileStatLabel}>Posts</Text>
-                          </View>
-                        </View>
-                      )}
-
-                      {!isMe && currentUserId && (
-                        <View style={{ marginBottom: 16, gap: 10 }}>
-                          {!anyBlock && (
-                            <View style={{ flexDirection: 'row', gap: 8 }}>
-                              <TouchableOpacity
-                                style={[
-                                  styles.profileFollowBtn,
-                                  { flex: 1 },
-                                  isFollowing && styles.profileFollowingBtnAlt,
-                                  hasRequested && {
-                                    backgroundColor: theme.surfaceAlt,
-                                    borderWidth: 1,
-                                    borderColor: theme.border,
-                                  },
-                                ]}
-                                onPress={() => handleToggleFollowInProfileModal(liveInRoomProfileUser)}
-                                activeOpacity={0.85}
-                              >
-                                <Text
-                                  style={[
-                                    styles.profileFollowBtnText,
-                                    isFollowing && { color: '#EAB308' },
-                                    hasRequested && { color: theme.text },
-                                  ]}
-                                >
-                                  {isFollowing
-                                    ? 'Following ✓'
-                                    : hasRequested
-                                    ? 'Requested ⏳'
-                                    : 'Follow Player 🤝'}
-                                </Text>
-                              </TouchableOpacity>
-
-                              <TouchableOpacity
-                                style={styles.profilePrimaryBtn}
-                                onPress={() => setInRoomProfileUser(null)}
-                                activeOpacity={0.85}
-                              >
-                                <Ionicons name="chatbubbles-outline" size={16} color="#09090B" />
-                                <Text style={styles.profilePrimaryBtnText}>Back to Chat</Text>
-                              </TouchableOpacity>
-                            </View>
-                          )}
-
-                          {!isBlockingMe && (
-                            <TouchableOpacity
-                              style={[
-                                styles.profileBlockBtn,
-                                isBlockedByMe && {
-                                  backgroundColor: theme.surfaceAlt,
-                                  borderColor: theme.borderSubtle,
-                                },
-                              ]}
-                              onPress={() => handleToggleBlockInProfileModal(liveInRoomProfileUser)}
-                              activeOpacity={0.85}
-                            >
-                              <Ionicons
-                                name={isBlockedByMe ? 'person-add-outline' : 'ban-outline'}
-                                size={12}
-                                color={isBlockedByMe ? theme.text : '#EF4444'}
-                              />
-                              <Text
-                                style={[
-                                  styles.profileBlockBtnText,
-                                  isBlockedByMe && { color: theme.text },
-                                ]}
-                              >
-                                {isBlockedByMe ? 'Unblock' : 'Block'}
-                              </Text>
-                            </TouchableOpacity>
-                          )}
-                        </View>
-                      )}
-
-                      {!anyBlock && canSeePosts && (
-                        <>
-                          <View style={styles.postsSectionHeader}>
-                            <Ionicons name="grid-outline" size={18} color="#EAB308" />
-                            <Text style={styles.profileSectionTitle}>Player Posts</Text>
-                          </View>
-
-                          {liveInRoomProfilePosts.length === 0 ? (
-                            <View style={styles.emptyPostsBox}>
-                              <Ionicons name="images-outline" size={32} color={theme.textSubtle} />
-                              <Text style={styles.emptyPostsText}>
-                                No posts shared yet by this user.
-                              </Text>
-                            </View>
-                          ) : (
-                            <View style={styles.postsGrid}>
-                              {liveInRoomProfilePosts.map(p => {
-                                const resolved = resolvePostMedia(p);
-                                if (!resolved.uri) return null;
-                                const isVid = resolved.type === 'video';
-
-                                return (
-                                  <View key={p.id} style={styles.postThumbnailBox}>
-                                    {isVid ? (
-                                      <View
-                                        style={[
-                                          styles.postThumbnailImage,
-                                          { backgroundColor: '#000', position: 'relative' },
-                                        ]}
-                                      >
-                                        <ProfileVideoThumbnail
-                                          uri={resolved.uri!}
-                                          style={styles.postThumbnailImage}
-                                        />
-                                        <View style={styles.videoBadgeOverlay}>
-                                          <Ionicons name="play" size={14} color="#FAFAFA" />
-                                        </View>
-                                      </View>
-                                    ) : (
-                                      <Image
-                                        source={{ uri: resolved.uri! }}
-                                        style={styles.postThumbnailImage}
-                                      />
-                                    )}
-                                  </View>
-                                );
-                              })}
-                            </View>
-                          )}
-                        </>
-                      )}
-                    </ScrollView>
-                  );
-                })()}
-              </>
+              renderInRoomProfileView(
+                liveInRoomProfileUser,
+                'Back to Chat',
+                () => setInRoomProfileUser(null)
+              )
             ) : personalSettingsVisible && activePersonalUser ? (
               <>
                 <View style={styles.roomHeader}>
@@ -5131,259 +5735,11 @@ export default function MessagesScreen() {
         <View style={styles.modalOverlay}>
           <View style={styles.roomSheet}>
             {liveInRoomProfileUser && activeGroup ? (
-              <>
-                <View style={styles.roomHeader}>
-                  <TouchableOpacity
-                    style={styles.backIconBtn}
-                    onPress={() => setInRoomProfileUser(null)}
-                  >
-                    <Ionicons name="arrow-back" size={20} color={theme.text} />
-                  </TouchableOpacity>
-
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.eyebrow}>Player Profile</Text>
-                    <Text style={styles.roomTitle}>{getDisplayName(liveInRoomProfileUser)}</Text>
-                  </View>
-
-                  <TouchableOpacity
-                    style={styles.closeFullScreenBtn}
-                    onPress={() => setInRoomProfileUser(null)}
-                  >
-                    <Ionicons name="close" size={20} color={theme.text} />
-                  </TouchableOpacity>
-                </View>
-
-                {(() => {
-                  const pName = getDisplayName(liveInRoomProfileUser);
-                  const sportsArr =
-                    Array.isArray(liveInRoomProfileUser.sports) && liveInRoomProfileUser.sports.length > 0
-                      ? liveInRoomProfileUser.sports
-                      : [liveInRoomProfileUser.sport || 'Football'];
-                  const isMe = !!currentUserId && liveInRoomProfileUser.uid === currentUserId;
-                  const isBlockedByMe = blockedUsers.includes(liveInRoomProfileUser.uid);
-                  const isBlockingMe =
-                    Array.isArray(liveInRoomProfileUser.blockedUsers) && currentUserId
-                      ? liveInRoomProfileUser.blockedUsers.includes(currentUserId)
-                      : false;
-                  const anyBlock =
-                    !isMe && (isBlockedByMe || isBlockingMe || isInRoomProfileBlockedBidirectional);
-                  const isFollowing =
-                    Array.isArray(liveInRoomProfileUser.followers) &&
-                    liveInRoomProfileUser.followers.includes(currentUserId);
-                  const hasRequested =
-                    Array.isArray(liveInRoomProfileUser.pendingRequests) &&
-                    liveInRoomProfileUser.pendingRequests.includes(currentUserId);
-                  const isPrivate = liveInRoomProfileUser.isPrivate === true;
-                  const canSeePosts = !anyBlock && (isMe || !isPrivate || isFollowing);
-
-                  const roomFollowers = allUsers.filter(
-                    u =>
-                      Array.isArray(liveInRoomProfileUser.followers) &&
-                      liveInRoomProfileUser.followers.includes(u.uid) &&
-                      !isBlockedBidirectional(u.uid, getDisplayName(u))
-                  );
-                  const roomFollowing = allUsers.filter(
-                    u =>
-                      Array.isArray(liveInRoomProfileUser.following) &&
-                      liveInRoomProfileUser.following.includes(u.uid) &&
-                      !isBlockedBidirectional(u.uid, getDisplayName(u))
-                  );
-
-                  return (
-                    <ScrollView
-                      showsVerticalScrollIndicator={false}
-                      contentContainerStyle={{ paddingBottom: 32 }}
-                    >
-                      <View style={[styles.profileCenterHeader, { marginTop: 14 }]}>
-                        <View style={styles.profileAvatarLg}>
-                          {liveInRoomProfileUser.avatar && !anyBlock ? (
-                            <Image
-                              source={{ uri: liveInRoomProfileUser.avatar }}
-                              style={styles.avatarImage}
-                            />
-                          ) : (
-                            <Text style={styles.profileAvatarLgText}>
-                              {pName[0]?.toUpperCase() || 'P'}
-                            </Text>
-                          )}
-                        </View>
-
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 }}>
-                          <Text style={styles.profileModalName}>{pName}</Text>
-                          {liveInRoomProfileUser.isVip && (
-                            <Ionicons name="checkmark-circle" size={18} color="#EAB308" />
-                          )}
-                          {liveInRoomProfileUser.isPrivate && (
-                            <Ionicons name="lock-closed" size={14} color="#EF4444" />
-                          )}
-                        </View>
-
-                        {!anyBlock && (
-                          <>
-                            <View style={styles.profileSportsRow}>
-                              {sportsArr.map((sp, idx) => (
-                                <View key={idx} style={styles.profileSportPill}>
-                                  <Text style={styles.profileSportPillText}> {sp}</Text>
-                                </View>
-                              ))}
-                            </View>
-                            <Text style={styles.profileMetaLine}>
-                              📍 {normalizeCity(liveInRoomProfileUser.city)},{' '}
-                              {liveInRoomProfileUser.country || 'Israel'} | Age:{' '}
-                              {liveInRoomProfileUser.age || 20}
-                            </Text>
-                          </>
-                        )}
-                      </View>
-
-                      {!anyBlock && (
-                        <View style={styles.profileStatsBar}>
-                          <View style={styles.profileStatItem}>
-                            <Text style={styles.profileStatNum}>{roomFollowers.length}</Text>
-                            <Text style={styles.profileStatLabel}>Followers</Text>
-                          </View>
-
-                          <View style={styles.profileStatItem}>
-                            <Text style={styles.profileStatNum}>{roomFollowing.length}</Text>
-                            <Text style={styles.profileStatLabel}>Following</Text>
-                          </View>
-
-                          <View style={styles.profileStatItem}>
-                            <Text style={styles.profileStatNum}>{liveInRoomProfilePosts.length}</Text>
-                            <Text style={styles.profileStatLabel}>Posts</Text>
-                          </View>
-                        </View>
-                      )}
-
-                      {!isMe && currentUserId && (
-                        <View style={{ marginBottom: 16, gap: 10 }}>
-                          {!anyBlock && (
-                            <View style={{ flexDirection: 'row', gap: 8 }}>
-                              <TouchableOpacity
-                                style={[
-                                  styles.profileFollowBtn,
-                                  { flex: 1 },
-                                  isFollowing && styles.profileFollowingBtnAlt,
-                                  hasRequested && {
-                                    backgroundColor: theme.surfaceAlt,
-                                    borderWidth: 1,
-                                    borderColor: theme.border,
-                                  },
-                                ]}
-                                onPress={() => handleToggleFollowInProfileModal(liveInRoomProfileUser)}
-                                activeOpacity={0.85}
-                              >
-                                <Text
-                                  style={[
-                                    styles.profileFollowBtnText,
-                                    isFollowing && { color: '#EAB308' },
-                                    hasRequested && { color: theme.text },
-                                  ]}
-                                >
-                                  {isFollowing
-                                    ? 'Following ✓'
-                                    : hasRequested
-                                    ? 'Requested ⏳'
-                                    : 'Follow Player 🤝'}
-                                </Text>
-                              </TouchableOpacity>
-
-                              <TouchableOpacity
-                                style={styles.profilePrimaryBtn}
-                                onPress={() => setInRoomProfileUser(null)}
-                                activeOpacity={0.85}
-                              >
-                                <Ionicons name="chatbubbles-outline" size={16} color="#09090B" />
-                                <Text style={styles.profilePrimaryBtnText}>Back to Group</Text>
-                              </TouchableOpacity>
-                            </View>
-                          )}
-
-                          {!isBlockingMe && (
-                            <TouchableOpacity
-                              style={[
-                                styles.profileBlockBtn,
-                                isBlockedByMe && {
-                                  backgroundColor: theme.surfaceAlt,
-                                  borderColor: theme.borderSubtle,
-                                },
-                              ]}
-                              onPress={() => handleToggleBlockInProfileModal(liveInRoomProfileUser)}
-                              activeOpacity={0.85}
-                            >
-                              <Ionicons
-                                name={isBlockedByMe ? 'person-add-outline' : 'ban-outline'}
-                                size={12}
-                                color={isBlockedByMe ? theme.text : '#EF4444'}
-                              />
-                              <Text
-                                style={[
-                                  styles.profileBlockBtnText,
-                                  isBlockedByMe && { color: theme.text },
-                                ]}
-                              >
-                                {isBlockedByMe ? 'Unblock' : 'Block'}
-                              </Text>
-                            </TouchableOpacity>
-                          )}
-                        </View>
-                      )}
-
-                      {!anyBlock && canSeePosts && (
-                        <>
-                          <View style={styles.postsSectionHeader}>
-                            <Ionicons name="grid-outline" size={18} color="#EAB308" />
-                            <Text style={styles.profileSectionTitle}>Player Posts</Text>
-                          </View>
-
-                          {liveInRoomProfilePosts.length === 0 ? (
-                            <View style={styles.emptyPostsBox}>
-                              <Ionicons name="images-outline" size={32} color={theme.textSubtle} />
-                              <Text style={styles.emptyPostsText}>
-                                No posts shared yet by this user.
-                              </Text>
-                            </View>
-                          ) : (
-                            <View style={styles.postsGrid}>
-                              {liveInRoomProfilePosts.map(p => {
-                                const resolved = resolvePostMedia(p);
-                                if (!resolved.uri) return null;
-                                const isVid = resolved.type === 'video';
-
-                                return (
-                                  <View key={p.id} style={styles.postThumbnailBox}>
-                                    {isVid ? (
-                                      <View
-                                        style={[
-                                          styles.postThumbnailImage,
-                                          { backgroundColor: '#000', position: 'relative' },
-                                        ]}
-                                      >
-                                        <ProfileVideoThumbnail
-                                          uri={resolved.uri!}
-                                          style={styles.postThumbnailImage}
-                                        />
-                                        <View style={styles.videoBadgeOverlay}>
-                                          <Ionicons name="play" size={14} color="#FAFAFA" />
-                                        </View>
-                                      </View>
-                                    ) : (
-                                      <Image
-                                        source={{ uri: resolved.uri! }}
-                                        style={styles.postThumbnailImage}
-                                      />
-                                    )}
-                                  </View>
-                                );
-                              })}
-                            </View>
-                          )}
-                        </>
-                      )}
-                    </ScrollView>
-                  );
-                })()}
-              </>
+              renderInRoomProfileView(
+                liveInRoomProfileUser,
+                'Back to Group',
+                () => setInRoomProfileUser(null)
+              )
             ) : activeGroup && groupSettingsModalVisible && settingsGroup ? (
               <>
                 <View style={styles.fullScreenSettingsHeader}>
@@ -6551,11 +6907,6 @@ export default function MessagesScreen() {
               </View>
 
               {(() => {
-                const pName = getDisplayName(liveProfileUser);
-                const sportsArr =
-                  Array.isArray(liveProfileUser.sports) && liveProfileUser.sports.length > 0
-                    ? liveProfileUser.sports
-                    : [liveProfileUser.sport || 'Football'];
                 const isMe = !!currentUserId && liveProfileUser.uid === currentUserId;
                 const isBlockedByMe = blockedUsers.includes(liveProfileUser.uid);
                 const isBlockingMe =
@@ -6563,267 +6914,26 @@ export default function MessagesScreen() {
                     ? liveProfileUser.blockedUsers.includes(currentUserId)
                     : false;
                 const anyBlock = !isMe && (isBlockedByMe || isBlockingMe || isProfileBlockedBidirectional);
-                const isFollowing =
-                  Array.isArray(liveProfileUser.followers) &&
-                  liveProfileUser.followers.includes(currentUserId);
-                const hasRequested =
-                  Array.isArray(liveProfileUser.pendingRequests) &&
-                  liveProfileUser.pendingRequests.includes(currentUserId);
-                const isPrivate = liveProfileUser.isPrivate === true;
-                const canSeePosts = !anyBlock && (isMe || !isPrivate || isFollowing);
 
-                return (
-                  <ScrollView
-                    showsVerticalScrollIndicator={false}
-                    contentContainerStyle={{ paddingBottom: 32 }}
-                    nestedScrollEnabled={true}
-                  >
-                    <View style={styles.profileCenterHeader}>
-                      <TouchableOpacity
-                        style={styles.profileAvatarLg}
-                        activeOpacity={0.7}
-                        onPress={() => {
-                          if (liveProfileUser.avatar && !anyBlock) {
-                            handleOpenMediaLightbox({
-                              uri: liveProfileUser.avatar,
-                              type: 'image',
-                              senderName: pName,
-                            });
-                          }
-                        }}
-                      >
-                        {liveProfileUser.avatar && !anyBlock ? (
-                          <Image source={{ uri: liveProfileUser.avatar }} style={styles.avatarImage} />
-                        ) : (
-                          <Text style={styles.profileAvatarLgText}>
-                            {pName[0]?.toUpperCase() || 'P'}
-                          </Text>
-                        )}
-                      </TouchableOpacity>
-
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 }}>
-                        <Text style={styles.profileModalName}>{pName}</Text>
-                        {liveProfileUser.isVip && (
-                          <Ionicons name="checkmark-circle" size={18} color="#EAB308" />
-                        )}
-                        {liveProfileUser.isPrivate && (
-                          <Ionicons name="lock-closed" size={14} color="#EF4444" />
-                        )}
-                      </View>
-
-                      {!anyBlock && (
-                        <>
-                          <View style={styles.profileSportsRow}>
-                            {sportsArr.map((sp, idx) => (
-                              <View key={idx} style={styles.profileSportPill}>
-                                <Text style={styles.profileSportPillText}> {sp}</Text>
-                              </View>
-                            ))}
-                          </View>
-                          <Text style={styles.profileMetaLine}>
-                            📍 {normalizeCity(liveProfileUser.city)}, {liveProfileUser.country || 'Israel'} | Age:{' '}
-                            {liveProfileUser.age || 20}
-                          </Text>
-                        </>
-                      )}
-                    </View>
-
-                    {!anyBlock && (
-                      <View style={styles.profileStatsBar}>
-                        <TouchableOpacity
-                          style={styles.profileStatItem}
-                          activeOpacity={canSeePosts ? 0.8 : 1}
-                          onPress={() => {
-                            if (!canSeePosts) return;
-                            setTargetActiveModalList('followers');
-                          }}
-                        >
-                          <Text style={styles.profileStatNum}>
-                            {isMe ? myFollowersList.length : targetFollowersList.length}
-                          </Text>
-                          <Text style={styles.profileStatLabel}>Followers</Text>
-                        </TouchableOpacity>
-
-                        <TouchableOpacity
-                          style={styles.profileStatItem}
-                          activeOpacity={canSeePosts ? 0.8 : 1}
-                          onPress={() => {
-                            if (!canSeePosts) return;
-                            setTargetActiveModalList('following');
-                          }}
-                        >
-                          <Text style={styles.profileStatNum}>
-                            {isMe ? myFollowingList.length : targetFollowingList.length}
-                          </Text>
-                          <Text style={styles.profileStatLabel}>Following</Text>
-                        </TouchableOpacity>
-
-                        <View style={styles.profileStatItem}>
-                          <Text style={styles.profileStatNum}>{liveProfilePosts.length}</Text>
-                          <Text style={styles.profileStatLabel}>Posts</Text>
-                        </View>
-                      </View>
-                    )}
-
-                    {!isMe && currentUserId && (
-                      <View style={{ marginBottom: 16, gap: 10 }}>
-                        {!anyBlock && (
-                          <View style={{ flexDirection: 'row', gap: 8 }}>
-                            <TouchableOpacity
-                              style={[
-                                styles.profileFollowBtn,
-                                { flex: 1 },
-                                isFollowing && styles.profileFollowingBtnAlt,
-                                hasRequested && {
-                                  backgroundColor: theme.surfaceAlt,
-                                  borderWidth: 1,
-                                  borderColor: theme.border,
-                                },
-                              ]}
-                              onPress={() => handleToggleFollowInProfileModal(liveProfileUser)}
-                              activeOpacity={0.85}
-                            >
-                              <Text
-                                style={[
-                                  styles.profileFollowBtnText,
-                                  isFollowing && { color: '#EAB308' },
-                                  hasRequested && { color: theme.text },
-                                ]}
-                              >
-                                {isFollowing
-                                  ? 'Following ✓'
-                                  : hasRequested
-                                  ? 'Requested ⏳'
-                                  : 'Follow Player 🤝'}
-                              </Text>
-                            </TouchableOpacity>
-
-                            <TouchableOpacity
-                              style={styles.profilePrimaryBtn}
-                              onPress={() => {
-                                setProfileModalUser(null);
-                                handleOpenPersonalChat(liveProfileUser);
-                              }}
-                              activeOpacity={0.85}
-                            >
-                              <Ionicons name="chatbubbles-outline" size={16} color="#09090B" />
-                              <Text style={styles.profilePrimaryBtnText}>Message</Text>
-                            </TouchableOpacity>
-                          </View>
-                        )}
-
-                        {!isBlockingMe && (
-                          <TouchableOpacity
-                            style={[
-                              styles.profileBlockBtn,
-                              isBlockedByMe && {
-                                backgroundColor: theme.surfaceAlt,
-                                borderColor: theme.borderSubtle,
-                              },
-                            ]}
-                            onPress={() => handleToggleBlockInProfileModal(liveProfileUser)}
-                            activeOpacity={0.85}
-                          >
-                            <Ionicons
-                              name={isBlockedByMe ? 'person-add-outline' : 'ban-outline'}
-                              size={12}
-                              color={isBlockedByMe ? theme.text : '#EF4444'}
-                            />
-                            <Text
-                              style={[
-                                styles.profileBlockBtnText,
-                                isBlockedByMe && { color: theme.text },
-                              ]}
-                            >
-                              {isBlockedByMe ? 'Unblock' : 'Block'}
-                            </Text>
-                          </TouchableOpacity>
-                        )}
-                      </View>
-                    )}
-
-                    {anyBlock ? (
-                      <View style={styles.privateAccountBox}>
-                        <Ionicons name="ban" size={40} color="#EF4444" style={{ marginBottom: 8 }} />
-                        <Text style={styles.privateAccountTitle}>
-                          {isBlockedByMe ? 'You Blocked This User' : 'Content Unavailable'}
-                        </Text>
-                        <Text style={styles.privateAccountText}>
-                          {isBlockedByMe
-                            ? 'Unblock this user to view their profile or posts.'
-                            : 'You cannot view this profile.'}
-                        </Text>
-                      </View>
-                    ) : !canSeePosts ? (
-                      <View style={styles.privateAccountBox}>
-                        <Ionicons name="lock-closed" size={40} color="#EAB308" style={{ marginBottom: 8 }} />
-                        <Text style={styles.privateAccountTitle}>This Account is Private 🔒</Text>
-                        <Text style={styles.privateAccountText}>
-                          Follow this account to see their photos and videos.
-                        </Text>
-                      </View>
-                    ) : (
-                      <>
-                        <View style={styles.postsSectionHeader}>
-                          <Ionicons name="grid-outline" size={18} color="#EAB308" />
-                          <Text style={styles.profileSectionTitle}>Player Posts</Text>
-                        </View>
-
-                        {liveProfilePosts.length === 0 ? (
-                          <View style={styles.emptyPostsBox}>
-                            <Ionicons name="images-outline" size={32} color={theme.textSubtle} />
-                            <Text style={styles.emptyPostsText}>No posts shared yet by this user.</Text>
-                          </View>
-                        ) : (
-                          <View style={styles.postsGrid}>
-                            {liveProfilePosts.map(p => {
-                              const resolved = resolvePostMedia(p);
-                              if (!resolved.uri) return null;
-                              const isVid = resolved.type === 'video';
-
-                              return (
-                                <TouchableOpacity
-                                  key={p.id}
-                                  style={styles.postThumbnailBox}
-                                  activeOpacity={0.7}
-                                  onPress={() =>
-                                    setSelectedPostModal({
-                                      ...p,
-                                      imageUrl: resolved.uri!,
-                                      mediaType: resolved.type,
-                                    })
-                                  }
-                                >
-                                  {isVid ? (
-                                    <View
-                                      style={[
-                                        styles.postThumbnailImage,
-                                        { backgroundColor: '#000', position: 'relative' },
-                                      ]}
-                                    >
-                                      <ProfileVideoThumbnail
-                                        uri={resolved.uri!}
-                                        style={styles.postThumbnailImage}
-                                      />
-                                      <View style={styles.videoBadgeOverlay}>
-                                        <Ionicons name="play" size={14} color="#FAFAFA" />
-                                      </View>
-                                    </View>
-                                  ) : (
-                                    <Image
-                                      source={{ uri: resolved.uri! }}
-                                      style={styles.postThumbnailImage}
-                                    />
-                                  )}
-                                </TouchableOpacity>
-                              );
-                            })}
-                          </View>
-                        )}
-                      </>
-                    )}
-                  </ScrollView>
-                );
+                return renderDiscoverStyleProfileBody(liveProfileUser, {
+                  followersCount: isMe ? myFollowersList.length : targetFollowersList.length,
+                  followingCount: isMe ? myFollowingList.length : targetFollowingList.length,
+                  postsList: liveProfilePosts,
+                  isAnyBlock: anyBlock,
+                  isBlockedByMe,
+                  isBlockingMe,
+                  onOpenFollowersList: () => setTargetActiveModalList('followers'),
+                  onOpenFollowingList: () => setTargetActiveModalList('following'),
+                  onOpenPost: postObj => setSelectedPostModal(postObj),
+                  onSecondaryActionPress: () => {
+                    setProfileModalUser(null);
+                    handleOpenPersonalChat(liveProfileUser);
+                  },
+                  secondaryActionLabel: 'Message',
+                  secondaryActionIcon: 'chatbubbles-outline',
+                  isSecondaryOutline: false,
+                  showFollowButton: true,
+                });
               })()}
             </View>
           )}
@@ -6851,148 +6961,18 @@ export default function MessagesScreen() {
             </View>
 
             {selectedPostModal &&
-              (() => {
-                const livePost =
-                  allPosts.find(p => p.id === selectedPostModal.id) || selectedPostModal;
-                const postOwner = allUsers.find(
-                  u =>
-                    u.uid === livePost.userId ||
-                    u.name === livePost.userName ||
-                    u.name === livePost.authorName
-                );
-                const resolved = resolvePostMedia(livePost);
-                const isVid = resolved.type === 'video';
-                const ownerDisplay =
-                  getDisplayName(postOwner) || livePost.userName || livePost.authorName || 'Player';
-
-                return (
-                  <ScrollView
-                    showsVerticalScrollIndicator={false}
-                    contentContainerStyle={{ paddingBottom: 30 }}
-                    nestedScrollEnabled={true}
-                  >
-                    <View style={styles.postDetailCard}>
-                      <View style={styles.postDetailHeader}>
-                        <TouchableOpacity
-                          style={styles.postDetailAvatarBox}
-                          onPress={() => {
-                            setSelectedPostModal(null);
-                            handleOpenUserProfile(livePost.userId, ownerDisplay);
-                          }}
-                          activeOpacity={0.85}
-                        >
-                          {postOwner?.avatar || livePost.avatarUrl ? (
-                            <Image
-                              source={{ uri: postOwner?.avatar || livePost.avatarUrl }}
-                              style={styles.avatarImg}
-                            />
-                          ) : (
-                            <View style={styles.postDetailAvatarPlaceholder}>
-                              <Text style={styles.postDetailAvatarPlaceholderText}>
-                                {ownerDisplay[0]?.toUpperCase() || 'P'}
-                              </Text>
-                            </View>
-                          )}
-                        </TouchableOpacity>
-
-                        <View style={styles.postDetailUserInfo}>
-                          <TouchableOpacity
-                            onPress={() => {
-                              setSelectedPostModal(null);
-                              handleOpenUserProfile(livePost.userId, ownerDisplay);
-                            }}
-                            activeOpacity={0.85}
-                          >
-                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                              <Text style={styles.postDetailUserName}>{ownerDisplay}</Text>
-                              {postOwner?.isVip && (
-                                <Ionicons name="checkmark-circle" size={14} color="#EAB308" />
-                              )}
-                            </View>
-                          </TouchableOpacity>
-                        </View>
-
-                        {livePost.sport && (
-                          <View style={styles.postSportBadge}>
-                            <Text style={styles.postSportBadgeText}>{livePost.sport}</Text>
-                          </View>
-                        )}
-                        <Text style={styles.postDetailTime}>{getTimeAgo(livePost.createdAt)}</Text>
-                      </View>
-
-                      <Text style={styles.postDetailBodyText}>
-                        {livePost.caption || livePost.text}
-                      </Text>
-
-                      {resolved.uri ? (
-                        <View style={styles.postDetailMediaBox}>
-                          {isVid ? (
-                            <PostVideoPlayer
-                              key={`modal_msg_${livePost.id}`}
-                              uri={resolved.uri}
-                              isPaused={!selectedPostModal}
-                              style={styles.postDetailMediaContent}
-                            />
-                          ) : (
-                            <Image
-                              source={{ uri: resolved.uri }}
-                              style={styles.postDetailMediaContent}
-                            />
-                          )}
-                        </View>
-                      ) : null}
-
-                      <View style={styles.postDetailActionsRow}>
-                        <TouchableOpacity
-                          style={styles.postActionBtn}
-                          onPress={() => toggleProfilePostLike(livePost.id)}
-                          activeOpacity={0.7}
-                        >
-                          <Ionicons
-                            name={
-                              currentUserId && livePost.likesList?.includes(currentUserId)
-                                ? 'heart'
-                                : 'heart-outline'
-                            }
-                            size={20}
-                            color={
-                              currentUserId && livePost.likesList?.includes(currentUserId)
-                                ? '#EF4444'
-                                : theme.textMuted
-                            }
-                          />
-                          <Text
-                            style={[
-                              styles.postActionText,
-                              currentUserId &&
-                                livePost.likesList?.includes(currentUserId) && {
-                                  color: '#EF4444',
-                                  fontWeight: 'bold',
-                                },
-                            ]}
-                          >
-                            {livePost.likesList?.length || 0} Likes
-                          </Text>
-                        </TouchableOpacity>
-
-                        <TouchableOpacity
-                          style={styles.postActionBtn}
-                          onPress={() => {
-                            setSelectedPostModal(null);
-                            setCommentsModalPost(livePost);
-                          }}
-                          activeOpacity={0.7}
-                        >
-                          <Ionicons name="chatbubble-outline" size={18} color={theme.textMuted} />
-                          <Text style={styles.postActionText}>
-                            {livePost.comments?.length || 0} Comments
-                          </Text>
-                        </TouchableOpacity>
-                      </View>
-                    </View>
-                  </ScrollView>
-                );
-              })()}
+              renderDiscoverStylePostDetailBody(
+                allPosts.find(p => p.id === selectedPostModal.id) || selectedPostModal,
+                !selectedPostModal,
+                (uid, name) => {
+                  setSelectedPostModal(null);
+                  handleOpenUserProfile(uid, name);
+                },
+                postObj => {
+                  setSelectedPostModal(null);
+                  setCommentsModalPost(postObj);
+                }
+              )}
           </View>
         </View>
       </Modal>
@@ -7005,7 +6985,7 @@ export default function MessagesScreen() {
         onRequestClose={() => setCommentsModalPost(null)}
       >
         <View style={styles.floatingOverlayCenter}>
-          <View style={styles.commentsModalContent}>
+          <View style={styles.modalContentCenter}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Comments 💬</Text>
               <TouchableOpacity
@@ -7018,245 +6998,166 @@ export default function MessagesScreen() {
             </View>
 
             {commentsModalPost &&
-              (() => {
-                const liveCommentsPost =
-                  allPosts.find(p => p.id === commentsModalPost.id) || commentsModalPost;
-                const visibleComments = (liveCommentsPost.comments || []).filter(
-                  c => !isBlockedBidirectional(c.userId, c.user)
-                );
-
-                return (
-                  <View style={{ flex: 1, width: '100%' }}>
-                    <ScrollView
-                      style={{ flex: 1 }}
-                      showsVerticalScrollIndicator={false}
-                      contentContainerStyle={{ paddingBottom: 15 }}
-                    >
-                      {visibleComments.length === 0 ? (
-                        <Text
-                          style={{
-                            color: theme.textMuted,
-                            textAlign: 'center',
-                            marginVertical: 30,
-                            fontSize: 13,
-                          }}
-                        >
-                          No comments yet. Be the first to comment!
-                        </Text>
-                      ) : (
-                        visibleComments.map(c => {
-                          const commentTimeAgo = getTimeAgo(c.createdAt);
-                          const commentUserObj = allUsers.find(
-                            u => u.uid === c.userId || u.name === c.user
-                          );
-                          return (
-                            <View key={c.id} style={styles.commentRow}>
-                              <TouchableOpacity
-                                onPress={() => {
-                                  setCommentsModalPost(null);
-                                  handleOpenUserProfile(c.userId, c.user);
-                                }}
-                                activeOpacity={0.85}
-                              >
-                                {c.avatarUrl ? (
-                                  <Image source={{ uri: c.avatarUrl }} style={styles.commentAvatar} />
-                                ) : (
-                                  <View style={styles.commentAvatarPlaceholder}>
-                                    <Text
-                                      style={{ color: '#EAB308', fontSize: 10, fontWeight: 'bold' }}
-                                    >
-                                      {c.user ? c.user[0].toUpperCase() : 'U'}
-                                    </Text>
-                                  </View>
-                                )}
-                              </TouchableOpacity>
-                              <View style={styles.commentBubble}>
-                                <View
-                                  style={{
-                                    flexDirection: 'row',
-                                    justifyContent: 'space-between',
-                                    alignItems: 'center',
-                                    marginBottom: 2,
-                                  }}
-                                >
-                                  <TouchableOpacity
-                                    onPress={() => {
-                                      setCommentsModalPost(null);
-                                      handleOpenUserProfile(c.userId, c.user);
-                                    }}
-                                    activeOpacity={0.85}
-                                  >
-                                    <View
-                                      style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
-                                    >
-                                      <Text style={styles.commentUser}>{c.user}</Text>
-                                      {commentUserObj?.isVip && (
-                                        <Ionicons name="checkmark-circle" size={12} color="#EAB308" />
-                                      )}
-                                    </View>
-                                  </TouchableOpacity>
-                                  <Text style={styles.commentTimeText}>{commentTimeAgo}</Text>
-                                </View>
-                                <Text style={styles.commentText}>{c.text}</Text>
-                              </View>
-                            </View>
-                          );
-                        })
-                      )}
-                    </ScrollView>
-
-                    <View style={styles.commentInputRow}>
-                      <TextInput
-                        style={styles.commentInput}
-                        placeholder="Write a comment..."
-                        placeholderTextColor={theme.textSubtle}
-                        value={modalCommentInput}
-                        onChangeText={setModalCommentInput}
-                      />
-                      <TouchableOpacity
-                        style={styles.commentSendBtn}
-                        onPress={() => handleAddProfilePostComment(liveCommentsPost.id)}
-                        activeOpacity={0.85}
-                      >
-                        <Ionicons name="send" size={14} color="#09090B" />
-                      </TouchableOpacity>
-                    </View>
-                  </View>
-                );
-              })()}
+              renderDiscoverStyleCommentsBody(commentsModalPost, (uid, name) => {
+                setCommentsModalPost(null);
+                handleOpenUserProfile(uid, name);
+              })}
           </View>
         </View>
       </Modal>
 
-      {/* Media Lightbox Modal */}
+      {/* Media Fullscreen Lightbox Modal (Outside Rooms) */}
       <Modal
         visible={!!lightboxMedia}
         transparent
         animationType="fade"
-        onRequestClose={() => setLightboxMedia(null)}
+        onRequestClose={handleCloseOuterLightbox}
       >
         <View style={styles.floatingLightbox}>
-          {!!lightboxMedia && (
-            <>
-              <View style={styles.lightboxTopBar}>
-                <TouchableOpacity
-                  style={styles.closeFullScreenBtn}
-                  onPress={() => setLightboxMedia(null)}
-                >
-                  <Ionicons name="close" size={24} color="#FAFAFA" />
-                </TouchableOpacity>
-              </View>
+          <View style={styles.lightboxTopBar}>
+            <TouchableOpacity
+              style={styles.closeFullScreenBtn}
+              onPress={handleCloseOuterLightbox}
+            >
+              <Ionicons name="close" size={24} color="#FAFAFA" />
+            </TouchableOpacity>
+          </View>
 
-              <View style={styles.lightboxBody}>
-                {lightboxMedia.type === 'video' ? (
-                  <FullscreenMediaPlayer key={lightboxMedia.uri} uri={lightboxMedia.uri} styles={styles} />
-                ) : (
-                  <Image
-                    source={{ uri: lightboxMedia.uri }}
-                    style={styles.lightboxImage}
-                    resizeMode="contain"
-                  />
-                )}
-              </View>
+          <View style={styles.lightboxBody}>
+            {lightboxMedia?.type === 'video' ? (
+              <FullscreenMediaPlayer
+                key={lightboxMedia.uri}
+                uri={lightboxMedia.uri}
+                styles={styles}
+              />
+            ) : lightboxMedia?.uri ? (
+              <Image
+                source={{ uri: lightboxMedia.uri }}
+                style={styles.lightboxImage}
+                resizeMode="contain"
+              />
+            ) : null}
+          </View>
 
-              <View style={styles.lightboxBottomCaptionCard}>
-                {!!lightboxMedia.senderName && (
-                  <Text style={styles.lightboxSender}>{lightboxMedia.senderName}</Text>
-                )}
-                <Text style={styles.lightboxBottomCaptionText}>
-                  {lightboxMedia.caption?.trim()
-                    ? lightboxMedia.caption
-                    : 'No additional text attached'}
-                </Text>
-              </View>
-            </>
-          )}
+          <View style={styles.lightboxBottomCaptionCard}>
+            {!!lightboxMedia?.senderName && (
+              <Text style={styles.lightboxSender}>{lightboxMedia.senderName}</Text>
+            )}
+            <Text style={styles.lightboxBottomCaptionText}>
+              {lightboxMedia?.caption?.trim()
+                ? lightboxMedia.caption
+                : 'No additional text attached'}
+            </Text>
+          </View>
         </View>
       </Modal>
     </View>
   );
 }
 
-const createStyles = (theme: ReturnType<typeof getMessagesTheme>) =>
+const createStyles = (
+  theme: ReturnType<typeof getMessagesTheme>,
+  topSafePadding: number,
+  roomTopSafePadding: number
+) =>
   StyleSheet.create({
-    container: { flex: 1, backgroundColor: theme.bg, paddingTop: 50 },
+    container: {
+      flex: 1,
+      backgroundColor: theme.bg,
+      paddingTop: topSafePadding,
+      paddingHorizontal: 16,
+    },
     header: {
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
-      paddingHorizontal: 20,
-      paddingBottom: 14,
+      marginBottom: 12,
     },
-    eyebrow: { color: '#EAB308', fontSize: 11, fontWeight: '800', letterSpacing: 0.6 },
-    headerTitle: { color: theme.text, fontSize: 24, fontWeight: '900', fontStyle: 'italic' },
-    accent: { color: '#EAB308' },
-
+    eyebrow: {
+      color: '#EAB308',
+      fontSize: 12,
+      fontWeight: '700',
+      textTransform: 'uppercase',
+      letterSpacing: 1,
+    },
+    headerTitle: {
+      color: theme.text,
+      fontSize: 28,
+      fontWeight: 'bold',
+    },
+    accent: {
+      color: '#EAB308',
+    },
     subTabsRow: {
       flexDirection: 'row',
-      marginHorizontal: 20,
       backgroundColor: theme.surface,
       borderRadius: 14,
       padding: 4,
       borderWidth: 1,
       borderColor: theme.border,
       marginBottom: 12,
+      gap: 4,
     },
     subTabBtn: {
       flex: 1,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
+      paddingVertical: 9,
+      borderRadius: 10,
       gap: 5,
-      paddingVertical: 10,
-      borderRadius: 11,
     },
-    subTabBtnActive: { backgroundColor: '#EAB308' },
-    subTabText: { color: theme.textMuted, fontSize: 12, fontWeight: '800' },
-    subTabTextActive: { color: '#09090B', fontWeight: '900' },
-
-    tabBody: { flex: 1, paddingHorizontal: 20 },
-
-    searchActionRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10 },
+    subTabBtnActive: {
+      backgroundColor: '#EAB308',
+    },
+    subTabText: {
+      color: theme.textMuted,
+      fontWeight: '700',
+      fontSize: 12,
+    },
+    subTabTextActive: {
+      color: '#09090B',
+    },
+    tabBody: {
+      flex: 1,
+    },
+    searchActionRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      marginBottom: 8,
+    },
     searchBox: {
       flex: 1,
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 8,
       backgroundColor: theme.surface,
       borderRadius: 12,
+      borderWidth: 1,
+      borderColor: theme.border,
       paddingHorizontal: 12,
       height: 44,
-      borderWidth: 1,
-      borderColor: theme.border,
-    },
-    searchInput: { flex: 1, color: theme.text, fontSize: 14 },
-
-    compactSearchBox: {
-      flexDirection: 'row',
-      alignItems: 'center',
       gap: 8,
-      backgroundColor: theme.surface,
-      borderRadius: 10,
-      paddingHorizontal: 10,
-      height: 36,
-      borderWidth: 1,
-      borderColor: theme.border,
-      marginBottom: 10,
     },
-    compactSearchInput: { flex: 1, color: theme.text, fontSize: 13, paddingVertical: 0 },
-
+    searchInput: {
+      flex: 1,
+      color: theme.text,
+      fontSize: 14,
+    },
     filterBtn: {
       width: 44,
       height: 44,
       borderRadius: 12,
       backgroundColor: theme.surface,
       borderWidth: 1,
-      borderColor: theme.border,
+      borderColor: '#EAB308',
       alignItems: 'center',
       justifyContent: 'center',
       position: 'relative',
     },
-    filterBtnActive: { backgroundColor: '#EAB308', borderColor: '#EAB308' },
+    filterBtnActive: {
+      backgroundColor: '#EAB308',
+    },
     filterActiveDot: {
       position: 'absolute',
       top: 7,
@@ -7264,9 +7165,8 @@ const createStyles = (theme: ReturnType<typeof getMessagesTheme>) =>
       width: 7,
       height: 7,
       borderRadius: 4,
-      backgroundColor: '#EF4444',
+      backgroundColor: '#22C55E',
     },
-
     filterDrawerCard: {
       backgroundColor: theme.surface,
       borderRadius: 14,
@@ -7281,9 +7181,16 @@ const createStyles = (theme: ReturnType<typeof getMessagesTheme>) =>
       alignItems: 'center',
       marginBottom: 8,
     },
-    filterDrawerTitle: { color: theme.textSecondary, fontSize: 12, fontWeight: '800', flex: 1 },
-    filterResetText: { color: '#EAB308', fontSize: 12, fontWeight: '800' },
-
+    filterDrawerTitle: {
+      color: theme.textSecondary,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    filterResetText: {
+      color: '#EAB308',
+      fontSize: 12,
+      fontWeight: '700',
+    },
     iconActionBtn: {
       width: 44,
       height: 44,
@@ -7292,121 +7199,48 @@ const createStyles = (theme: ReturnType<typeof getMessagesTheme>) =>
       alignItems: 'center',
       justifyContent: 'center',
     },
-
     pinHelperText: {
       color: theme.textSubtle,
       fontSize: 11,
       marginBottom: 8,
     },
-
-    multiSportWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginBottom: 4 },
+    multiSportWrap: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 7,
+      marginBottom: 8,
+    },
     sportFilterChip: {
       paddingHorizontal: 11,
       paddingVertical: 7,
-      borderRadius: 10,
+      borderRadius: 16,
       backgroundColor: theme.surfaceAlt,
       borderWidth: 1,
-      borderColor: theme.borderSubtle,
-    },
-    sportFilterChipActive: { backgroundColor: '#EAB308', borderColor: '#EAB308' },
-    sportFilterChipText: { color: theme.textMuted, fontSize: 12, fontWeight: '700' },
-    sportFilterChipTextActive: { color: '#09090B', fontWeight: '800' },
-
-    compactScopeRow: {
-      flexDirection: 'row',
-      gap: 6,
-      marginBottom: 10,
-    },
-    compactScopeBtn: {
-      flex: 1,
-      paddingVertical: 8,
-      borderRadius: 10,
-      backgroundColor: theme.surface,
-      borderWidth: 1,
       borderColor: theme.border,
-      alignItems: 'center',
     },
-    compactScopeBtnActive: {
+    sportFilterChipActive: {
       backgroundColor: '#EAB308',
       borderColor: '#EAB308',
     },
-    compactScopeText: {
+    sportFilterChipText: {
       color: theme.textMuted,
       fontSize: 12,
-      fontWeight: '800',
+      fontWeight: '600',
     },
-    compactScopeTextActive: {
+    sportFilterChipTextActive: {
       color: '#09090B',
-      fontWeight: '900',
+      fontWeight: '700',
     },
-    countrySubheader: {
-      color: '#EAB308',
-      fontSize: 13,
-      fontWeight: '900',
-      marginBottom: 8,
-    },
-
-    leaderboardSortRow: { flexDirection: 'row', gap: 8, marginBottom: 10 },
-    sortPillBtn: {
-      flex: 1,
-      paddingVertical: 8,
-      borderRadius: 10,
-      backgroundColor: theme.surface,
-      borderWidth: 1,
-      borderColor: theme.border,
-      alignItems: 'center',
-    },
-    sortPillBtnActive: { backgroundColor: '#EAB308', borderColor: '#EAB308' },
-    sortPillText: { color: theme.textMuted, fontSize: 12, fontWeight: '800' },
-    sortPillTextActive: { color: '#09090B', fontWeight: '900' },
-
-    leaderboardHeaderBar: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      paddingHorizontal: 10,
-      paddingBottom: 6,
-      borderBottomWidth: 1,
-      borderBottomColor: theme.border,
-      marginBottom: 6,
-    },
-    lbColText: { color: theme.textSubtle, fontSize: 11, fontWeight: '800' },
-    leaderboardRowCard: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      backgroundColor: theme.surface,
-      borderRadius: 14,
-      padding: 10,
-      marginBottom: 8,
-      borderWidth: 1,
-      borderColor: theme.border,
-    },
-    lbRankNum: { fontSize: 13, fontWeight: '900' },
-    lbGroupLogoBox: {
-      width: 34,
-      height: 34,
-      borderRadius: 10,
-      backgroundColor: theme.surfaceAlt,
-      borderWidth: 1,
-      borderColor: theme.borderSubtle,
-      alignItems: 'center',
-      justifyContent: 'center',
-      overflow: 'hidden',
-      marginRight: 8,
-    },
-    lbGroupLogoLetter: { color: '#EAB308', fontSize: 14, fontWeight: '900' },
-    lbMetricValue: { color: theme.textSecondary, fontSize: 12, fontWeight: '800' },
-    lbStageSub: { color: theme.textSubtle, fontSize: 10, fontWeight: '700' },
-
     listCard: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 12,
       backgroundColor: theme.surface,
       borderRadius: 16,
-      padding: 14,
+      padding: 13,
       marginBottom: 10,
       borderWidth: 1,
       borderColor: theme.border,
+      gap: 12,
     },
     pinnedListCard: {
       borderColor: '#EAB308',
@@ -7423,38 +7257,33 @@ const createStyles = (theme: ReturnType<typeof getMessagesTheme>) =>
       justifyContent: 'center',
       overflow: 'hidden',
     },
-    smallAvatar: {
-      width: 36,
-      height: 36,
-      borderRadius: 18,
-      backgroundColor: theme.surfaceAlt,
+    avatarImg: {
+      width: '100%',
+      height: '100%',
+    },
+    avatarLetter: {
+      color: '#EAB308',
+      fontWeight: 'bold',
+      fontSize: 17,
+    },
+    groupBadgeIcon: {
+      width: 46,
+      height: 46,
+      borderRadius: 14,
       borderWidth: 1,
-      borderColor: theme.borderSubtle,
       alignItems: 'center',
       justifyContent: 'center',
-      overflow: 'hidden',
     },
     groupHeaderAvatar: {
-      width: 36,
-      height: 36,
-      borderRadius: 11,
+      width: 40,
+      height: 40,
+      borderRadius: 12,
       backgroundColor: theme.surfaceAlt,
       borderWidth: 1,
       borderColor: '#EAB308',
       alignItems: 'center',
       justifyContent: 'center',
       overflow: 'hidden',
-    },
-    avatarImg: { width: '100%', height: '100%' },
-    avatarLetter: { color: '#EAB308', fontSize: 16, fontWeight: '900' },
-
-    groupBadgeIcon: {
-      width: 44,
-      height: 44,
-      borderRadius: 14,
-      borderWidth: 1,
-      alignItems: 'center',
-      justifyContent: 'center',
     },
     cardTopLine: {
       flexDirection: 'row',
@@ -7463,11 +7292,38 @@ const createStyles = (theme: ReturnType<typeof getMessagesTheme>) =>
       marginBottom: 2,
       gap: 6,
     },
-    cardTitle: { color: theme.text, fontSize: 15, fontWeight: '800' },
-    timeLabel: { color: theme.textSubtle, fontSize: 11 },
-    groupSportsSubtitle: { color: '#EAB308', fontSize: 11, fontWeight: '700', marginBottom: 2 },
-    cardSubtitle: { color: theme.textMuted, fontSize: 12 },
-
+    cardTitle: {
+      color: theme.text,
+      fontWeight: 'bold',
+      fontSize: 14,
+      flexShrink: 1,
+    },
+    timeLabel: {
+      color: theme.textSubtle,
+      fontSize: 11,
+    },
+    groupSportsSubtitle: {
+      color: '#EAB308',
+      fontSize: 11,
+      fontWeight: '600',
+      marginBottom: 2,
+    },
+    cardSubtitle: {
+      color: theme.textMuted,
+      fontSize: 12,
+    },
+    groupMetaRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      flexWrap: 'wrap',
+      gap: 8,
+      marginTop: 5,
+    },
+    metaChipText: {
+      color: theme.textSubtle,
+      fontSize: 11,
+      fontWeight: '600',
+    },
     boostBadgeSmall: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -7478,10 +7334,10 @@ const createStyles = (theme: ReturnType<typeof getMessagesTheme>) =>
       borderWidth: 1,
       backgroundColor: theme.surfaceAlt,
     },
-    boostBadgeSmallText: { fontSize: 10, fontWeight: '900' },
-
-    groupMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 6, flexWrap: 'wrap' },
-    metaChipText: { color: theme.textMuted, fontSize: 11, fontWeight: '700' },
+    boostBadgeSmallText: {
+      fontSize: 10,
+      fontWeight: '800',
+    },
     pendingPill: {
       backgroundColor: '#EAB30822',
       borderWidth: 1,
@@ -7490,8 +7346,128 @@ const createStyles = (theme: ReturnType<typeof getMessagesTheme>) =>
       paddingVertical: 2,
       borderRadius: 8,
     },
-    pendingPillText: { color: '#EAB308', fontSize: 10, fontWeight: '800' },
-
+    pendingPillText: {
+      color: '#EAB308',
+      fontSize: 10,
+      fontWeight: '700',
+    },
+    compactScopeRow: {
+      flexDirection: 'row',
+      backgroundColor: theme.surface,
+      borderRadius: 12,
+      padding: 3,
+      borderWidth: 1,
+      borderColor: theme.border,
+      marginBottom: 6,
+      gap: 3,
+    },
+    compactScopeBtn: {
+      flex: 1,
+      paddingVertical: 7,
+      borderRadius: 9,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    compactScopeBtnActive: {
+      backgroundColor: '#EAB308',
+    },
+    compactScopeText: {
+      color: theme.textMuted,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    compactScopeTextActive: {
+      color: '#09090B',
+    },
+    countrySubheader: {
+      color: '#EAB308',
+      fontSize: 12,
+      fontWeight: '700',
+      marginBottom: 8,
+    },
+    leaderboardSortRow: {
+      flexDirection: 'row',
+      gap: 6,
+      marginBottom: 8,
+    },
+    sortPillBtn: {
+      flex: 1,
+      paddingVertical: 7,
+      borderRadius: 10,
+      backgroundColor: theme.surface,
+      borderWidth: 1,
+      borderColor: theme.border,
+      alignItems: 'center',
+    },
+    sortPillBtnActive: {
+      backgroundColor: '#EAB30822',
+      borderColor: '#EAB308',
+    },
+    sortPillText: {
+      color: theme.textMuted,
+      fontSize: 11,
+      fontWeight: '700',
+    },
+    sortPillTextActive: {
+      color: '#EAB308',
+    },
+    leaderboardHeaderBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      borderBottomWidth: 1,
+      borderBottomColor: theme.border,
+      marginBottom: 6,
+    },
+    lbColText: {
+      color: theme.textSubtle,
+      fontSize: 10,
+      fontWeight: '700',
+      textTransform: 'uppercase',
+    },
+    leaderboardRowCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: theme.surface,
+      borderRadius: 13,
+      paddingHorizontal: 10,
+      paddingVertical: 10,
+      marginBottom: 7,
+      borderWidth: 1,
+      borderColor: theme.border,
+      gap: 6,
+    },
+    lbRankNum: {
+      fontSize: 13,
+      fontWeight: '900',
+    },
+    lbGroupLogoBox: {
+      width: 34,
+      height: 34,
+      borderRadius: 10,
+      backgroundColor: theme.surfaceAlt,
+      borderWidth: 1,
+      borderColor: theme.borderSubtle,
+      alignItems: 'center',
+      justifyContent: 'center',
+      overflow: 'hidden',
+    },
+    lbGroupLogoLetter: {
+      color: '#EAB308',
+      fontWeight: '800',
+      fontSize: 13,
+    },
+    lbMetricValue: {
+      color: theme.text,
+      fontSize: 12,
+      fontWeight: '800',
+    },
+    lbStageSub: {
+      color: theme.textSubtle,
+      fontSize: 9,
+      fontWeight: '700',
+    },
     emptyCard: {
       backgroundColor: theme.surface,
       borderRadius: 18,
@@ -7500,44 +7476,86 @@ const createStyles = (theme: ReturnType<typeof getMessagesTheme>) =>
       borderWidth: 1,
       borderColor: theme.border,
       marginTop: 12,
+      gap: 8,
     },
-    emptyTitle: { color: theme.text, fontSize: 16, fontWeight: '800', marginTop: 10 },
+    emptyTitle: {
+      color: theme.text,
+      fontWeight: 'bold',
+      fontSize: 16,
+    },
     emptySub: {
       color: theme.textMuted,
       fontSize: 13,
       textAlign: 'center',
-      marginTop: 4,
-      marginBottom: 16,
     },
     emptyPrimaryBtn: {
+      marginTop: 6,
       backgroundColor: '#EAB308',
       paddingHorizontal: 18,
       paddingVertical: 10,
       borderRadius: 12,
     },
-    emptyPrimaryBtnText: { color: '#09090B', fontWeight: '900', fontSize: 13 },
-
-    modalOverlay: { flex: 1, backgroundColor: theme.overlay, justifyContent: 'flex-end' },
+    emptyPrimaryBtnText: {
+      color: '#09090B',
+      fontWeight: 'bold',
+      fontSize: 13,
+    },
+    modalOverlay: {
+      flex: 1,
+      backgroundColor: theme.overlay,
+      justifyContent: 'flex-end',
+    },
+    floatingOverlayCenter: {
+      flex: 1,
+      backgroundColor: theme.centerOverlay,
+      justifyContent: 'center',
+      padding: 16,
+      zIndex: 9999,
+      elevation: 99,
+    },
+    fullScreenSheet: {
+      flex: 1,
+      backgroundColor: theme.bg,
+      paddingTop: roomTopSafePadding,
+      paddingHorizontal: 18,
+    },
+    roomSheet: {
+      flex: 1,
+      backgroundColor: theme.bg,
+      paddingTop: roomTopSafePadding,
+      paddingHorizontal: 16,
+      paddingBottom: 12,
+    },
     modalSheet: {
       backgroundColor: theme.surface,
       borderTopLeftRadius: 24,
       borderTopRightRadius: 24,
       padding: 20,
-      maxHeight: '86%',
-      borderTopWidth: 1,
+      maxHeight: '88%',
+      borderWidth: 1,
       borderColor: theme.border,
     },
-    fullScreenSheet: {
+    profileModalSheet: {
       flex: 1,
+      backgroundColor: theme.bg,
+      borderRadius: 24,
+      padding: 18,
+      borderWidth: 1,
+      borderColor: theme.border,
+      marginVertical: 12,
+    },
+    modalContentCenter: {
       backgroundColor: theme.surface,
-      paddingTop: 54,
-      paddingHorizontal: 20,
+      borderRadius: 20,
+      padding: 18,
+      maxHeight: '84%',
+      borderWidth: 1,
+      borderColor: theme.border,
     },
     fullScreenSettingsHeader: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 10,
-      paddingTop: 4,
       paddingBottom: 12,
       borderBottomWidth: 1,
       borderBottomColor: theme.border,
@@ -7545,84 +7563,71 @@ const createStyles = (theme: ReturnType<typeof getMessagesTheme>) =>
     fullScreenSettingsTitle: {
       color: theme.text,
       fontSize: 18,
-      fontWeight: '900',
+      fontWeight: 'bold',
     },
     closeFullScreenBtn: {
-      width: 38,
-      height: 38,
-      borderRadius: 19,
+      width: 36,
+      height: 36,
+      borderRadius: 18,
       backgroundColor: theme.surfaceAlt,
       borderWidth: 1,
-      borderColor: theme.borderSubtle,
+      borderColor: theme.border,
       alignItems: 'center',
       justifyContent: 'center',
-    },
-    roomSheet: {
-      flex: 1,
-      backgroundColor: theme.bg,
-      paddingTop: 50,
-      paddingHorizontal: 16,
-      paddingBottom: 12,
     },
     modalHeader: {
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
-      marginBottom: 10,
+      marginBottom: 14,
     },
-    modalTitle: { color: theme.text, fontSize: 18, fontWeight: '900' },
-
+    modalTitle: {
+      color: theme.text,
+      fontSize: 20,
+      fontWeight: 'bold',
+    },
+    compactSearchBox: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: theme.surface,
+      borderRadius: 11,
+      borderWidth: 1,
+      borderColor: theme.border,
+      paddingHorizontal: 10,
+      height: 38,
+      gap: 7,
+      marginBottom: 12,
+    },
+    compactSearchInput: {
+      flex: 1,
+      color: theme.text,
+      fontSize: 13,
+      paddingVertical: 0,
+    },
     userPickRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 12,
-      paddingVertical: 12,
+      paddingVertical: 10,
       borderBottomWidth: 1,
       borderBottomColor: theme.border,
+      gap: 12,
     },
-
-    fieldLabel: { color: theme.textSecondary, fontSize: 12, fontWeight: '800', marginBottom: 6, marginTop: 10 },
-    input: {
+    smallAvatar: {
+      width: 38,
+      height: 38,
+      borderRadius: 19,
       backgroundColor: theme.surfaceAlt,
       borderWidth: 1,
-      borderColor: theme.borderSubtle,
-      borderRadius: 12,
-      paddingHorizontal: 14,
-      paddingVertical: 11,
-      color: theme.text,
-      fontSize: 14,
-      marginBottom: 8,
-    },
-    privacyRow: { flexDirection: 'row', gap: 10, marginTop: 4, marginBottom: 16 },
-    privacyCard: {
-      flex: 1,
-      backgroundColor: theme.surfaceAlt,
-      borderRadius: 14,
-      padding: 12,
-      borderWidth: 1,
-      borderColor: theme.borderSubtle,
+      borderColor: '#EAB308',
       alignItems: 'center',
-      gap: 4,
+      justifyContent: 'center',
+      overflow: 'hidden',
     },
-    privacyCardPublic: { borderColor: '#22C55E', backgroundColor: '#22C55E12' },
-    privacyCardPrivate: { borderColor: '#EAB308', backgroundColor: '#EAB30812' },
-    privacyTitle: { color: theme.text, fontSize: 13, fontWeight: '800' },
-    privacySub: { color: theme.textMuted, fontSize: 11, textAlign: 'center' },
-
-    primarySubmitBtn: {
-      backgroundColor: '#EAB308',
-      borderRadius: 14,
-      paddingVertical: 14,
-      alignItems: 'center',
-      marginBottom: 20,
-    },
-    primarySubmitBtnText: { color: '#09090B', fontWeight: '900', fontSize: 14 },
-
     roomHeader: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 10,
-      paddingBottom: 10,
+      paddingBottom: 12,
       borderBottomWidth: 1,
       borderBottomColor: theme.border,
     },
@@ -7636,13 +7641,18 @@ const createStyles = (theme: ReturnType<typeof getMessagesTheme>) =>
       alignItems: 'center',
       justifyContent: 'center',
     },
-    roomTitle: { color: theme.text, fontSize: 15, fontWeight: '900' },
-    roomSubtitle: { color: theme.textMuted, fontSize: 11 },
-
+    roomTitle: {
+      color: theme.text,
+      fontSize: 16,
+      fontWeight: 'bold',
+    },
+    roomSubtitle: {
+      color: theme.textMuted,
+      fontSize: 11,
+    },
     pinnedBanner: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 8,
       backgroundColor: theme.pinnedBg,
       borderWidth: 1,
       borderColor: '#EAB30866',
@@ -7650,17 +7660,30 @@ const createStyles = (theme: ReturnType<typeof getMessagesTheme>) =>
       paddingHorizontal: 12,
       paddingVertical: 8,
       marginTop: 8,
+      gap: 8,
     },
-    pinnedBannerTitle: { color: '#EAB308', fontSize: 11, fontWeight: '800' },
-    pinnedBannerText: { color: theme.textSecondary, fontSize: 12 },
-
-    messagesScroll: { flex: 1 },
-    emptyChatHint: { color: theme.textSubtle, textAlign: 'center', marginTop: 30, fontSize: 13 },
-
+    pinnedBannerTitle: {
+      color: '#EAB308',
+      fontSize: 11,
+      fontWeight: '700',
+    },
+    pinnedBannerText: {
+      color: theme.textSecondary,
+      fontSize: 12,
+    },
+    messagesScroll: {
+      flex: 1,
+    },
+    emptyChatHint: {
+      color: theme.textSubtle,
+      textAlign: 'center',
+      marginTop: 40,
+      fontSize: 13,
+    },
     swipeWrapper: {
       position: 'relative',
       justifyContent: 'center',
-      marginBottom: 10,
+      marginBottom: 8,
       maxWidth: '82%',
     },
     swipeAnimatedBubble: {
@@ -7668,55 +7691,61 @@ const createStyles = (theme: ReturnType<typeof getMessagesTheme>) =>
     },
     swipeReplyIconLeft: {
       position: 'absolute',
-      left: -34,
-      width: 26,
-      height: 26,
-      borderRadius: 13,
+      left: -28,
+      width: 24,
+      height: 24,
+      borderRadius: 12,
       backgroundColor: '#EAB308',
       alignItems: 'center',
       justifyContent: 'center',
     },
     swipeReplyIconRight: {
       position: 'absolute',
-      right: -34,
-      width: 26,
-      height: 26,
-      borderRadius: 13,
+      right: -28,
+      width: 24,
+      height: 24,
+      borderRadius: 12,
       backgroundColor: '#EAB308',
       alignItems: 'center',
       justifyContent: 'center',
     },
-
-    bubbleRow: { width: '100%' },
-    bubbleLeft: { alignSelf: 'flex-start' },
-    bubbleRight: { alignSelf: 'flex-end' },
+    bubbleRow: {
+      maxWidth: '100%',
+    },
+    bubbleRight: {
+      alignSelf: 'flex-end',
+    },
+    bubbleLeft: {
+      alignSelf: 'flex-start',
+    },
     bubble: {
-      width: '100%',
       borderRadius: 16,
-      paddingHorizontal: 12,
+      paddingHorizontal: 13,
       paddingVertical: 9,
+    },
+    bubbleMe: {
+      backgroundColor: '#EAB308',
+      borderBottomRightRadius: 4,
+    },
+    bubbleOther: {
+      backgroundColor: theme.surface,
       borderWidth: 1,
+      borderColor: theme.border,
+      borderBottomLeftRadius: 4,
     },
     highlightedBubble: {
       borderColor: '#EAB308',
       borderWidth: 2,
     },
-    bubbleMe: { backgroundColor: '#EAB308', borderColor: '#EAB308' },
-    bubbleOther: { backgroundColor: theme.surface, borderColor: theme.border },
-    senderTag: { fontSize: 11, fontWeight: '900' },
-    adminTag: {
-      fontSize: 9,
-      fontWeight: '900',
-      color: '#EAB308',
-      backgroundColor: '#EAB30822',
-      paddingHorizontal: 5,
-      paddingVertical: 1,
-      borderRadius: 5,
+    senderTag: {
+      fontSize: 11,
+      fontWeight: '800',
     },
-    bubbleText: { color: theme.textSecondary, fontSize: 14, lineHeight: 19 },
-    bubbleFooterRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', marginTop: 4 },
-    bubbleTime: { color: theme.textSubtle, fontSize: 10 },
-
+    adminTag: {
+      color: '#22C55E',
+      fontSize: 9,
+      fontWeight: '800',
+    },
     replyQuoteBox: {
       borderLeftWidth: 3,
       borderRadius: 8,
@@ -7725,7 +7754,7 @@ const createStyles = (theme: ReturnType<typeof getMessagesTheme>) =>
       marginBottom: 6,
     },
     replyQuoteBoxMe: {
-      backgroundColor: 'rgba(9,9,11,0.12)',
+      backgroundColor: 'rgba(9, 9, 11, 0.14)',
       borderLeftColor: '#09090B',
     },
     replyQuoteBoxOther: {
@@ -7733,59 +7762,55 @@ const createStyles = (theme: ReturnType<typeof getMessagesTheme>) =>
       borderLeftColor: '#EAB308',
     },
     replyQuoteAuthor: {
-      fontSize: 11,
+      fontSize: 10,
       fontWeight: '800',
-      color: '#EAB308',
       marginBottom: 1,
     },
     replyQuoteText: {
-      fontSize: 12,
+      fontSize: 11,
       color: theme.textMuted,
     },
-
     replyComposerBanner: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 8,
       backgroundColor: theme.surface,
       borderWidth: 1,
       borderColor: theme.border,
       borderRadius: 12,
       paddingHorizontal: 10,
-      paddingVertical: 7,
-      marginBottom: 6,
+      paddingVertical: 8,
+      marginTop: 6,
+      gap: 8,
     },
     replyComposerAccentBar: {
       width: 3,
-      alignSelf: 'stretch',
+      height: 28,
       borderRadius: 2,
       backgroundColor: '#EAB308',
     },
     replyComposerTitle: {
       color: '#EAB308',
       fontSize: 11,
-      fontWeight: '800',
+      fontWeight: '700',
     },
     replyComposerText: {
-      color: theme.textMuted,
+      color: theme.textSecondary,
       fontSize: 12,
     },
-
     chatInlineMedia: {
-      width: 210,
-      height: 150,
+      width: 190,
+      height: 140,
       borderRadius: 12,
       marginBottom: 6,
-      backgroundColor: theme.surfaceAlt,
     },
     chatInlineVideo: {
-      width: 210,
-      height: 150,
+      width: 190,
+      height: 140,
       borderRadius: 12,
       marginBottom: 6,
-      backgroundColor: '#000',
     },
     videoPreviewCard: {
+      backgroundColor: '#09090B',
       overflow: 'hidden',
       alignItems: 'center',
       justifyContent: 'center',
@@ -7795,31 +7820,50 @@ const createStyles = (theme: ReturnType<typeof getMessagesTheme>) =>
       width: 38,
       height: 38,
       borderRadius: 19,
-      backgroundColor: '#EAB308',
+      backgroundColor: 'rgba(234, 179, 8, 0.92)',
       alignItems: 'center',
       justifyContent: 'center',
     },
-
     pendingMediaPreviewBox: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 10,
       backgroundColor: theme.surface,
       borderWidth: 1,
       borderColor: '#EAB308',
       borderRadius: 12,
       padding: 8,
-      marginBottom: 6,
+      marginTop: 6,
+      gap: 10,
     },
     pendingMediaThumb: {
       width: 48,
       height: 48,
       borderRadius: 8,
-      backgroundColor: theme.surfaceAlt,
     },
-    pendingMediaTitle: { color: theme.text, fontSize: 12, fontWeight: '800' },
-    pendingMediaSub: { color: theme.textMuted, fontSize: 11 },
-
+    pendingMediaTitle: {
+      color: theme.text,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    pendingMediaSub: {
+      color: theme.textMuted,
+      fontSize: 11,
+    },
+    bubbleText: {
+      color: theme.text,
+      fontSize: 14,
+      lineHeight: 19,
+    },
+    bubbleFooterRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'flex-end',
+      marginTop: 4,
+    },
+    bubbleTime: {
+      color: theme.textSubtle,
+      fontSize: 10,
+    },
     reactionsRow: {
       flexDirection: 'row',
       flexWrap: 'wrap',
@@ -7828,26 +7872,30 @@ const createStyles = (theme: ReturnType<typeof getMessagesTheme>) =>
     },
     reactionChip: {
       backgroundColor: theme.surfaceAlt,
-      borderWidth: 1,
-      borderColor: theme.borderSubtle,
+      borderRadius: 10,
       paddingHorizontal: 7,
       paddingVertical: 2,
-      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: theme.borderSubtle,
     },
     reactionChipMine: {
       borderColor: '#EAB308',
       backgroundColor: '#EAB30822',
     },
     reactionChipText: {
-      color: theme.textSecondary,
+      color: theme.text,
       fontSize: 11,
       fontWeight: '700',
     },
-
-    composerRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingTop: 6 },
+    composerRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingTop: 8,
+    },
     mediaAttachBtn: {
       width: 38,
-      height: 42,
+      height: 44,
       borderRadius: 12,
       backgroundColor: theme.surface,
       borderWidth: 1,
@@ -7858,128 +7906,212 @@ const createStyles = (theme: ReturnType<typeof getMessagesTheme>) =>
     composerInput: {
       flex: 1,
       backgroundColor: theme.surface,
+      borderRadius: 14,
       borderWidth: 1,
       borderColor: theme.border,
-      borderRadius: 14,
       paddingHorizontal: 12,
-      paddingVertical: 10,
+      height: 44,
       color: theme.text,
       fontSize: 14,
     },
     sendBtn: {
-      width: 42,
-      height: 42,
+      width: 44,
+      height: 44,
       borderRadius: 14,
       backgroundColor: '#EAB308',
       alignItems: 'center',
       justifyContent: 'center',
     },
-
     joinFooterBox: {
       backgroundColor: theme.surface,
+      borderRadius: 16,
+      padding: 14,
       borderWidth: 1,
       borderColor: theme.border,
-      borderRadius: 16,
-      padding: 12,
-      gap: 8,
-      marginTop: 6,
+      marginTop: 8,
+      gap: 10,
     },
-    joinFooterHint: { color: theme.textMuted, fontSize: 12, textAlign: 'center' },
+    joinFooterHint: {
+      color: theme.textMuted,
+      fontSize: 12,
+      textAlign: 'center',
+    },
     joinGroupPrimaryBtn: {
-      backgroundColor: '#EAB308',
-      borderRadius: 12,
-      paddingVertical: 12,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
-      gap: 6,
+      backgroundColor: '#EAB308',
+      borderRadius: 12,
+      paddingVertical: 12,
+      gap: 8,
     },
-    joinGroupPrimaryBtnText: { color: '#09090B', fontWeight: '900', fontSize: 14 },
-
-    settingsPillsRow: { flexDirection: 'row', gap: 6, marginBottom: 14 },
+    joinGroupPrimaryBtnText: {
+      color: '#09090B',
+      fontWeight: 'bold',
+      fontSize: 14,
+    },
+    fieldLabel: {
+      color: theme.textSecondary,
+      fontSize: 13,
+      fontWeight: '600',
+      marginBottom: 6,
+      marginTop: 8,
+    },
+    input: {
+      backgroundColor: theme.surfaceAlt,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: theme.border,
+      paddingHorizontal: 14,
+      paddingVertical: 11,
+      color: theme.text,
+      fontSize: 14,
+      marginBottom: 10,
+    },
+    privacyRow: {
+      flexDirection: 'row',
+      gap: 10,
+      marginTop: 4,
+      marginBottom: 18,
+    },
+    privacyCard: {
+      flex: 1,
+      backgroundColor: theme.surfaceAlt,
+      borderRadius: 14,
+      padding: 12,
+      borderWidth: 1,
+      borderColor: theme.border,
+      gap: 4,
+    },
+    privacyCardPublic: {
+      borderColor: '#22C55E',
+      backgroundColor: '#22C55E12',
+    },
+    privacyCardPrivate: {
+      borderColor: '#EAB308',
+      backgroundColor: '#EAB30812',
+    },
+    privacyTitle: {
+      color: theme.text,
+      fontWeight: 'bold',
+      fontSize: 14,
+    },
+    privacySub: {
+      color: theme.textMuted,
+      fontSize: 11,
+    },
+    primarySubmitBtn: {
+      backgroundColor: '#EAB308',
+      borderRadius: 14,
+      paddingVertical: 13,
+      alignItems: 'center',
+      marginBottom: 16,
+    },
+    primarySubmitBtnText: {
+      color: '#09090B',
+      fontWeight: 'bold',
+      fontSize: 15,
+    },
+    settingsPillsRow: {
+      flexDirection: 'row',
+      gap: 6,
+      marginBottom: 14,
+    },
     settingsPillBtn: {
       flex: 1,
       paddingVertical: 8,
       borderRadius: 10,
-      backgroundColor: theme.surfaceAlt,
-      alignItems: 'center',
+      backgroundColor: theme.surface,
       borderWidth: 1,
-      borderColor: theme.borderSubtle,
+      borderColor: theme.border,
+      alignItems: 'center',
     },
-    settingsPillActive: { backgroundColor: '#EAB308', borderColor: '#EAB308' },
-    settingsPillText: { color: theme.textMuted, fontSize: 11, fontWeight: '800' },
-    settingsPillTextActive: { color: '#09090B', fontWeight: '900' },
-
+    settingsPillActive: {
+      backgroundColor: '#EAB308',
+      borderColor: '#EAB308',
+    },
+    settingsPillText: {
+      color: theme.textMuted,
+      fontSize: 11,
+      fontWeight: '700',
+    },
+    settingsPillTextActive: {
+      color: '#09090B',
+    },
     groupProfileEditRow: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 12,
-      backgroundColor: theme.surfaceAlt,
+      backgroundColor: theme.surface,
       padding: 12,
       borderRadius: 14,
       borderWidth: 1,
-      borderColor: theme.borderSubtle,
-      marginBottom: 10,
+      borderColor: theme.border,
+      marginBottom: 12,
     },
     groupEditAvatarBox: {
       width: 56,
       height: 56,
-      borderRadius: 18,
-      backgroundColor: theme.surfaceDeep,
+      borderRadius: 16,
+      backgroundColor: theme.surfaceAlt,
       borderWidth: 1,
       borderColor: '#EAB308',
       alignItems: 'center',
       justifyContent: 'center',
       overflow: 'hidden',
     },
-
-    sectionHeading: { color: '#EAB308', fontSize: 12, fontWeight: '900', marginBottom: 8 },
-    mutedNote: { color: theme.textSubtle, fontSize: 12, marginBottom: 8 },
-    manageRow: {
+    sectionHeading: {
+      color: '#EAB308',
+      fontSize: 13,
+      fontWeight: '700',
+      marginBottom: 8,
+    },
+    mutedNote: {
+      color: theme.textSubtle,
+      fontSize: 12,
+      marginBottom: 8,
+    },
+    wallpaperActionsRow: {
       flexDirection: 'row',
-      justifyContent: 'space-between',
+      gap: 10,
+      marginBottom: 10,
+    },
+    wallpaperPrimaryBtn: {
+      flex: 1,
+      flexDirection: 'row',
       alignItems: 'center',
-      paddingVertical: 10,
-      borderBottomWidth: 1,
-      borderBottomColor: theme.border,
-      gap: 8,
+      justifyContent: 'center',
+      backgroundColor: '#EAB308',
+      borderRadius: 12,
+      paddingVertical: 11,
+      gap: 6,
     },
-    approveBtn: {
-      backgroundColor: '#22C55E',
-      paddingHorizontal: 10,
-      paddingVertical: 6,
-      borderRadius: 8,
+    wallpaperPrimaryBtnText: {
+      color: '#09090B',
+      fontWeight: 'bold',
+      fontSize: 13,
     },
-    approveBtnText: { color: '#09090B', fontWeight: '900', fontSize: 12 },
-    rejectBtn: {
-      backgroundColor: '#EF444422',
-      borderWidth: 1,
-      borderColor: '#EF4444',
-      paddingHorizontal: 9,
-      paddingVertical: 6,
-      borderRadius: 8,
-    },
-    rejectBtnText: { color: '#EF4444', fontWeight: '800', fontSize: 12 },
-    kickBtn: {
-      backgroundColor: '#F9731622',
-      borderWidth: 1,
-      borderColor: '#F97316',
-      paddingHorizontal: 9,
-      paddingVertical: 6,
-      borderRadius: 8,
-    },
-    kickBtnText: { color: '#F97316', fontWeight: '800', fontSize: 12 },
-    roleToggleBtn: {
+    wallpaperClearBtn: {
+      paddingHorizontal: 14,
+      justifyContent: 'center',
+      borderRadius: 12,
       backgroundColor: theme.surfaceAlt,
       borderWidth: 1,
       borderColor: theme.borderSubtle,
-      paddingHorizontal: 9,
-      paddingVertical: 6,
-      borderRadius: 8,
     },
-    roleToggleBtnActive: { borderColor: '#EF4444' },
-    roleToggleText: { color: theme.textSecondary, fontWeight: '800', fontSize: 11 },
-
+    wallpaperClearBtnText: {
+      color: theme.textSecondary,
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    wallpaperPreview: {
+      width: '100%',
+      height: 130,
+      borderRadius: 14,
+      marginBottom: 12,
+      borderWidth: 1,
+      borderColor: theme.border,
+    },
     membershipActionsBox: {
       marginTop: 22,
       paddingTop: 14,
@@ -7991,59 +8123,72 @@ const createStyles = (theme: ReturnType<typeof getMessagesTheme>) =>
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
-      gap: 8,
       backgroundColor: '#F9731618',
       borderWidth: 1,
       borderColor: '#F97316',
       borderRadius: 12,
       paddingVertical: 12,
+      gap: 8,
     },
-    leaveGroupBtnText: { color: '#F97316', fontWeight: '900', fontSize: 13 },
+    leaveGroupBtnText: {
+      color: '#F97316',
+      fontWeight: '700',
+      fontSize: 13,
+    },
     closeGroupBtn: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
-      gap: 8,
       backgroundColor: '#EF444418',
       borderWidth: 1,
       borderColor: '#EF4444',
       borderRadius: 12,
       paddingVertical: 12,
+      gap: 8,
     },
-    closeGroupBtnText: { color: '#EF4444', fontWeight: '900', fontSize: 13 },
-
+    closeGroupBtnText: {
+      color: '#EF4444',
+      fontWeight: '700',
+      fontSize: 13,
+    },
     boostStatusCard: {
-      backgroundColor: theme.surfaceAlt,
-      borderRadius: 14,
+      backgroundColor: theme.surface,
+      borderRadius: 16,
       padding: 14,
       borderWidth: 1,
       marginBottom: 14,
     },
-    boostCountValue: { fontSize: 16, fontWeight: '900' },
+    boostCountValue: {
+      fontSize: 18,
+      fontWeight: '900',
+    },
     progressBarTrack: {
-      height: 8,
-      backgroundColor: theme.borderSubtle,
-      borderRadius: 4,
+      height: 10,
+      backgroundColor: theme.surfaceAlt,
+      borderRadius: 6,
       overflow: 'hidden',
       marginTop: 10,
       marginBottom: 8,
     },
-    progressBarFill: { height: '100%', borderRadius: 4 },
+    progressBarFill: {
+      height: '100%',
+      borderRadius: 6,
+    },
     stageInfoRow: {
       flexDirection: 'row',
-      alignItems: 'center',
-      gap: 10,
-      backgroundColor: theme.surfaceAlt,
-      borderWidth: 1,
+      alignItems: 'flex-start',
+      backgroundColor: theme.surface,
       borderRadius: 12,
       padding: 10,
+      borderWidth: 1,
       marginBottom: 8,
+      gap: 8,
     },
     boostOptionCard: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      backgroundColor: theme.surfaceAlt,
+      backgroundColor: theme.surface,
       borderRadius: 14,
       padding: 12,
       borderWidth: 1,
@@ -8052,141 +8197,126 @@ const createStyles = (theme: ReturnType<typeof getMessagesTheme>) =>
     },
     packTagPill: {
       fontSize: 10,
-      fontWeight: '900',
+      fontWeight: '800',
       borderWidth: 1,
+      borderRadius: 8,
       paddingHorizontal: 6,
       paddingVertical: 1,
-      borderRadius: 6,
     },
     boostBuyPill: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 4,
-      paddingHorizontal: 10,
-      paddingVertical: 7,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
       borderRadius: 10,
+      gap: 5,
     },
-    boostBuyPillText: { color: '#09090B', fontWeight: '900', fontSize: 12 },
-
-    wallpaperActionsRow: { flexDirection: 'row', gap: 10, marginBottom: 10 },
-    wallpaperPrimaryBtn: {
-      flex: 1,
+    boostBuyPillText: {
+      color: '#09090B',
+      fontWeight: '800',
+      fontSize: 12,
+    },
+    mediaGrid: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 10,
+    },
+    mediaTile: {
+      width: (width - 62) / 2,
+      backgroundColor: theme.surface,
+      borderRadius: 12,
+      padding: 6,
+      borderWidth: 1,
+      borderColor: theme.border,
+    },
+    mediaTileImg: {
+      width: '100%',
+      height: 110,
+      borderRadius: 8,
+      marginBottom: 5,
+    },
+    mediaTileCaption: {
+      color: theme.textSecondary,
+      fontSize: 11,
+      fontWeight: '600',
+    },
+    manageRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      justifyContent: 'center',
-      gap: 6,
-      backgroundColor: '#EAB308',
-      paddingVertical: 11,
-      borderRadius: 12,
-    },
-    wallpaperPrimaryBtnText: { color: '#09090B', fontWeight: '900', fontSize: 13 },
-    wallpaperClearBtn: {
-      paddingHorizontal: 14,
-      justifyContent: 'center',
+      justifyContent: 'space-between',
+      backgroundColor: theme.surface,
+      padding: 10,
       borderRadius: 12,
       borderWidth: 1,
+      borderColor: theme.border,
+      marginBottom: 8,
+      gap: 8,
+    },
+    approveBtn: {
+      backgroundColor: '#22C55E22',
+      borderWidth: 1,
+      borderColor: '#22C55E',
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      borderRadius: 8,
+    },
+    approveBtnText: {
+      color: '#22C55E',
+      fontWeight: '700',
+      fontSize: 11,
+    },
+    rejectBtn: {
+      backgroundColor: '#EF444422',
+      borderWidth: 1,
+      borderColor: '#EF4444',
+      paddingHorizontal: 9,
+      paddingVertical: 6,
+      borderRadius: 8,
+    },
+    rejectBtnText: {
+      color: '#EF4444',
+      fontWeight: '700',
+      fontSize: 11,
+    },
+    kickBtn: {
+      backgroundColor: '#F9731622',
+      borderWidth: 1,
+      borderColor: '#F97316',
+      paddingHorizontal: 9,
+      paddingVertical: 6,
+      borderRadius: 8,
+    },
+    kickBtnText: {
+      color: '#F97316',
+      fontWeight: '700',
+      fontSize: 11,
+    },
+    roleToggleBtn: {
+      backgroundColor: theme.surfaceAlt,
+      borderWidth: 1,
+      borderColor: theme.borderSubtle,
+      paddingHorizontal: 9,
+      paddingVertical: 6,
+      borderRadius: 8,
+    },
+    roleToggleBtnActive: {
       borderColor: '#EF4444',
       backgroundColor: '#EF444418',
     },
-    wallpaperClearBtnText: { color: '#EF4444', fontWeight: '800', fontSize: 12 },
-    wallpaperPreview: {
-      width: '100%',
-      height: 150,
-      borderRadius: 12,
-      borderWidth: 1,
-      borderColor: theme.borderSubtle,
-      marginBottom: 10,
+    roleToggleText: {
+      color: theme.textSecondary,
+      fontWeight: '700',
+      fontSize: 11,
     },
-
-    mediaGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-    mediaTile: {
-      width: '31%',
-      backgroundColor: theme.surfaceAlt,
-      borderRadius: 10,
-      overflow: 'hidden',
-      borderWidth: 1,
-      borderColor: theme.borderSubtle,
-    },
-    mediaTileImg: { width: '100%', height: 84 },
-    mediaTileCaption: { color: theme.textSecondary, fontSize: 10, padding: 5, fontWeight: '700' },
-
-    actionSheetBackdrop: {
-      flex: 1,
-      backgroundColor: theme.sheetBackdrop,
-      justifyContent: 'flex-end',
-    },
-    actionSheetBox: {
-      backgroundColor: theme.surface,
-      borderTopLeftRadius: 22,
-      borderTopRightRadius: 22,
-      padding: 18,
-      borderTopWidth: 1,
-      borderColor: theme.border,
-    },
-    actionSheetLabel: { color: theme.textMuted, fontSize: 12, fontWeight: '800', marginBottom: 8 },
-    emojiPickerScroll: { maxHeight: 46, marginBottom: 12 },
-    emojiPickerRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingRight: 8 },
-    emojiChoiceBtn: {
-      width: 40,
-      height: 40,
-      borderRadius: 20,
-      backgroundColor: theme.surfaceAlt,
+    profileCenterHeader: {
       alignItems: 'center',
-      justifyContent: 'center',
-      borderWidth: 1,
-      borderColor: theme.borderSubtle,
+      marginBottom: 14,
     },
-    emojiChoiceBtnSelected: { borderColor: '#EAB308', backgroundColor: '#EAB30822' },
-    emojiChoiceText: { fontSize: 20 },
-    actionRowBtn: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 10,
-      paddingVertical: 13,
-      borderTopWidth: 1,
-      borderTopColor: theme.border,
-    },
-    actionRowBtnText: { color: theme.textSecondary, fontSize: 14, fontWeight: '700' },
-
-    floatingOverlayCenter: {
-      flex: 1,
-      backgroundColor: theme.centerOverlay,
-      justifyContent: 'center',
-      alignItems: 'center',
-      padding: 16,
-    },
-    modalContentCenter: {
-      backgroundColor: theme.surface,
-      borderRadius: 24,
-      padding: 20,
-      width: '100%',
-      maxHeight: '85%',
-      borderWidth: 1,
-      borderColor: theme.border,
-    },
-    profileModalSheet: {
-      backgroundColor: theme.bg,
-      borderRadius: 24,
-      padding: 18,
-      width: '100%',
-      height: '90%',
-      borderWidth: 1,
-      borderColor: theme.border,
-    },
-    listItem: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 10,
-      paddingVertical: 11,
-      borderBottomWidth: 1,
-      borderBottomColor: theme.border,
-    },
-    profileCenterHeader: { alignItems: 'center', marginBottom: 14 },
     profileAvatarLg: {
-      width: 84,
-      height: 84,
-      borderRadius: 42,
-      backgroundColor: theme.surfaceAlt,
+      width: 82,
+      height: 82,
+      borderRadius: 41,
+      backgroundColor: theme.surface,
       borderWidth: 2,
       borderColor: '#EAB308',
       alignItems: 'center',
@@ -8194,93 +8324,148 @@ const createStyles = (theme: ReturnType<typeof getMessagesTheme>) =>
       overflow: 'hidden',
       marginBottom: 8,
     },
-    avatarImage: { width: '100%', height: '100%' },
-    profileAvatarLgText: { fontSize: 32, fontWeight: '900', color: '#EAB308' },
-    profileModalName: { color: theme.text, fontSize: 20, fontWeight: '900' },
+    profileAvatarLgText: {
+      color: '#EAB308',
+      fontSize: 30,
+      fontWeight: 'bold',
+    },
+    avatarImage: {
+      width: '100%',
+      height: '100%',
+    },
+    profileModalName: {
+      color: theme.text,
+      fontSize: 20,
+      fontWeight: 'bold',
+    },
     profileSportsRow: {
       flexDirection: 'row',
       flexWrap: 'wrap',
       justifyContent: 'center',
       gap: 6,
       marginTop: 8,
+      marginBottom: 6,
     },
     profileSportPill: {
       backgroundColor: theme.surface,
-      borderWidth: 1,
-      borderColor: theme.border,
+      borderRadius: 12,
       paddingHorizontal: 10,
       paddingVertical: 4,
-      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: theme.border,
     },
-    profileSportPillText: { color: '#EAB308', fontSize: 12, fontWeight: '800' },
-    profileMetaLine: { color: theme.textMuted, fontSize: 12, marginTop: 8, textAlign: 'center' },
-
+    profileSportPillText: {
+      color: '#EAB308',
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    profileMetaLine: {
+      color: theme.textMuted,
+      fontSize: 12,
+      marginTop: 2,
+    },
     profileStatsBar: {
       flexDirection: 'row',
       backgroundColor: theme.surface,
       borderRadius: 16,
       paddingVertical: 12,
+      marginBottom: 14,
       borderWidth: 1,
       borderColor: theme.border,
-      marginBottom: 14,
     },
-    profileStatItem: { flex: 1, alignItems: 'center' },
-    profileStatNum: { color: theme.text, fontSize: 17, fontWeight: '900' },
-    profileStatLabel: { color: theme.textMuted, fontSize: 11, marginTop: 2 },
-
+    profileStatItem: {
+      flex: 1,
+      alignItems: 'center',
+    },
+    profileStatNum: {
+      color: theme.text,
+      fontSize: 17,
+      fontWeight: 'bold',
+    },
+    profileStatLabel: {
+      color: theme.textMuted,
+      fontSize: 11,
+      marginTop: 2,
+    },
     profileFollowBtn: {
       backgroundColor: '#EAB308',
       borderRadius: 12,
-      paddingVertical: 12,
+      paddingVertical: 11,
       alignItems: 'center',
-      justifyContent: 'center',
     },
     profileFollowingBtnAlt: {
-      backgroundColor: theme.surfaceAlt,
+      backgroundColor: theme.surface,
       borderWidth: 1,
       borderColor: '#EAB308',
     },
-    profileFollowBtnText: { color: '#09090B', fontWeight: '900', fontSize: 13 },
+    profileFollowBtnText: {
+      color: '#09090B',
+      fontWeight: 'bold',
+      fontSize: 14,
+    },
     profilePrimaryBtn: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
-      gap: 6,
       backgroundColor: '#EAB308',
-      borderRadius: 12,
-      paddingHorizontal: 16,
+      borderRadius: 14,
       paddingVertical: 12,
+      gap: 8,
     },
-    profilePrimaryBtnText: { color: '#09090B', fontWeight: '900', fontSize: 13 },
+    profilePrimaryBtnText: {
+      color: '#09090B',
+      fontWeight: 'bold',
+      fontSize: 14,
+    },
     profileBlockBtn: {
-      alignSelf: 'center',
       flexDirection: 'row',
+      alignSelf: 'flex-start',
       alignItems: 'center',
       justifyContent: 'center',
-      gap: 4,
-      backgroundColor: '#EF444415',
+      backgroundColor: '#EF444414',
       borderWidth: 1,
-      borderColor: '#EF444455',
-      borderRadius: 9,
+      borderColor: '#EF444466',
+      borderRadius: 8,
       paddingHorizontal: 10,
       paddingVertical: 5,
+      gap: 4,
     },
-    profileBlockBtnText: { color: '#EF4444', fontWeight: '800', fontSize: 11 },
-
+    profileBlockBtnText: {
+      color: '#EF4444',
+      fontWeight: '600',
+      fontSize: 11,
+    },
     privateAccountBox: {
       backgroundColor: theme.surface,
-      borderRadius: 18,
+      borderRadius: 16,
       padding: 24,
       alignItems: 'center',
       borderWidth: 1,
       borderColor: theme.border,
       marginTop: 6,
     },
-    privateAccountTitle: { color: theme.text, fontSize: 16, fontWeight: '900', marginBottom: 4 },
-    privateAccountText: { color: theme.textMuted, fontSize: 13, textAlign: 'center' },
-
-    postsSectionHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 10 },
-    profileSectionTitle: { color: theme.text, fontSize: 15, fontWeight: '900' },
+    privateAccountTitle: {
+      color: theme.text,
+      fontSize: 16,
+      fontWeight: 'bold',
+      marginBottom: 4,
+    },
+    privateAccountText: {
+      color: theme.textMuted,
+      fontSize: 12,
+      textAlign: 'center',
+    },
+    postsSectionHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      marginBottom: 10,
+    },
+    profileSectionTitle: {
+      color: theme.text,
+      fontSize: 15,
+      fontWeight: 'bold',
+    },
     emptyPostsBox: {
       backgroundColor: theme.surface,
       borderRadius: 16,
@@ -8288,99 +8473,156 @@ const createStyles = (theme: ReturnType<typeof getMessagesTheme>) =>
       alignItems: 'center',
       borderWidth: 1,
       borderColor: theme.border,
+      gap: 6,
     },
-    emptyPostsText: { color: theme.textMuted, fontSize: 13, marginTop: 8 },
-    postsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+    emptyPostsText: {
+      color: theme.textMuted,
+      fontSize: 12,
+    },
+    postsGrid: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 8,
+    },
     postThumbnailBox: {
-      width: (width - 84) / 3,
-      height: (width - 84) / 3,
+      width: (width - 88) / 3,
+      height: (width - 88) / 3,
       borderRadius: 12,
       overflow: 'hidden',
       backgroundColor: theme.surface,
       borderWidth: 1,
       borderColor: theme.border,
     },
-    postThumbnailImage: { width: '100%', height: '100%' },
+    postThumbnailImage: {
+      width: '100%',
+      height: '100%',
+    },
     videoBadgeOverlay: {
       position: 'absolute',
       top: 6,
       right: 6,
       backgroundColor: 'rgba(0,0,0,0.65)',
+      borderRadius: 10,
       padding: 4,
-      borderRadius: 8,
     },
-
+    listItem: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: theme.surfaceAlt,
+      padding: 12,
+      borderRadius: 14,
+      marginBottom: 8,
+      borderWidth: 1,
+      borderColor: theme.border,
+      gap: 10,
+    },
     postDetailCard: {
       backgroundColor: theme.surface,
-      borderRadius: 18,
+      borderRadius: 16,
       padding: 14,
       borderWidth: 1,
       borderColor: theme.border,
     },
-    postDetailHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10 },
-    postDetailAvatarBox: { width: 38, height: 38, borderRadius: 19, overflow: 'hidden' },
-    postDetailAvatarPlaceholder: {
-      width: 38,
-      height: 38,
-      borderRadius: 19,
+    postDetailHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      marginBottom: 10,
+      gap: 8,
+    },
+    postDetailAvatarBox: {
+      width: 34,
+      height: 34,
+      borderRadius: 17,
+      overflow: 'hidden',
       backgroundColor: theme.surfaceAlt,
       borderWidth: 1,
       borderColor: '#EAB308',
+    },
+    postDetailAvatarPlaceholder: {
+      flex: 1,
       alignItems: 'center',
       justifyContent: 'center',
     },
-    postDetailAvatarPlaceholderText: { color: '#EAB308', fontWeight: '900', fontSize: 14 },
-    postDetailUserInfo: { flex: 1 },
-    postDetailUserName: { color: theme.text, fontWeight: '800', fontSize: 14 },
+    postDetailAvatarPlaceholderText: {
+      color: '#EAB308',
+      fontWeight: 'bold',
+      fontSize: 13,
+    },
+    postDetailUserInfo: {
+      flex: 1,
+    },
+    postDetailUserName: {
+      color: theme.text,
+      fontWeight: 'bold',
+      fontSize: 13,
+    },
     postSportBadge: {
-      backgroundColor: '#EAB30822',
+      backgroundColor: theme.surfaceAlt,
       paddingHorizontal: 8,
       paddingVertical: 3,
       borderRadius: 8,
+      borderWidth: 1,
+      borderColor: theme.border,
     },
-    postSportBadgeText: { color: '#EAB308', fontSize: 10, fontWeight: '800' },
-    postDetailTime: { color: theme.textSubtle, fontSize: 11 },
+    postSportBadgeText: {
+      color: '#EAB308',
+      fontSize: 10,
+      fontWeight: '700',
+    },
+    postDetailTime: {
+      color: theme.textSubtle,
+      fontSize: 11,
+    },
     postDetailBodyText: {
       color: theme.textSecondary,
       fontSize: 14,
       lineHeight: 20,
-      marginBottom: 12,
+      marginBottom: 10,
     },
     postDetailMediaBox: {
       width: '100%',
-      height: 240,
+      height: 250,
       borderRadius: 14,
       overflow: 'hidden',
-      backgroundColor: theme.surfaceDeep,
-      marginBottom: 12,
+      backgroundColor: '#000',
+      marginBottom: 10,
     },
-    postDetailMediaContent: { width: '100%', height: '100%' },
+    postDetailMediaContent: {
+      width: '100%',
+      height: '100%',
+    },
     postDetailActionsRow: {
       flexDirection: 'row',
-      alignItems: 'center',
-      gap: 20,
-      paddingTop: 10,
+      justifyContent: 'space-around',
       borderTopWidth: 1,
       borderTopColor: theme.border,
+      paddingTop: 10,
     },
-    postActionBtn: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-    postActionText: { color: theme.textMuted, fontSize: 13, fontWeight: '700' },
-
-    commentsModalContent: {
-      backgroundColor: theme.surface,
-      borderRadius: 24,
-      padding: 20,
-      width: '100%',
-      height: '82%',
-      borderWidth: 1,
-      borderColor: theme.border,
+    postActionBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
     },
-    commentRow: { flexDirection: 'row', gap: 10, marginBottom: 12, alignItems: 'flex-start' },
-    commentAvatar: { width: 30, height: 30, borderRadius: 15 },
+    postActionText: {
+      color: theme.textMuted,
+      fontSize: 13,
+      fontWeight: '600',
+    },
+    commentRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      marginBottom: 10,
+      gap: 8,
+    },
+    commentAvatar: {
+      width: 28,
+      height: 28,
+      borderRadius: 14,
+    },
     commentAvatarPlaceholder: {
-      width: 30,
-      height: 30,
-      borderRadius: 15,
+      width: 28,
+      height: 28,
+      borderRadius: 14,
       backgroundColor: theme.surfaceAlt,
       borderWidth: 1,
       borderColor: '#EAB308',
@@ -8393,82 +8635,145 @@ const createStyles = (theme: ReturnType<typeof getMessagesTheme>) =>
       borderRadius: 12,
       padding: 10,
       borderWidth: 1,
-      borderColor: theme.borderSubtle,
+      borderColor: theme.border,
     },
-    commentUser: { color: theme.text, fontWeight: '800', fontSize: 12 },
-    commentTimeText: { color: theme.textSubtle, fontSize: 10 },
-    commentText: { color: theme.textSecondary, fontSize: 13, lineHeight: 18 },
+    commentUser: {
+      color: theme.text,
+      fontWeight: 'bold',
+      fontSize: 12,
+    },
+    commentTimeText: {
+      color: theme.textSubtle,
+      fontSize: 10,
+    },
+    commentText: {
+      color: theme.textSecondary,
+      fontSize: 13,
+    },
     commentInputRow: {
       flexDirection: 'row',
+      alignItems: 'center',
       gap: 8,
-      paddingTop: 10,
-      borderTopWidth: 1,
-      borderTopColor: theme.border,
+      paddingTop: 6,
     },
     commentInput: {
       flex: 1,
       backgroundColor: theme.surfaceAlt,
       borderRadius: 12,
+      borderWidth: 1,
+      borderColor: theme.border,
       paddingHorizontal: 12,
-      paddingVertical: 9,
+      height: 40,
       color: theme.text,
       fontSize: 13,
-      borderWidth: 1,
-      borderColor: theme.borderSubtle,
     },
     commentSendBtn: {
-      backgroundColor: '#EAB308',
+      width: 40,
+      height: 40,
       borderRadius: 12,
-      paddingHorizontal: 14,
-      justifyContent: 'center',
+      backgroundColor: '#EAB308',
       alignItems: 'center',
+      justifyContent: 'center',
     },
-
     floatingLightbox: {
       flex: 1,
-      backgroundColor: '#050507',
-      justifyContent: 'space-between',
-      paddingTop: 50,
-      paddingBottom: 28,
+      backgroundColor: '#000000',
+      paddingTop: roomTopSafePadding,
+      paddingBottom: 24,
       paddingHorizontal: 16,
+      justifyContent: 'space-between',
     },
     lightboxTopBar: {
       flexDirection: 'row',
       justifyContent: 'flex-end',
       alignItems: 'center',
-      zIndex: 10,
     },
     lightboxBody: {
       flex: 1,
       justifyContent: 'center',
       alignItems: 'center',
-      marginVertical: 10,
     },
-    lightboxImage: { width: '100%', height: '100%', borderRadius: 12 },
-    lightboxVideo: {
+    lightboxImage: {
       width: '100%',
       height: '100%',
-      borderRadius: 12,
-      backgroundColor: '#000',
+    },
+    lightboxVideo: {
+      width: '100%',
+      height: 360,
     },
     lightboxBottomCaptionCard: {
-      backgroundColor: '#121216',
+      backgroundColor: 'rgba(18, 18, 21, 0.92)',
+      borderRadius: 14,
+      padding: 12,
       borderWidth: 1,
       borderColor: '#27272A',
-      borderRadius: 14,
-      paddingHorizontal: 14,
-      paddingVertical: 11,
     },
     lightboxSender: {
       color: '#EAB308',
       fontSize: 12,
-      fontWeight: '900',
-      marginBottom: 3,
+      fontWeight: '700',
+      marginBottom: 4,
     },
     lightboxBottomCaptionText: {
-      color: '#F4F4F6',
+      color: '#FAFAFA',
       fontSize: 13,
-      fontWeight: '600',
       lineHeight: 18,
+    },
+    actionSheetBackdrop: {
+      flex: 1,
+      backgroundColor: theme.sheetBackdrop,
+      justifyContent: 'flex-end',
+    },
+    actionSheetBox: {
+      backgroundColor: theme.surface,
+      borderTopLeftRadius: 22,
+      borderTopRightRadius: 22,
+      padding: 18,
+      borderWidth: 1,
+      borderColor: theme.border,
+    },
+    actionSheetLabel: {
+      color: theme.textMuted,
+      fontSize: 12,
+      fontWeight: '700',
+      marginBottom: 8,
+    },
+    emojiPickerScroll: {
+      marginBottom: 14,
+    },
+    emojiPickerRow: {
+      flexDirection: 'row',
+      gap: 8,
+      paddingRight: 8,
+    },
+    emojiChoiceBtn: {
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      backgroundColor: theme.surfaceAlt,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderWidth: 1,
+      borderColor: theme.border,
+    },
+    emojiChoiceBtnSelected: {
+      borderColor: '#EAB308',
+      backgroundColor: '#EAB30822',
+    },
+    emojiChoiceText: {
+      fontSize: 19,
+    },
+    actionRowBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      paddingVertical: 12,
+      borderTopWidth: 1,
+      borderTopColor: theme.border,
+    },
+    actionRowBtnText: {
+      color: theme.text,
+      fontSize: 14,
+      fontWeight: '600',
     },
   });

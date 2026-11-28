@@ -758,13 +758,6 @@ export default function DiscoverScreen() {
   const targetFollowersList = allUsers.filter(u => targetProfileUser?.followers?.includes(u.uid));
   const targetFollowingList = allUsers.filter(u => targetProfileUser?.following?.includes(u.uid));
 
-  const isAnyModalCoveringFeed =
-    !!selectedUserModalId ||
-    !!targetActiveModalList ||
-    !!selectedPostModal ||
-    !!commentsModalPost ||
-    !!zoomedAvatarUri;
-
   return (
     <View style={[styles.container, themedStyles.container]}>
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
@@ -937,7 +930,7 @@ export default function DiscoverScreen() {
                       </View>
 
                       <Text style={[styles.profileCity, themedStyles.profileCity]}>
-                        📍 {normalizeCity(targetProfileUser.city)}, {targetProfileUser.country || 'Israel'} | Age: {' '}
+                        📍 {normalizeCity(targetProfileUser.city)}, {targetProfileUser.country || 'Israel'} | Age:{' '}
                         {targetProfileUser.age || 20}
                       </Text>
                     </>
@@ -977,8 +970,10 @@ export default function DiscoverScreen() {
                       <TouchableOpacity
                         style={[
                           styles.profileFollowBtn,
-                          isApprovedFollower && [styles.profileFollowingBtn, themedStyles.profileFollowingBtn],
-                          hasRequestedFollow && [styles.requestedBtn, themedStyles.requestedBtn],
+                          isApprovedFollower ? styles.profileFollowingBtn : null,
+                          isApprovedFollower ? themedStyles.profileFollowingBtn : null,
+                          hasRequestedFollow ? styles.requestedBtn : null,
+                          hasRequestedFollow ? themedStyles.requestedBtn : null,
                         ]}
                         onPress={handleToggleFollowTarget}
                         activeOpacity={0.85}
@@ -987,8 +982,8 @@ export default function DiscoverScreen() {
                           style={[
                             styles.profileFollowBtnText,
                             { color: palette.accentTextOnButton },
-                            isApprovedFollower && styles.profileFollowingBtnText,
-                            hasRequestedFollow && { color: palette.textPrimary },
+                            isApprovedFollower ? styles.profileFollowingBtnText : null,
+                            hasRequestedFollow ? { color: palette.textPrimary } : null,
                           ]}
                         >
                           {isApprovedFollower
@@ -1005,7 +1000,8 @@ export default function DiscoverScreen() {
                         style={[
                           styles.blockProfileBtn,
                           themedStyles.blockProfileBtn,
-                          isTargetBlockedByMe && [styles.unblockProfileBtn, themedStyles.unblockProfileBtn],
+                          isTargetBlockedByMe ? styles.unblockProfileBtn : null,
+                          isTargetBlockedByMe ? themedStyles.unblockProfileBtn : null,
                         ]}
                         onPress={handleToggleBlockTargetUser}
                         activeOpacity={0.85}
@@ -1019,7 +1015,7 @@ export default function DiscoverScreen() {
                           style={[
                             styles.blockProfileBtnText,
                             { color: palette.danger },
-                            isTargetBlockedByMe && { color: palette.textPrimary },
+                            isTargetBlockedByMe ? { color: palette.textPrimary } : null,
                           ]}
                         >
                           {isTargetBlockedByMe ? 'Unblock' : 'Block'}
@@ -1285,7 +1281,7 @@ export default function DiscoverScreen() {
                             <PostVideoPlayer
                               key={`modal_disc_${selectedPostModal.id}`}
                               uri={selectedPostModal.imageUrl}
-                              isPaused={!selectedPostModal || isAnyModalCoveringFeed === false}
+                              isPaused={!selectedPostModal}
                             />
                           ) : (
                             <Image source={{ uri: selectedPostModal.imageUrl }} style={styles.postImageContent} />
@@ -1496,6 +1492,7 @@ const createThemedStyles = (palette: ThemePalette) =>
     modalOverlayCenter: { backgroundColor: palette.modalOverlay },
     modalContentHomeStyle: { backgroundColor: palette.bgPrimary, borderColor: palette.border },
     modalContentCenter: { backgroundColor: palette.bgSurface, borderColor: palette.border },
+    modalTitle: { color: palette.textPrimary },
     closeHomeModalBtn: { backgroundColor: palette.bgSurface, borderColor: palette.border },
     avatarLarge: { backgroundColor: palette.bgElevated },
     profileName: { color: palette.textPrimary },
@@ -1811,6 +1808,7 @@ const styles = StyleSheet.create({
   profileFollowBtnText: { color: '#09090B', fontWeight: '900', fontSize: 13 },
   profileFollowingBtn: { backgroundColor: '#18181B', borderWidth: 1, borderColor: '#EAB308' },
   profileFollowingBtnText: { color: '#EAB308' },
+  requestedBtn: { backgroundColor: '#18181B', borderWidth: 1, borderColor: '#27272A' },
 
   blockProfileBtn: {
     flexDirection: 'row',
