@@ -198,6 +198,19 @@ function safeAddSourceFile(xcodeProject, filePathInIos, targetUuid, groupUuid) {
   }
 }
 
+function findMainDevelopmentTeam(configurations, mainBundleId) {
+  let detectedTeam = null;
+  Object.keys(configurations).forEach((key) => {
+    const item = configurations[key];
+    if (!item || !item.buildSettings) return;
+    const bundleId = String(item.buildSettings.PRODUCT_BUNDLE_IDENTIFIER || '').replace(/^"|"$/g, '');
+    if (bundleId === mainBundleId && item.buildSettings.DEVELOPMENT_TEAM) {
+      detectedTeam = item.buildSettings.DEVELOPMENT_TEAM;
+    }
+  });
+  return detectedTeam;
+}
+
 function withWidgetXcodeConfiguration(config) {
   return withXcodeProject(config, (mod) => {
     const xcodeProject = mod.modResults;
@@ -216,16 +229,19 @@ function withWidgetXcodeConfiguration(config) {
 
     const bridgingHeaderRelPath = ensureBridgingHeader(mod.modRequest.platformProjectRoot, appName);
     const configurations = xcodeProject.pbxXCBuildConfigurationSection();
+    const mainTeam = findMainDevelopmentTeam(configurations, mainBundleId);
+
     Object.keys(configurations).forEach((key) => {
       const item = configurations[key];
       if (!item || !item.buildSettings) return;
+      const bundleId = String(item.buildSettings.PRODUCT_BUNDLE_IDENTIFIER || '').replace(/^"|"$/g, '');
 
-      if (item.buildSettings.PRODUCT_BUNDLE_IDENTIFIER === mainBundleId) {
+      if (bundleId === mainBundleId) {
         item.buildSettings.SWIFT_OBJC_BRIDGING_HEADER = bridgingHeaderRelPath;
         item.buildSettings.SWIFT_VERSION = item.buildSettings.SWIFT_VERSION || '5.0';
       }
 
-      if (item.buildSettings.PRODUCT_BUNDLE_IDENTIFIER === widgetBundleId) {
+      if (bundleId === widgetBundleId) {
         item.buildSettings.IPHONEOS_DEPLOYMENT_TARGET = deploymentTarget;
         item.buildSettings.SWIFT_VERSION = '5.0';
         item.buildSettings.INFOPLIST_FILE = `${targetName}/Info.plist`;
@@ -234,6 +250,10 @@ function withWidgetXcodeConfiguration(config) {
         item.buildSettings.SKIP_INSTALL = 'YES';
         item.buildSettings.APPLICATION_EXTENSION_API_ONLY = 'YES';
         item.buildSettings.PRODUCT_NAME = `"$(TARGET_NAME)"`;
+        item.buildSettings.CODE_SIGN_STYLE = 'Automatic';
+        if (mainTeam) {
+          item.buildSettings.DEVELOPMENT_TEAM = mainTeam;
+        }
       }
     });
 
