@@ -72,7 +72,24 @@
         }
       },
       "eas": {
-        "projectId": "2274b6b6-5536-4814-9c5c-a454fec34b17"
+        "projectId": "2274b6b6-5536-4814-9c5c-a454fec34b17",
+        "build": {
+          "experimental": {
+            "ios": {
+              "appExtensions": [
+                {
+                  "targetName": "WorldSportsLockWidget",
+                  "bundleIdentifier": "com.naor823.WorldSports.LockWidget",
+                  "entitlements": {
+                    "com.apple.security.application-groups": [
+                      "group.com.naor823.WorldSports"
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        }
       }
     },
     "owner": "naoryaish8"

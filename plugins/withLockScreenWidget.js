@@ -257,7 +257,7 @@ function applyWidgetBuildSettings(settings, { deploymentTarget, targetName, widg
   settings.APPLICATION_EXTENSION_API_ONLY = 'YES';
   settings.PRODUCT_NAME = `"$(TARGET_NAME)"`;
   settings.PRODUCT_BUNDLE_IDENTIFIER = `"${widgetBundleId}"`;
-  settings.CODE_SIGN_STYLE = 'Automatic';
+  settings.CODE_SIGN_STYLE = 'Manual';
   settings.DEVELOPMENT_TEAM = teamId;
 }
 
