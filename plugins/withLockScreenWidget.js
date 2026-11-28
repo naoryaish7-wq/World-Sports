@@ -186,38 +186,15 @@ function withCopyWidgetFiles(config) {
   ]);
 }
 
-function addFileToTargetSources(xcodeProject, filePathInIos, targetUuid, groupUuid) {
-  const file = xcodeProject.addFile(filePathInIos, groupUuid, { lastKnownFileType: 'sourcecode.swift' });
-  if (!file) {
-    return;
-  }
-  file.uuid = file.uuid || xcodeProject.generateUuid();
-  if (!file.fileRef) {
-    file.fileRef = xcodeProject.pbxFileReferenceSection()[file.uuid]?.fileRef;
-  }
-
-  const nativeTargets = xcodeProject.pbxNativeTargetSection();
-  const target = nativeTargets[targetUuid];
-  if (!target || !Array.isArray(target.buildPhases)) {
-    return;
-  }
-
-  const sourcesBuildPhaseSection = xcodeProject.pbxSourcesBuildPhaseSection();
-  const targetSourcesPhaseKey = target.buildPhases.find((phase) => {
-    const phaseObj = sourcesBuildPhaseSection[phase.value];
-    return Boolean(phaseObj);
-  });
-
-  if (targetSourcesPhaseKey && sourcesBuildPhaseSection[targetSourcesPhaseKey.value]) {
-    const phaseObj = sourcesBuildPhaseSection[targetSourcesPhaseKey.value];
-    phaseObj.files = phaseObj.files || [];
-    const alreadyAdded = phaseObj.files.some((f) => f.fileRef === file.fileRef);
-    if (!alreadyAdded) {
-      phaseObj.files.push({
-        value: file.uuid,
-        comment: `${path.basename(filePathInIos)} in Sources`,
-      });
+function safeAddSourceFile(xcodeProject, filePathInIos, targetUuid, groupUuid) {
+  try {
+    if (targetUuid) {
+      xcodeProject.addSourceFile(filePathInIos, { target: targetUuid }, groupUuid);
+    } else {
+      xcodeProject.addSourceFile(filePathInIos, {}, groupUuid);
     }
+  } catch (_) {
+    // מונע קריסה אם הקובץ כבר קיים ב-target
   }
 }
 
@@ -230,21 +207,12 @@ function withWidgetXcodeConfiguration(config) {
     const widgetBundleId = `${mainBundleId}.${WIDGET_BUNDLE_SUFFIX}`;
     const deploymentTarget = mod.ios?.deploymentTarget || '16.0';
     const mainGroupKey = xcodeProject.getFirstProject().firstProject.mainGroup;
+    const mainTargetUuid = xcodeProject.getFirstTarget()?.uuid;
 
     const mainAppGroup = xcodeProject.pbxGroupByName(appName);
-    if (mainAppGroup) {
-      addFileToTargetSources(
-        xcodeProject,
-        `${appName}/LockWidgetBridge.swift`,
-        xcodeProject.getFirstTarget()?.uuid,
-        mainAppGroup.uuid || mainGroupKey
-      );
-      xcodeProject.addSourceFile(
-        `${appName}/LockWidgetBridge.m`,
-        { target: xcodeProject.getFirstTarget()?.uuid },
-        mainAppGroup.uuid || mainGroupKey
-      );
-    }
+    const appGroupUuid = mainAppGroup?.uuid || mainGroupKey;
+    safeAddSourceFile(xcodeProject, `${appName}/LockWidgetBridge.swift`, mainTargetUuid, appGroupUuid);
+    safeAddSourceFile(xcodeProject, `${appName}/LockWidgetBridge.m`, mainTargetUuid, appGroupUuid);
 
     const bridgingHeaderRelPath = ensureBridgingHeader(mod.modRequest.platformProjectRoot, appName);
     const configurations = xcodeProject.pbxXCBuildConfigurationSection();
@@ -274,7 +242,11 @@ function withWidgetXcodeConfiguration(config) {
     }
 
     const widgetGroup = xcodeProject.addPbxGroup(
-      [`${targetName}/${targetName}.swift`, `${targetName}/Info.plist`, `${targetName}/${targetName}.entitlements`],
+      [
+        `${targetName}/${targetName}.swift`,
+        `${targetName}/Info.plist`,
+        `${targetName}/${targetName}.entitlements`,
+      ],
       targetName,
       targetName
     );
@@ -290,24 +262,17 @@ function withWidgetXcodeConfiguration(config) {
     if (target?.uuid) {
       xcodeProject.addBuildPhase([], 'PBXFrameworksBuildPhase', 'Frameworks', target.uuid, 'app_extension', targetName);
       xcodeProject.addBuildPhase([], 'PBXResourcesBuildPhase', 'Resources', target.uuid, 'app_extension', targetName);
-      xcodeProject.addBuildPhase(
-        [`${targetName}/${targetName}.swift`],
-        'PBXSourcesBuildPhase',
-        'Sources',
-        target.uuid,
-        'app_extension',
-        targetName
-      );
-      addFileToTargetSources(
+      xcodeProject.addBuildPhase([], 'PBXSourcesBuildPhase', 'Sources', target.uuid, 'app_extension', targetName);
+
+      safeAddSourceFile(
         xcodeProject,
         `${targetName}/${targetName}.swift`,
         target.uuid,
         widgetGroup.uuid
       );
 
-      const mainTarget = xcodeProject.getFirstTarget()?.uuid;
-      if (mainTarget) {
-        xcodeProject.addTargetDependency(mainTarget, [target.uuid]);
+      if (mainTargetUuid) {
+        xcodeProject.addTargetDependency(mainTargetUuid, [target.uuid]);
       }
     }
 
