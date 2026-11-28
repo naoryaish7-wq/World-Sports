@@ -9,7 +9,7 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.naor823.WorldSports",
-      "buildNumber": "10",
+      "buildNumber": "12",
       "deploymentTarget": "16.4",
       "icon": "./assets/notification-icon.png",
       "entitlements": {
@@ -62,7 +62,8 @@
         {
           "iosUrlScheme": "com.googleusercontent.apps.562029576530-hafa1usttf58rlflt06uohkruev7t3a5"
         }
-      ]
+      ],
+      "./plugins/withLockScreenWidget"
     ],
     "extra": {
       "router": {
