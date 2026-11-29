@@ -1078,8 +1078,9 @@ export default function RadarScreen() {
           senderUid: currentUserId,
           type: 'follow_request',
           message: reqMsg,
+          isRead: false,
           createdAt: serverTimestamp(),
-          status: 'unread'
+          status: 'pending'
         });
 
         await sendPushNotificationToUser(targetProfileUser.uid, 'Follow Request 🔒', reqMsg, {
@@ -1099,6 +1100,7 @@ export default function RadarScreen() {
           senderUid: currentUserId,
           type: 'new_follower',
           message: followMsg,
+          isRead: false,
           createdAt: serverTimestamp(),
           status: 'unread'
         });
@@ -1572,6 +1574,7 @@ export default function RadarScreen() {
           type: 'game_created',
           message: msg,
           gameId: newGameRef.id,
+          isRead: false,
           createdAt: serverTimestamp(),
           status: 'unread'
         });
@@ -1641,6 +1644,7 @@ export default function RadarScreen() {
         type,
         message,
         gameId,
+        isRead: false,
         createdAt: serverTimestamp(),
         status: 'unread'
       });
@@ -1717,6 +1721,7 @@ export default function RadarScreen() {
             type: 'game_request',
             message: reqMsg,
             gameId: game.id,
+            isRead: false,
             createdAt: serverTimestamp(),
             status: 'unread'
           });
@@ -1782,6 +1787,7 @@ export default function RadarScreen() {
           type: 'game_approved',
           message: approvedMsg,
           gameId: game.id,
+          isRead: false,
           createdAt: serverTimestamp(),
           status: 'unread'
         });
@@ -1819,6 +1825,7 @@ export default function RadarScreen() {
           type: 'game_kick',
           message: rejectedMsg,
           gameId: game.id,
+          isRead: false,
           createdAt: serverTimestamp(),
           status: 'unread'
         });
@@ -1862,6 +1869,7 @@ export default function RadarScreen() {
                 type: 'game_kick',
                 message: kickedMsg,
                 gameId: game.id,
+                isRead: false,
                 createdAt: serverTimestamp(),
                 status: 'unread'
               });
@@ -2366,7 +2374,7 @@ export default function RadarScreen() {
                     <Text style={styles.distanceTag}>📍 {distance} km away</Text>
                   </View>
                   <Text style={styles.gameTitle}>{game.title}</Text>
-                  <Text style={styles.venueText}>🏟️ {game.venueName} ({normalizeCity(game.city)}) | ⏰ {game.time} | 👑 Admin: {game.creatorName}</Text>
+                  <Text style={styles.venueText}>🏟️ {game.venueName} |  Admin: {game.creatorName} | ⏰ {game.time}</Text>
 
                   <View style={styles.gameTimerRow}>
                     <Text style={styles.timerText}>⏳ Created: {timeCreatedStr}</Text>
@@ -3083,7 +3091,7 @@ export default function RadarScreen() {
                       </View>
 
                       <Text style={styles.profileCity}>
-                        📍 {normalizeCity(targetProfileUser.city)}, {targetProfileUser.country || 'Israel'} |  Age: {targetProfileUser.age || 20}
+                        📍 {targetProfileUser.country || 'Israel'}, {normalizeCity(targetProfileUser.city)} |  Age: {targetProfileUser.age || 20}
                       </Text>
                     </>
                   )}

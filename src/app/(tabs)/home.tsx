@@ -446,6 +446,48 @@ export default function HomeScreen() {
   const [notificationsModalVisible, setNotificationsModalVisible] = useState(false);
   const [notificationsList, setNotificationsList] = useState<AppNotification[]>([]);
 
+  const unreadNotificationsCount = useMemo(
+    () => notificationsList.filter(n => n.isRead !== true).length,
+    [notificationsList]
+  );
+
+  const markNotificationsAsRead = useCallback(async (items: AppNotification[]) => {
+    if (!currentUserId || items.length === 0) return;
+    const unreadItems = items.filter(n => n.isRead !== true);
+    if (unreadItems.length === 0) return;
+
+    const unreadIds = new Set(unreadItems.map(n => n.id));
+    setNotificationsList(prev =>
+      prev.map(n => (unreadIds.has(n.id) ? { ...n, isRead: true } : n))
+    );
+
+    await Promise.all(
+      unreadItems.map(n =>
+        updateDoc(doc(db, 'users', currentUserId, 'notifications', n.id), {
+          isRead: true,
+        }).catch(err => console.error('Error marking notification as read:', err))
+      )
+    );
+  }, [currentUserId]);
+
+  const markSingleNotificationAsRead = useCallback(async (notifId: string) => {
+    if (!currentUserId || !notifId) return;
+    const target = notificationsList.find(n => n.id === notifId);
+    if (!target || target.isRead === true) return;
+
+    setNotificationsList(prev =>
+      prev.map(n => (n.id === notifId ? { ...n, isRead: true } : n))
+    );
+
+    try {
+      await updateDoc(doc(db, 'users', currentUserId, 'notifications', notifId), {
+        isRead: true,
+      });
+    } catch (err) {
+      console.error('Error marking single notification as read:', err);
+    }
+  }, [currentUserId, notificationsList]);
+
   const [zoomedAvatarUri, setZoomedAvatarUri] = useState<string | null>(null);
   const [activeVideoId, setActiveVideoId] = useState<string | null>(null);
 
@@ -647,6 +689,7 @@ export default function HomeScreen() {
                 senderUid: sAuthorUid,
                 type: 'new_post_story',
                 message: msg,
+                isRead: false,
                 createdAt: serverTimestamp()
               });
               await sendExpoPushNotification(currentUserId, 'World Sports ', msg);
@@ -722,6 +765,7 @@ export default function HomeScreen() {
                 senderUid: pAuthorUid,
                 type: 'new_post_story',
                 message: msg,
+                isRead: false,
                 createdAt: serverTimestamp()
               });
               await sendExpoPushNotification(currentUserId, 'World Sports ', msg);
@@ -1166,6 +1210,7 @@ export default function HomeScreen() {
 
       await updateDoc(notifRef, {
         status: 'accepted',
+        isRead: true,
         message: 'You accepted this follow request.'
       });
 
@@ -1183,6 +1228,7 @@ export default function HomeScreen() {
         senderUid: currentUserId,
         type: 'follow_request',
         message: acceptMsg,
+        isRead: false,
         status: 'accepted',
         createdAt: serverTimestamp()
       });
@@ -1207,6 +1253,7 @@ export default function HomeScreen() {
 
       await updateDoc(notifRef, {
         status: 'rejected',
+        isRead: true,
         message: 'You declined this follow request.'
       });
 
@@ -1275,6 +1322,7 @@ export default function HomeScreen() {
           senderUid: currentUserId,
           type: 'follow_request',
           message: reqMsg,
+          isRead: false,
           status: 'pending',
           createdAt: serverTimestamp()
         });
@@ -1299,6 +1347,7 @@ export default function HomeScreen() {
           senderUid: currentUserId,
           type: 'follow_request',
           message: followMsg,
+          isRead: false,
           status: 'accepted',
           createdAt: serverTimestamp()
         });
@@ -1446,6 +1495,7 @@ export default function HomeScreen() {
           senderUid: currentUserId,
           type: 'like',
           message: likeMsg,
+          isRead: false,
           createdAt: serverTimestamp(),
           status: 'unread'
         });
@@ -1495,6 +1545,7 @@ export default function HomeScreen() {
           senderUid: currentUserId,
           type: 'like',
           message: storyLikeMsg,
+          isRead: false,
           createdAt: serverTimestamp(),
           status: 'unread'
         });
@@ -1533,6 +1584,7 @@ export default function HomeScreen() {
             senderUid: currentUserId,
             type: 'comment',
             message: replyMsg,
+            isRead: false,
             createdAt: serverTimestamp(),
             status: 'unread'
           });
@@ -1796,6 +1848,7 @@ export default function HomeScreen() {
           senderUid: currentUserId,
           type: 'comment',
           message: commentMsg,
+          isRead: false,
           createdAt: serverTimestamp(),
           status: 'unread'
         });
@@ -1920,22 +1973,39 @@ export default function HomeScreen() {
                   onPress={() => {
                     stopAllVideos();
                     setNotificationsModalVisible(true);
+                    markNotificationsAsRead(notificationsList);
                   }}
                   activeOpacity={0.8}
                 >
                   <Ionicons name="notifications-outline" size={20} color={palette.accent} />
-                  {notificationsList.some(n => n.status === 'pending' || !n.isRead) && (
-                    <View style={{
-                      position: 'absolute',
-                      top: -2,
-                      right: -2,
-                      backgroundColor: palette.danger,
-                      width: 10,
-                      height: 10,
-                      borderRadius: 5,
-                      borderWidth: 1,
-                      borderColor: palette.bgPrimary
-                    }} />
+                  {unreadNotificationsCount > 0 && (
+                    <View
+                      style={{
+                        position: 'absolute',
+                        top: -4,
+                        right: -4,
+                        minWidth: 18,
+                        height: 18,
+                        paddingHorizontal: 4,
+                        borderRadius: 9,
+                        backgroundColor: palette.danger,
+                        borderWidth: 1.5,
+                        borderColor: palette.bgPrimary,
+                        justifyContent: 'center',
+                        alignItems: 'center',
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: '#FFFFFF',
+                          fontSize: 10,
+                          fontWeight: '800',
+                          lineHeight: 12,
+                        }}
+                      >
+                        {unreadNotificationsCount > 99 ? '99+' : String(unreadNotificationsCount)}
+                      </Text>
+                    </View>
                   )}
                 </TouchableOpacity>
 
@@ -2159,7 +2229,10 @@ export default function HomeScreen() {
                     <TouchableOpacity
                       key={notif.id}
                       style={[styles.listItem, themedStyles.listItem]}
-                      onPress={() => openUserProfileById(notif.senderUid, senderUser?.name)}
+                      onPress={() => {
+                        markSingleNotificationAsRead(notif.id);
+                        openUserProfileById(notif.senderUid, senderUser?.name);
+                      }}
                       activeOpacity={0.85}
                     >
                       <View style={[styles.listAvatar, themedStyles.avatarPlaceholder]}>
@@ -2718,7 +2791,7 @@ export default function HomeScreen() {
                       </View>
 
                       <Text style={[styles.profileCity, themedStyles.postUserMeta]}>
-                        📍 {targetProfileUser.city || 'Netanya'}, {targetProfileUser.country || 'Israel'} |  Age: {targetProfileUser.age || 20}
+                        📍 {targetProfileUser.country || 'Israel'}, {targetProfileUser.city || 'Netanya'} |  Age: {targetProfileUser.age || 20}
                       </Text>
                     </>
                   )}
