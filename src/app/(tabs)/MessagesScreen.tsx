@@ -291,7 +291,7 @@ const BOOST_STAGES = [
     maxMembers: 10,
     allowBackground: false,
     title: 'Stage 1 • City Starter',
-    shortBadge: 'T1 ',
+    shortBadge: 'T1',
     color: '#A1A1AA',
     exposureSummary: 'Up to 10 members • Standard city listing.',
   },
@@ -302,9 +302,9 @@ const BOOST_STAGES = [
     maxMembers: 25,
     allowBackground: true,
     title: 'Stage 2 • Silver Pulse',
-    shortBadge: 'T2  ',
+    shortBadge: 'T2',
     color: '#22C55E',
-    exposureSummary: 'Up to 25 members • Silver Pulse spotlight.',
+    exposureSummary: 'Up to 25 members • Silver Pulse spotlight + chat BG.',
   },
   {
     stage: 3,
@@ -313,7 +313,7 @@ const BOOST_STAGES = [
     maxMembers: 50,
     allowBackground: true,
     title: 'Stage 3 • Gold Spotlight',
-    shortBadge: 'T3  ',
+    shortBadge: 'T3',
     color: '#EAB308',
     exposureSummary: 'Up to 50 members • Gold spotlight.',
   },
@@ -324,7 +324,7 @@ const BOOST_STAGES = [
     maxMembers: 100,
     allowBackground: true,
     title: 'Stage 4 • Platinum Riot',
-    shortBadge: 'T4  ',
+    shortBadge: 'T4',
     color: '#C084FC',
     exposureSummary: 'Up to 100 members • High city visibility.',
   },
@@ -335,7 +335,7 @@ const BOOST_STAGES = [
     maxMembers: 200,
     allowBackground: true,
     title: 'Stage 5 • Diamond Overdrive',
-    shortBadge: 'T5  ',
+    shortBadge: 'T5',
     color: '#38BDF8',
     exposureSummary: 'Up to 200 members • Elite city promotion.',
   },
@@ -346,7 +346,7 @@ const BOOST_STAGES = [
     maxMembers: null as number | null,
     allowBackground: true,
     title: 'Stage 6 • Mythic Crown',
-    shortBadge: 'T6 ',
+    shortBadge: 'T6',
     color: '#F97316',
     exposureSummary: 'Unlimited members • Top reach & full group perks.',
   },
@@ -572,15 +572,14 @@ const processBoostPayment = async (
 
     const productIdentifier = REVENUECAT_PRODUCT_IDS[pkg.id] || pkg.id;
     const offerings = await Purchases.getOfferings();
-    const packageToPurchase =
-      offerings.current?.availablePackages.find(
-        p => p.product.identifier === productIdentifier
-      ) || offerings.current?.availablePackages[0];
+    const packageToPurchase = offerings.current?.availablePackages.find(
+      p => p.product.identifier === productIdentifier
+    );
 
     if (!packageToPurchase) {
       return {
         success: false,
-        errorMessage: 'No active boost package found in store offerings.',
+        errorMessage: `Boost package "${productIdentifier}" is not available in current store offerings.`,
       };
     }
 
@@ -6000,22 +5999,60 @@ export default function MessagesScreen() {
                   {groupSettingsSection === 'boost' && (() => {
                     const currentCount = settingsGroup.boostCount || 0;
                     const stageInfo = getBoostStageInfo(currentCount);
+                    const memberCount = Array.from(
+                      new Set([...settingsGroup.admins, ...settingsGroup.members])
+                    ).length;
 
                     return (
                       <>
-                        <View style={[styles.boostStatusCard, { borderColor: stageInfo.current.color }]}>
-                          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                            <Text style={[styles.cardTitle, { color: stageInfo.current.color }]}>
-                              {stageInfo.current.title}
-                            </Text>
-                            <Text style={[styles.boostCountValue, { color: stageInfo.current.color }]}>
-                              {currentCount} Boosts
-                            </Text>
+                        {/* Hero Boost Summary Card */}
+                        <View style={[styles.boostHeroCard, { borderColor: `${stageInfo.current.color}88` }]}>
+                          <View style={styles.boostHeroTop}>
+                            <View style={{ flex: 1 }}>
+                              <View style={[styles.boostStageChip, { backgroundColor: `${stageInfo.current.color}22`, borderColor: stageInfo.current.color }]}>
+                                <Ionicons name="sparkles" size={12} color={stageInfo.current.color} />
+                                <Text style={[styles.boostStageChipText, { color: stageInfo.current.color }]}>
+                                  {stageInfo.current.title}
+                                </Text>
+                              </View>
+                              <Text style={styles.boostHeroSubtitle}>
+                                {stageInfo.current.exposureSummary}
+                              </Text>
+                            </View>
+
+                            <View style={styles.boostTotalBadge}>
+                              <Ionicons name="rocket" size={15} color="#09090B" />
+                              <Text style={styles.boostTotalBadgeText}>{currentCount}</Text>
+                            </View>
                           </View>
 
-                          <Text style={[styles.cardSubtitle, { marginTop: 4 }]}>
-                            {stageInfo.current.exposureSummary}
-                          </Text>
+                          <View style={styles.boostStatsStrip}>
+                            <View style={styles.boostStatBox}>
+                              <Text style={styles.boostStatLabel}>Capacity</Text>
+                              <Text style={styles.boostStatValue}>
+                                {memberCount}/{stageInfo.maxMembersLabel}
+                              </Text>
+                            </View>
+                            <View style={styles.boostStatDivider} />
+                            <View style={styles.boostStatBox}>
+                              <Text style={styles.boostStatLabel}>Chat Wallpaper</Text>
+                              <Text
+                                style={[
+                                  styles.boostStatValue,
+                                  { color: stageInfo.allowBackground ? '#22C55E' : theme.textMuted },
+                                ]}
+                              >
+                                {stageInfo.allowBackground ? 'Unlocked' : 'Stage 2+'}
+                              </Text>
+                            </View>
+                            <View style={styles.boostStatDivider} />
+                            <View style={styles.boostStatBox}>
+                              <Text style={styles.boostStatLabel}>Next Milestone</Text>
+                              <Text style={[styles.boostStatValue, { color: '#EAB308' }]}>
+                                {stageInfo.nextStage ? `+${stageInfo.boostsToNext} boosts` : 'Max Tier'}
+                              </Text>
+                            </View>
+                          </View>
 
                           <View style={styles.progressBarTrack}>
                             <View
@@ -6029,72 +6066,148 @@ export default function MessagesScreen() {
                             />
                           </View>
 
-                          <Text style={styles.mutedNote}>
+                          <Text style={styles.boostProgressCaption}>
                             {stageInfo.nextStage
-                              ? `${stageInfo.boostsToNext} more boost${stageInfo.boostsToNext === 1 ? '' : 's'} to reach ${stageInfo.nextStage.title} (${
+                              ? `${stageInfo.progressPercent}% toward ${stageInfo.nextStage.title} (${
                                   stageInfo.nextStage.maxMembers === null
                                     ? 'Unlimited members'
-                                    : `Max ${stageInfo.nextStage.maxMembers} members`
+                                    : `Up to ${stageInfo.nextStage.maxMembers} members`
                                 })`
-                              : 'Maximum boost stage reached — unlimited members & full promotion active!'}
+                              : 'All boost stages unlocked — maximum group capacity & visibility active.'}
                           </Text>
                         </View>
 
-                        <Text style={styles.sectionHeading}>Boost Stages, Member Limits & Perks</Text>
-                        {BOOST_STAGES.map(st => {
-                          const unlocked = currentCount >= st.minBoosts;
-                          return (
-                            <View
-                              key={st.stage}
-                              style={[
-                                styles.stageInfoRow,
-                                { borderColor: unlocked ? st.color : theme.border },
-                              ]}
-                            >
-                              <Ionicons
-                                name={unlocked ? 'checkmark-circle' : 'lock-closed-outline'}
-                                size={16}
-                                color={unlocked ? st.color : theme.textSubtle}
-                              />
-                              <View style={{ flex: 1 }}>
-                                <Text style={[styles.cardTitle, { fontSize: 12, color: st.color }]}>
-                                  {st.title} ({st.minBoosts}+ boosts • {st.maxMembers === null ? 'Unlimited people' : `Max ${st.maxMembers} people`})
-                                </Text>
-                                <Text style={styles.cardSubtitle}>{st.exposureSummary}</Text>
-                              </View>
-                            </View>
-                          );
-                        })}
-
-                        <Text style={[styles.sectionHeading, { marginTop: 14 }]}>
-                          Value Boost Packs (Any Member Can Boost)
-                        </Text>
+                        {/* Boost Packages List */}
+                        <View style={styles.boostSectionHeaderRow}>
+                          <Text style={styles.sectionHeading}>Boost Packs</Text>
+                          <Text style={styles.boostSectionHint}>Instant group upgrade</Text>
+                        </View>
 
                         {BOOST_PACKAGES.map(pkg => (
                           <TouchableOpacity
                             key={pkg.id}
-                            style={[styles.boostOptionCard, { borderColor: pkg.accentColor }]}
+                            style={[
+                              styles.boostPackCard,
+                              { borderColor: `${pkg.accentColor}66` },
+                              purchasingBoost && { opacity: 0.6 },
+                            ]}
                             onPress={() => handleBuyGroupBoost(settingsGroup, pkg)}
                             disabled={purchasingBoost}
                             activeOpacity={0.85}
                           >
-                            <View style={{ flex: 1 }}>
-                              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                                <Text style={[styles.cardTitle, { color: pkg.accentColor }]}>
-                                  {pkg.label} — {pkg.priceLabel}
-                                </Text>
-                                <Text style={[styles.packTagPill, { color: pkg.accentColor, borderColor: pkg.accentColor }]}>
-                                  {pkg.badge}
-                                </Text>
-                              </View>
-                              <Text style={styles.cardSubtitle}>{pkg.perk}</Text>
+                            <View
+                              style={[
+                                styles.boostPackIconBadge,
+                                {
+                                  backgroundColor: `${pkg.accentColor}1E`,
+                                  borderColor: pkg.accentColor,
+                                },
+                              ]}
+                            >
+                              <Ionicons name="rocket" size={18} color={pkg.accentColor} />
                             </View>
+
+                            <View style={{ flex: 1 }}>
+                              <View style={styles.boostPackTitleRow}>
+                                <Text style={styles.boostPackTitle}>{pkg.label}</Text>
+                                <View
+                                  style={[
+                                    styles.packTagPill,
+                                    {
+                                      borderColor: `${pkg.accentColor}88`,
+                                      backgroundColor: `${pkg.accentColor}14`,
+                                    },
+                                  ]}
+                                >
+                                  <Text style={[styles.boostPackTagText, { color: pkg.accentColor }]}>
+                                    {pkg.badge}
+                                  </Text>
+                                </View>
+                              </View>
+                              <Text style={styles.boostPackPerk} numberOfLines={2}>
+                                {pkg.perk}
+                              </Text>
+                            </View>
+
                             <View style={[styles.boostBuyPill, { backgroundColor: pkg.accentColor }]}>
-                              <Ionicons name="rocket" size={14} color="#09090B" />
                               <Text style={styles.boostBuyPillText}>{pkg.priceLabel}</Text>
                             </View>
                           </TouchableOpacity>
                         ))}
+
+                        {/* Boost Stages Roadmap */}
+                        <View style={[styles.boostSectionHeaderRow, { marginTop: 14 }]}>
+                          <Text style={styles.sectionHeading}>Stages & Capacity Roadmap</Text>
+                          <Text style={styles.boostSectionHint}>6 Tiers</Text>
+                        </View>
+
+                        {BOOST_STAGES.map(st => {
+                          const unlocked = currentCount >= st.minBoosts;
+                          const isCurrentStage = stageInfo.current.stage === st.stage;
+                          return (
+                            <View
+                              key={st.stage}
+                              style={[
+                                styles.stageRoadmapCard,
+                                {
+                                  borderColor: isCurrentStage
+                                    ? st.color
+                                    : unlocked
+                                    ? `${st.color}55`
+                                    : theme.border,
+                                  backgroundColor: isCurrentStage ? `${st.color}10` : theme.surface,
+                                },
+                              ]}
+                            >
+                              <View
+                                style={[
+                                  styles.stageTierBadge,
+                                  {
+                                    backgroundColor: unlocked ? `${st.color}22` : theme.surfaceAlt,
+                                    borderColor: unlocked ? st.color : theme.borderSubtle,
+                                  },
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    styles.stageTierBadgeText,
+                                    { color: unlocked ? st.color : theme.textSubtle },
+                                  ]}
+                                >
+                                  {st.shortBadge}
+                                </Text>
+                              </View>
+
+                              <View style={{ flex: 1 }}>
+                                <View style={styles.stageTitleLine}>
+                                  <Text
+                                    style={[
+                                      styles.stageCardTitle,
+                                      { color: unlocked ? st.color : theme.textSecondary },
+                                    ]}
+                                  >
+                                    {st.title}
+                                  </Text>
+                                  <Text style={styles.stageThresholdTag}>
+                                    {st.minBoosts === 0 ? '0+ boosts' : `${st.minBoosts}+ boosts`}
+                                  </Text>
+                                </View>
+                                <Text style={styles.stageCardSub}>
+                                  {st.maxMembers === null
+                                    ? 'Unlimited members'
+                                    : `Up to ${st.maxMembers} members`}{' '}
+                                  • {st.exposureSummary}
+                                </Text>
+                              </View>
+
+                              <Ionicons
+                                name={unlocked ? 'checkmark-circle' : 'lock-closed-outline'}
+                                size={17}
+                                color={unlocked ? st.color : theme.textSubtle}
+                              />
+                            </View>
+                          );
+                        })}
                       </>
                     );
                   })()}
@@ -7171,19 +7284,38 @@ const createStyles = (
       color: theme.text,
       fontSize: 14,
     },
+    compactSearchBox: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: theme.surfaceAlt,
+      borderRadius: 11,
+      borderWidth: 1,
+      borderColor: theme.border,
+      paddingHorizontal: 10,
+      height: 38,
+      gap: 7,
+      marginBottom: 12,
+    },
+    compactSearchInput: {
+      flex: 1,
+      color: theme.text,
+      fontSize: 13,
+      paddingVertical: 0,
+    },
     filterBtn: {
       width: 44,
       height: 44,
       borderRadius: 12,
       backgroundColor: theme.surface,
       borderWidth: 1,
-      borderColor: '#EAB308',
+      borderColor: theme.border,
       alignItems: 'center',
       justifyContent: 'center',
       position: 'relative',
     },
     filterBtnActive: {
       backgroundColor: '#EAB308',
+      borderColor: '#EAB308',
     },
     filterActiveDot: {
       position: 'absolute',
@@ -7229,44 +7361,17 @@ const createStyles = (
     pinHelperText: {
       color: theme.textSubtle,
       fontSize: 11,
-      marginBottom: 8,
-    },
-    multiSportWrap: {
-      flexDirection: 'row',
-      flexWrap: 'wrap',
-      gap: 7,
-      marginBottom: 8,
-    },
-    sportFilterChip: {
-      paddingHorizontal: 11,
-      paddingVertical: 7,
-      borderRadius: 16,
-      backgroundColor: theme.surfaceAlt,
-      borderWidth: 1,
-      borderColor: theme.border,
-    },
-    sportFilterChipActive: {
-      backgroundColor: '#EAB308',
-      borderColor: '#EAB308',
-    },
-    sportFilterChipText: {
-      color: theme.textMuted,
-      fontSize: 12,
-      fontWeight: '600',
-    },
-    sportFilterChipTextActive: {
-      color: '#09090B',
-      fontWeight: '700',
+      marginBottom: 4,
     },
     listCard: {
       flexDirection: 'row',
       alignItems: 'center',
       backgroundColor: theme.surface,
-      borderRadius: 16,
-      padding: 13,
-      marginBottom: 10,
+      borderRadius: 14,
       borderWidth: 1,
       borderColor: theme.border,
+      padding: 12,
+      marginBottom: 10,
       gap: 12,
     },
     pinnedListCard: {
@@ -7274,34 +7379,34 @@ const createStyles = (
       backgroundColor: theme.pinnedCardBg,
     },
     avatarCircle: {
-      width: 46,
-      height: 46,
-      borderRadius: 23,
+      width: 48,
+      height: 48,
+      borderRadius: 24,
       backgroundColor: theme.surfaceAlt,
       borderWidth: 1,
-      borderColor: '#EAB308',
-      alignItems: 'center',
-      justifyContent: 'center',
-      overflow: 'hidden',
-    },
-    smallAvatar: {
-      width: 36,
-      height: 36,
-      borderRadius: 18,
-      backgroundColor: theme.surfaceAlt,
-      borderWidth: 1,
-      borderColor: '#EAB308',
+      borderColor: theme.borderSubtle,
       alignItems: 'center',
       justifyContent: 'center',
       overflow: 'hidden',
     },
     groupHeaderAvatar: {
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      backgroundColor: theme.surfaceAlt,
+      borderWidth: 1,
+      borderColor: theme.borderSubtle,
+      alignItems: 'center',
+      justifyContent: 'center',
+      overflow: 'hidden',
+    },
+    smallAvatar: {
       width: 38,
       height: 38,
       borderRadius: 19,
       backgroundColor: theme.surfaceAlt,
       borderWidth: 1,
-      borderColor: '#22C55E',
+      borderColor: theme.borderSubtle,
       alignItems: 'center',
       justifyContent: 'center',
       overflow: 'hidden',
@@ -7313,59 +7418,44 @@ const createStyles = (
     avatarImage: {
       width: '100%',
       height: '100%',
-      borderRadius: 45,
     },
     avatarLetter: {
       color: '#EAB308',
-      fontWeight: '800',
+      fontWeight: 'bold',
       fontSize: 16,
-    },
-    groupBadgeIcon: {
-      width: 46,
-      height: 46,
-      borderRadius: 14,
-      borderWidth: 1,
-      alignItems: 'center',
-      justifyContent: 'center',
     },
     cardTopLine: {
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
-      marginBottom: 2,
-      gap: 6,
+      marginBottom: 3,
     },
     cardTitle: {
       color: theme.text,
-      fontSize: 15,
       fontWeight: '700',
-      flexShrink: 1,
+      fontSize: 15,
+    },
+    groupSportsSubtitle: {
+      color: '#EAB308',
+      fontSize: 11,
+      fontWeight: '700',
+      marginBottom: 2,
+    },
+    cardSubtitle: {
+      color: theme.textMuted,
+      fontSize: 13,
     },
     timeLabel: {
       color: theme.textSubtle,
       fontSize: 11,
     },
-    groupSportsSubtitle: {
-      color: '#EAB308',
-      fontSize: 11,
-      fontWeight: '600',
-      marginBottom: 2,
-    },
-    cardSubtitle: {
-      color: theme.textMuted,
-      fontSize: 12,
-    },
-    groupMetaRow: {
-      flexDirection: 'row',
+    groupBadgeIcon: {
+      width: 48,
+      height: 48,
+      borderRadius: 14,
+      borderWidth: 1,
       alignItems: 'center',
-      flexWrap: 'wrap',
-      gap: 6,
-      marginTop: 5,
-    },
-    metaChipText: {
-      color: theme.textSubtle,
-      fontSize: 11,
-      fontWeight: '600',
+      justifyContent: 'center',
     },
     boostBadgeSmall: {
       flexDirection: 'row',
@@ -7373,19 +7463,31 @@ const createStyles = (
       gap: 3,
       paddingHorizontal: 6,
       paddingVertical: 2,
-      borderRadius: 8,
-      backgroundColor: theme.surfaceAlt,
+      borderRadius: 99,
       borderWidth: 1,
+      backgroundColor: theme.surfaceAlt,
     },
     boostBadgeSmallText: {
       fontSize: 10,
       fontWeight: '800',
     },
+    groupMetaRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      flexWrap: 'wrap',
+      gap: 8,
+      marginTop: 6,
+    },
+    metaChipText: {
+      color: theme.textSubtle,
+      fontSize: 11,
+      fontWeight: '600',
+    },
     pendingPill: {
       backgroundColor: '#EAB30822',
+      borderRadius: 8,
       paddingHorizontal: 7,
       paddingVertical: 2,
-      borderRadius: 8,
     },
     pendingPillText: {
       color: '#EAB308',
@@ -7395,7 +7497,7 @@ const createStyles = (
     compactScopeRow: {
       flexDirection: 'row',
       backgroundColor: theme.surface,
-      borderRadius: 12,
+      borderRadius: 11,
       padding: 3,
       borderWidth: 1,
       borderColor: theme.border,
@@ -7404,8 +7506,8 @@ const createStyles = (
     },
     compactScopeBtn: {
       flex: 1,
-      paddingVertical: 7,
-      borderRadius: 9,
+      paddingVertical: 6,
+      borderRadius: 8,
       alignItems: 'center',
       justifyContent: 'center',
     },
@@ -7424,7 +7526,6 @@ const createStyles = (
       color: '#EAB308',
       fontSize: 12,
       fontWeight: '800',
-      textAlign: 'center',
       marginBottom: 8,
     },
     leaderboardSortRow: {
@@ -7434,7 +7535,7 @@ const createStyles = (
     },
     sortPillBtn: {
       flex: 1,
-      paddingVertical: 8,
+      paddingVertical: 7,
       borderRadius: 10,
       backgroundColor: theme.surface,
       borderWidth: 1,
@@ -7442,12 +7543,12 @@ const createStyles = (
       alignItems: 'center',
     },
     sortPillBtnActive: {
-      backgroundColor: theme.surfaceAlt,
+      backgroundColor: '#EAB30822',
       borderColor: '#EAB308',
     },
     sortPillText: {
       color: theme.textMuted,
-      fontSize: 11,
+      fontSize: 12,
       fontWeight: '700',
     },
     sortPillTextActive: {
@@ -7457,35 +7558,34 @@ const createStyles = (
       flexDirection: 'row',
       alignItems: 'center',
       paddingHorizontal: 10,
-      paddingVertical: 6,
-      marginBottom: 6,
+      paddingBottom: 6,
     },
     lbColText: {
       color: theme.textSubtle,
-      fontSize: 10,
-      fontWeight: '800',
+      fontSize: 11,
+      fontWeight: '700',
       textTransform: 'uppercase',
     },
     leaderboardRowCard: {
       flexDirection: 'row',
       alignItems: 'center',
       backgroundColor: theme.surface,
-      borderRadius: 14,
-      paddingVertical: 11,
-      paddingHorizontal: 10,
-      marginBottom: 8,
+      borderRadius: 13,
       borderWidth: 1,
       borderColor: theme.border,
-      gap: 6,
+      paddingVertical: 10,
+      paddingHorizontal: 10,
+      marginBottom: 8,
+      gap: 8,
     },
     lbRankNum: {
-      fontSize: 13,
-      fontWeight: '900',
+      fontSize: 14,
+      fontWeight: '800',
     },
     lbGroupLogoBox: {
       width: 34,
       height: 34,
-      borderRadius: 17,
+      borderRadius: 10,
       backgroundColor: theme.surfaceAlt,
       borderWidth: 1,
       borderColor: theme.borderSubtle,
@@ -7495,8 +7595,8 @@ const createStyles = (
     },
     lbGroupLogoLetter: {
       color: '#EAB308',
+      fontSize: 14,
       fontWeight: '800',
-      fontSize: 13,
     },
     lbMetricValue: {
       color: theme.text,
@@ -7510,18 +7610,18 @@ const createStyles = (
     },
     emptyCard: {
       backgroundColor: theme.surface,
-      borderRadius: 18,
-      padding: 28,
-      alignItems: 'center',
+      borderRadius: 16,
       borderWidth: 1,
       borderColor: theme.border,
+      padding: 28,
+      alignItems: 'center',
       marginTop: 12,
       gap: 8,
     },
     emptyTitle: {
       color: theme.text,
       fontSize: 16,
-      fontWeight: '700',
+      fontWeight: 'bold',
     },
     emptySub: {
       color: theme.textMuted,
@@ -7529,15 +7629,15 @@ const createStyles = (
       textAlign: 'center',
     },
     emptyPrimaryBtn: {
-      marginTop: 6,
+      marginTop: 8,
       backgroundColor: '#EAB308',
       paddingHorizontal: 18,
       paddingVertical: 10,
-      borderRadius: 12,
+      borderRadius: 10,
     },
     emptyPrimaryBtnText: {
       color: '#09090B',
-      fontWeight: '800',
+      fontWeight: 'bold',
       fontSize: 13,
     },
     modalOverlay: {
@@ -7549,76 +7649,47 @@ const createStyles = (
       flex: 1,
       backgroundColor: theme.centerOverlay,
       justifyContent: 'center',
-      alignItems: 'center',
-      padding: 16,
+      padding: 20,
     },
     modalContentCenter: {
       backgroundColor: theme.surface,
       borderRadius: 20,
       padding: 20,
-      width: '100%',
-      maxHeight: '85%',
       borderWidth: 1,
       borderColor: theme.border,
-      flex: 1,
-    },
-    fullScreenSheet: {
-      backgroundColor: theme.bg,
-      borderTopLeftRadius: 24,
-      borderTopRightRadius: 24,
-      paddingHorizontal: 18,
-      paddingTop: roomTopSafePadding,
-      paddingBottom: 24,
-      height: '100%',
-      borderTopWidth: 1,
-      borderColor: theme.border,
+      maxHeight: '85%',
+      width: '100%',
     },
     profileModalSheet: {
       backgroundColor: theme.surface,
       borderRadius: 24,
       padding: 20,
+      borderWidth: 1,
+      borderColor: theme.border,
+      height: '88%',
       width: '100%',
-      maxHeight: '88%',
-      flex: 1,
-      borderWidth: 1,
-      borderColor: theme.border,
     },
-    compactSearchBox: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      backgroundColor: theme.surface,
-      borderRadius: 11,
-      borderWidth: 1,
-      borderColor: theme.border,
-      paddingHorizontal: 10,
-      height: 36,
-      gap: 6,
-      marginBottom: 10,
-    },
-    compactSearchInput: {
+    fullScreenSheet: {
       flex: 1,
-      color: theme.text,
-      fontSize: 13,
-      paddingVertical: 0,
+      backgroundColor: theme.bg,
+      paddingTop: roomTopSafePadding,
+      paddingHorizontal: 18,
+      paddingBottom: 24,
+    },
+    roomSheet: {
+      flex: 1,
+      backgroundColor: theme.bg,
+      paddingTop: roomTopSafePadding,
+      paddingHorizontal: 16,
+      paddingBottom: 14,
     },
     modalSheet: {
       backgroundColor: theme.surface,
-      borderTopLeftRadius: 24,
-      borderTopRightRadius: 24,
+      borderTopLeftRadius: 22,
+      borderTopRightRadius: 22,
       padding: 20,
       maxHeight: '88%',
-      borderTopWidth: 1,
-      borderColor: theme.border,
-    },
-    roomSheet: {
-      backgroundColor: theme.bg,
-      borderTopLeftRadius: 24,
-      borderTopRightRadius: 24,
-      paddingHorizontal: 16,
-      paddingTop: roomTopSafePadding,
-      paddingBottom: 16,
-      height: '100%',
-      borderTopWidth: 1,
+      borderWidth: 1,
       borderColor: theme.border,
     },
     fullScreenSettingsHeader: {
@@ -7628,7 +7699,6 @@ const createStyles = (
       paddingBottom: 12,
       borderBottomWidth: 1,
       borderBottomColor: theme.border,
-      marginBottom: 12,
     },
     fullScreenSettingsTitle: {
       color: theme.text,
@@ -7641,7 +7711,7 @@ const createStyles = (
       borderRadius: 19,
       backgroundColor: theme.surfaceAlt,
       borderWidth: 1,
-      borderColor: theme.border,
+      borderColor: theme.borderSubtle,
       alignItems: 'center',
       justifyContent: 'center',
     },
@@ -7649,52 +7719,76 @@ const createStyles = (
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
-      marginBottom: 12,
+      marginBottom: 14,
     },
     modalTitle: {
       color: theme.text,
-      fontSize: 20,
-      fontWeight: '800',
+      fontSize: 19,
+      fontWeight: 'bold',
     },
     userPickRow: {
       flexDirection: 'row',
       alignItems: 'center',
       paddingVertical: 10,
       borderBottomWidth: 1,
-      borderBottomColor: theme.borderSubtle,
+      borderBottomColor: theme.border,
       gap: 10,
     },
     fieldLabel: {
       color: theme.textSecondary,
-      fontSize: 12,
-      fontWeight: '700',
+      fontSize: 13,
+      fontWeight: '600',
       marginBottom: 6,
       marginTop: 8,
     },
     input: {
       backgroundColor: theme.surfaceAlt,
+      color: theme.text,
       borderRadius: 12,
       borderWidth: 1,
-      borderColor: theme.border,
-      paddingHorizontal: 14,
-      paddingVertical: 11,
-      color: theme.text,
+      borderColor: theme.borderSubtle,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
       fontSize: 14,
-      marginBottom: 6,
+    },
+    multiSportWrap: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 8,
+      marginTop: 4,
+    },
+    sportFilterChip: {
+      paddingHorizontal: 11,
+      paddingVertical: 7,
+      borderRadius: 99,
+      backgroundColor: theme.surfaceAlt,
+      borderWidth: 1,
+      borderColor: theme.borderSubtle,
+    },
+    sportFilterChipActive: {
+      backgroundColor: '#EAB308',
+      borderColor: '#EAB308',
+    },
+    sportFilterChipText: {
+      color: theme.textMuted,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    sportFilterChipTextActive: {
+      color: '#09090B',
     },
     privacyRow: {
       flexDirection: 'row',
       gap: 10,
       marginTop: 4,
-      marginBottom: 16,
     },
     privacyCard: {
       flex: 1,
       backgroundColor: theme.surfaceAlt,
-      borderRadius: 14,
-      padding: 12,
+      borderRadius: 12,
       borderWidth: 1,
-      borderColor: theme.border,
+      borderColor: theme.borderSubtle,
+      padding: 12,
       gap: 4,
     },
     privacyCardPublic: {
@@ -7707,7 +7801,7 @@ const createStyles = (
     },
     privacyTitle: {
       color: theme.text,
-      fontWeight: '700',
+      fontWeight: 'bold',
       fontSize: 14,
     },
     privacySub: {
@@ -7716,28 +7810,30 @@ const createStyles = (
     },
     primarySubmitBtn: {
       backgroundColor: '#EAB308',
-      borderRadius: 14,
-      paddingVertical: 14,
+      borderRadius: 12,
+      paddingVertical: 13,
       alignItems: 'center',
-      marginBottom: 12,
+      marginTop: 18,
+      marginBottom: 8,
     },
     primarySubmitBtnText: {
       color: '#09090B',
-      fontWeight: '800',
+      fontWeight: 'bold',
       fontSize: 15,
     },
     roomHeader: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 10,
-      paddingBottom: 12,
+      justifyContent: 'space-between',
+      paddingBottom: 10,
       borderBottomWidth: 1,
       borderBottomColor: theme.border,
+      gap: 8,
     },
     backIconBtn: {
       width: 36,
       height: 36,
-      borderRadius: 18,
+      borderRadius: 10,
       backgroundColor: theme.surface,
       borderWidth: 1,
       borderColor: theme.border,
@@ -7747,7 +7843,7 @@ const createStyles = (
     roomTitle: {
       color: theme.text,
       fontSize: 16,
-      fontWeight: '800',
+      fontWeight: 'bold',
     },
     roomSubtitle: {
       color: theme.textMuted,
@@ -7760,15 +7856,15 @@ const createStyles = (
       backgroundColor: theme.pinnedBg,
       borderWidth: 1,
       borderColor: '#EAB30866',
-      borderRadius: 12,
-      paddingHorizontal: 12,
-      paddingVertical: 8,
+      borderRadius: 11,
+      paddingHorizontal: 10,
+      paddingVertical: 7,
       marginTop: 8,
     },
     pinnedBannerTitle: {
       color: '#EAB308',
       fontSize: 11,
-      fontWeight: '800',
+      fontWeight: '700',
     },
     pinnedBannerText: {
       color: theme.textSecondary,
@@ -7780,13 +7876,13 @@ const createStyles = (
     emptyChatHint: {
       color: theme.textSubtle,
       textAlign: 'center',
-      marginTop: 36,
+      marginTop: 40,
       fontSize: 13,
     },
     swipeWrapper: {
       position: 'relative',
       justifyContent: 'center',
-      marginBottom: 10,
+      marginBottom: 8,
       width: '100%',
     },
     swipeAnimatedBubble: {
@@ -7794,25 +7890,25 @@ const createStyles = (
     },
     swipeReplyIconLeft: {
       position: 'absolute',
-      left: 8,
-      width: 28,
-      height: 28,
-      borderRadius: 14,
+      left: 6,
+      width: 30,
+      height: 30,
+      borderRadius: 15,
       backgroundColor: '#EAB308',
       alignItems: 'center',
       justifyContent: 'center',
-      zIndex: 0,
+      zIndex: 1,
     },
     swipeReplyIconRight: {
       position: 'absolute',
-      right: 8,
-      width: 28,
-      height: 28,
-      borderRadius: 14,
+      right: 6,
+      width: 30,
+      height: 30,
+      borderRadius: 15,
       backgroundColor: '#EAB308',
       alignItems: 'center',
       justifyContent: 'center',
-      zIndex: 0,
+      zIndex: 1,
     },
     bubbleRow: {
       maxWidth: '82%',
@@ -7824,26 +7920,24 @@ const createStyles = (
       alignSelf: 'flex-end',
     },
     bubble: {
-      borderRadius: 16,
-      paddingHorizontal: 13,
-      paddingVertical: 9,
+      borderRadius: 14,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
     },
     bubbleMe: {
       backgroundColor: '#EAB308',
-      borderBottomRightRadius: 4,
     },
     bubbleOther: {
       backgroundColor: theme.surface,
       borderWidth: 1,
       borderColor: theme.border,
-      borderBottomLeftRadius: 4,
     },
     highlightedBubble: {
-      borderColor: '#38BDF8',
       borderWidth: 2,
+      borderColor: '#EAB308',
     },
     senderTag: {
-      fontSize: 12,
+      fontSize: 11,
       fontWeight: '800',
     },
     adminTag: {
@@ -7852,19 +7946,19 @@ const createStyles = (
       fontWeight: '800',
     },
     replyQuoteBox: {
-      borderLeftWidth: 3,
-      borderRadius: 8,
-      paddingHorizontal: 8,
-      paddingVertical: 5,
+      borderRadius: 9,
+      paddingHorizontal: 9,
+      paddingVertical: 6,
       marginBottom: 6,
-    },
-    replyQuoteBoxMe: {
-      backgroundColor: 'rgba(9, 9, 11, 0.12)',
-      borderLeftColor: '#09090B',
+      borderLeftWidth: 3,
     },
     replyQuoteBoxOther: {
       backgroundColor: theme.surfaceAlt,
       borderLeftColor: '#EAB308',
+    },
+    replyQuoteBoxMe: {
+      backgroundColor: 'rgba(9,9,11,0.12)',
+      borderLeftColor: '#09090B',
     },
     replyQuoteAuthor: {
       fontSize: 11,
@@ -7875,86 +7969,21 @@ const createStyles = (
       color: theme.textMuted,
       fontSize: 11,
     },
-    chatInlineMedia: {
-      width: 210,
-      height: 150,
-      borderRadius: 12,
-      marginBottom: 6,
-      backgroundColor: theme.surfaceAlt,
-    },
-    chatInlineVideo: {
-      width: 210,
-      height: 150,
-      borderRadius: 12,
-      marginBottom: 6,
-    },
-    videoPreviewCard: {
-      backgroundColor: '#000',
-      overflow: 'hidden',
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    videoPlayCircle: {
-      width: 40,
-      height: 40,
-      borderRadius: 20,
-      backgroundColor: 'rgba(234, 179, 8, 0.92)',
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    bubbleText: {
-      color: theme.text,
-      fontSize: 14,
-      lineHeight: 19,
-    },
-    bubbleFooterRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'flex-end',
-      marginTop: 4,
-    },
-    bubbleTime: {
-      color: theme.textSubtle,
-      fontSize: 10,
-    },
-    reactionsRow: {
-      flexDirection: 'row',
-      flexWrap: 'wrap',
-      gap: 4,
-      marginTop: 6,
-    },
-    reactionChip: {
-      backgroundColor: theme.surfaceAlt,
-      borderWidth: 1,
-      borderColor: theme.border,
-      borderRadius: 10,
-      paddingHorizontal: 6,
-      paddingVertical: 2,
-    },
-    reactionChipMine: {
-      borderColor: '#EAB308',
-      backgroundColor: '#EAB30822',
-    },
-    reactionChipText: {
-      color: theme.text,
-      fontSize: 11,
-      fontWeight: '700',
-    },
     replyComposerBanner: {
       flexDirection: 'row',
       alignItems: 'center',
+      gap: 10,
       backgroundColor: theme.surface,
+      borderRadius: 12,
       borderWidth: 1,
       borderColor: theme.border,
-      borderRadius: 12,
       paddingHorizontal: 10,
       paddingVertical: 7,
       marginTop: 6,
-      gap: 8,
     },
     replyComposerAccentBar: {
       width: 3,
-      height: 28,
+      alignSelf: 'stretch',
       borderRadius: 2,
       backgroundColor: '#EAB308',
     },
@@ -7964,24 +7993,53 @@ const createStyles = (
       fontWeight: '800',
     },
     replyComposerText: {
-      color: theme.textMuted,
+      color: theme.textSecondary,
       fontSize: 12,
+    },
+    chatInlineMedia: {
+      width: 210,
+      height: 155,
+      borderRadius: 10,
+      marginBottom: 6,
+      backgroundColor: theme.surfaceAlt,
+    },
+    chatInlineVideo: {
+      width: 210,
+      height: 155,
+      borderRadius: 10,
+      marginBottom: 6,
+    },
+    videoPreviewCard: {
+      backgroundColor: '#09090B',
+      overflow: 'hidden',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    videoPlayCircle: {
+      width: 42,
+      height: 42,
+      borderRadius: 21,
+      backgroundColor: 'rgba(234,179,8,0.92)',
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingLeft: 2,
     },
     pendingMediaPreviewBox: {
       flexDirection: 'row',
       alignItems: 'center',
+      gap: 10,
       backgroundColor: theme.surface,
+      borderRadius: 12,
       borderWidth: 1,
       borderColor: '#EAB30866',
-      borderRadius: 12,
       padding: 8,
       marginTop: 6,
-      gap: 10,
     },
     pendingMediaThumb: {
       width: 46,
       height: 46,
       borderRadius: 8,
+      backgroundColor: theme.surfaceAlt,
     },
     pendingMediaTitle: {
       color: theme.text,
@@ -7992,13 +8050,49 @@ const createStyles = (
       color: theme.textMuted,
       fontSize: 11,
     },
-    composerRow: {
+    bubbleText: {
+      color: theme.text,
+      fontSize: 14,
+      lineHeight: 19,
+    },
+    bubbleFooterRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 7,
-      paddingTop: 8,
-      borderTopWidth: 1,
-      borderTopColor: theme.border,
+      justifyContent: 'flex-end',
+      marginTop: 3,
+    },
+    bubbleTime: {
+      color: theme.textMuted,
+      fontSize: 10,
+    },
+    reactionsRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 4,
+      marginTop: 5,
+    },
+    reactionChip: {
+      backgroundColor: theme.surfaceAlt,
+      borderRadius: 99,
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+      borderWidth: 1,
+      borderColor: theme.borderSubtle,
+    },
+    reactionChipMine: {
+      borderColor: '#EAB308',
+      backgroundColor: '#EAB30822',
+    },
+    reactionChipText: {
+      color: theme.text,
+      fontSize: 11,
+      fontWeight: '700',
+    },
+    composerRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-end',
+      gap: 6,
+      marginTop: 6,
     },
     mediaAttachBtn: {
       width: 38,
@@ -8013,28 +8107,30 @@ const createStyles = (
     composerInput: {
       flex: 1,
       backgroundColor: theme.surface,
-      borderRadius: 14,
+      color: theme.text,
+      borderRadius: 12,
       borderWidth: 1,
       borderColor: theme.border,
-      paddingHorizontal: 13,
+      paddingHorizontal: 12,
       paddingVertical: 10,
-      color: theme.text,
+      maxHeight: 100,
       fontSize: 14,
-      minHeight: 42,
-      maxHeight: 110,
     },
     sendBtn: {
       width: 42,
       height: 42,
-      borderRadius: 14,
+      borderRadius: 12,
       backgroundColor: '#EAB308',
       alignItems: 'center',
       justifyContent: 'center',
     },
     joinFooterBox: {
-      paddingTop: 10,
-      borderTopWidth: 1,
-      borderTopColor: theme.border,
+      backgroundColor: theme.surface,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: theme.border,
+      padding: 12,
+      marginTop: 8,
       gap: 8,
     },
     joinFooterHint: {
@@ -8043,32 +8139,33 @@ const createStyles = (
       textAlign: 'center',
     },
     joinGroupPrimaryBtn: {
-      backgroundColor: '#EAB308',
-      borderRadius: 14,
-      paddingVertical: 13,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
       gap: 8,
+      backgroundColor: '#EAB308',
+      borderRadius: 12,
+      paddingVertical: 12,
     },
     joinGroupPrimaryBtnText: {
       color: '#09090B',
-      fontWeight: '800',
+      fontWeight: 'bold',
       fontSize: 14,
     },
     settingsPillsRow: {
       flexDirection: 'row',
       gap: 6,
       marginBottom: 14,
+      marginTop: 12,
+      flexWrap: 'wrap',
     },
     settingsPillBtn: {
-      flex: 1,
-      paddingVertical: 8,
+      paddingHorizontal: 11,
+      paddingVertical: 7,
       borderRadius: 10,
-      backgroundColor: theme.surface,
+      backgroundColor: theme.surfaceAlt,
       borderWidth: 1,
-      borderColor: theme.border,
-      alignItems: 'center',
+      borderColor: theme.borderSubtle,
     },
     settingsPillActive: {
       backgroundColor: '#EAB308',
@@ -8076,7 +8173,7 @@ const createStyles = (
     },
     settingsPillText: {
       color: theme.textMuted,
-      fontSize: 11,
+      fontSize: 12,
       fontWeight: '700',
     },
     settingsPillTextActive: {
@@ -8086,18 +8183,18 @@ const createStyles = (
       flexDirection: 'row',
       alignItems: 'center',
       gap: 12,
-      backgroundColor: theme.surface,
-      padding: 12,
+      backgroundColor: theme.surfaceAlt,
       borderRadius: 14,
       borderWidth: 1,
       borderColor: theme.border,
-      marginBottom: 12,
+      padding: 12,
+      marginBottom: 10,
     },
     groupEditAvatarBox: {
       width: 56,
       height: 56,
-      borderRadius: 28,
-      backgroundColor: theme.surfaceAlt,
+      borderRadius: 16,
+      backgroundColor: theme.surface,
       borderWidth: 1,
       borderColor: '#EAB308',
       alignItems: 'center',
@@ -8105,11 +8202,9 @@ const createStyles = (
       overflow: 'hidden',
     },
     sectionHeading: {
-      color: '#EAB308',
-      fontSize: 12,
+      color: theme.text,
+      fontSize: 14,
       fontWeight: '800',
-      textTransform: 'uppercase',
-      letterSpacing: 0.6,
       marginBottom: 8,
     },
     mutedNote: {
@@ -8119,6 +8214,7 @@ const createStyles = (
     },
     wallpaperActionsRow: {
       flexDirection: 'row',
+      alignItems: 'center',
       gap: 8,
       marginBottom: 10,
     },
@@ -8129,21 +8225,21 @@ const createStyles = (
       justifyContent: 'center',
       gap: 6,
       backgroundColor: '#EAB308',
-      borderRadius: 12,
-      paddingVertical: 11,
+      borderRadius: 10,
+      paddingVertical: 10,
     },
     wallpaperPrimaryBtnText: {
       color: '#09090B',
-      fontWeight: '800',
+      fontWeight: '700',
       fontSize: 13,
     },
     wallpaperClearBtn: {
-      paddingHorizontal: 14,
-      borderRadius: 12,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      borderRadius: 10,
       backgroundColor: theme.surfaceAlt,
       borderWidth: 1,
       borderColor: theme.borderSubtle,
-      justifyContent: 'center',
     },
     wallpaperClearBtnText: {
       color: theme.textSecondary,
@@ -8152,13 +8248,15 @@ const createStyles = (
     },
     wallpaperPreview: {
       width: '100%',
-      height: 140,
+      height: 130,
       borderRadius: 12,
-      marginBottom: 10,
+      marginBottom: 12,
+      borderWidth: 1,
+      borderColor: theme.borderSubtle,
     },
     membershipActionsBox: {
       marginTop: 22,
-      paddingTop: 14,
+      paddingTop: 16,
       borderTopWidth: 1,
       borderTopColor: theme.border,
       gap: 10,
@@ -8176,8 +8274,8 @@ const createStyles = (
     },
     leaveGroupBtnText: {
       color: '#F97316',
-      fontSize: 13,
       fontWeight: '800',
+      fontSize: 14,
     },
     closeGroupBtn: {
       flexDirection: 'row',
@@ -8192,85 +8290,233 @@ const createStyles = (
     },
     closeGroupBtnText: {
       color: '#EF4444',
-      fontSize: 13,
+      fontWeight: '800',
+      fontSize: 14,
+    },
+
+    /* Upgraded Group Boost UI */
+    boostHeroCard: {
+      backgroundColor: theme.surface,
+      borderRadius: 18,
+      borderWidth: 1.5,
+      padding: 15,
+      marginBottom: 16,
+    },
+    boostHeroTop: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      justifyContent: 'space-between',
+      gap: 10,
+    },
+    boostStageChip: {
+      alignSelf: 'flex-start',
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+      borderRadius: 99,
+      borderWidth: 1,
+      marginBottom: 6,
+    },
+    boostStageChipText: {
+      fontSize: 12,
       fontWeight: '800',
     },
-    boostStatusCard: {
-      backgroundColor: theme.surface,
-      borderRadius: 14,
-      borderWidth: 1,
-      padding: 14,
-      marginBottom: 14,
+    boostHeroSubtitle: {
+      color: theme.textMuted,
+      fontSize: 12,
+      lineHeight: 17,
     },
-    boostCountValue: {
-      fontSize: 16,
+    boostTotalBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      backgroundColor: '#EAB308',
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+      borderRadius: 99,
+    },
+    boostTotalBadgeText: {
+      color: '#09090B',
+      fontSize: 14,
       fontWeight: '900',
     },
-    progressBarTrack: {
-      height: 8,
-      borderRadius: 4,
+    boostStatsStrip: {
+      flexDirection: 'row',
+      alignItems: 'center',
       backgroundColor: theme.surfaceAlt,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: theme.border,
+      paddingVertical: 10,
+      paddingHorizontal: 8,
+      marginTop: 14,
+      marginBottom: 12,
+    },
+    boostStatBox: {
+      flex: 1,
+      alignItems: 'center',
+    },
+    boostStatDivider: {
+      width: 1,
+      height: 24,
+      backgroundColor: theme.border,
+    },
+    boostStatLabel: {
+      color: theme.textSubtle,
+      fontSize: 10,
+      fontWeight: '700',
+      marginBottom: 2,
+    },
+    boostStatValue: {
+      color: theme.text,
+      fontSize: 12,
+      fontWeight: '800',
+    },
+    progressBarTrack: {
+      height: 9,
+      backgroundColor: theme.surfaceAlt,
+      borderRadius: 99,
       overflow: 'hidden',
-      marginTop: 10,
-      marginBottom: 6,
+      borderWidth: 1,
+      borderColor: theme.border,
     },
     progressBarFill: {
       height: '100%',
-      borderRadius: 4,
+      borderRadius: 99,
     },
-    stageInfoRow: {
+    boostProgressCaption: {
+      color: theme.textMuted,
+      fontSize: 12,
+      fontWeight: '600',
+      marginTop: 8,
+      lineHeight: 17,
+    },
+    boostSectionHeaderRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 10,
-      backgroundColor: theme.surface,
-      borderRadius: 12,
-      borderWidth: 1,
-      padding: 10,
-      marginBottom: 8,
+      justifyContent: 'space-between',
+      marginBottom: 10,
     },
-    boostOptionCard: {
+    boostSectionHint: {
+      color: theme.textSubtle,
+      fontSize: 11,
+      fontWeight: '700',
+    },
+    boostPackCard: {
       flexDirection: 'row',
       alignItems: 'center',
       backgroundColor: theme.surface,
-      borderRadius: 14,
+      borderRadius: 15,
       borderWidth: 1,
       padding: 12,
-      marginBottom: 8,
-      gap: 10,
+      marginBottom: 10,
+      gap: 11,
     },
-    packTagPill: {
-      fontSize: 10,
-      fontWeight: '800',
+    boostPackIconBadge: {
+      width: 42,
+      height: 42,
+      borderRadius: 12,
       borderWidth: 1,
-      borderRadius: 6,
-      paddingHorizontal: 5,
-      paddingVertical: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
     },
-    boostBuyPill: {
+    boostPackTitleRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 4,
-      paddingHorizontal: 11,
+      flexWrap: 'wrap',
+      gap: 6,
+      marginBottom: 3,
+    },
+    boostPackTitle: {
+      color: theme.text,
+      fontSize: 14,
+      fontWeight: '800',
+    },
+    packTagPill: {
+      paddingHorizontal: 7,
+      paddingVertical: 2,
+      borderRadius: 99,
+      borderWidth: 1,
+    },
+    boostPackTagText: {
+      fontSize: 10,
+      fontWeight: '800',
+    },
+    boostPackPerk: {
+      color: theme.textMuted,
+      fontSize: 11,
+      lineHeight: 15,
+    },
+    boostBuyPill: {
+      paddingHorizontal: 13,
       paddingVertical: 8,
-      borderRadius: 10,
+      borderRadius: 11,
+      minWidth: 56,
+      alignItems: 'center',
+      justifyContent: 'center',
     },
     boostBuyPillText: {
       color: '#09090B',
+      fontWeight: '900',
+      fontSize: 13,
+    },
+    stageRoadmapCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      borderRadius: 14,
+      borderWidth: 1,
+      padding: 12,
+      marginBottom: 9,
+      gap: 11,
+    },
+    stageTierBadge: {
+      width: 36,
+      height: 36,
+      borderRadius: 10,
+      borderWidth: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    stageTierBadgeText: {
       fontSize: 12,
       fontWeight: '900',
     },
+    stageTitleLine: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+      marginBottom: 2,
+    },
+    stageCardTitle: {
+      fontSize: 13,
+      fontWeight: '800',
+    },
+    stageThresholdTag: {
+      color: theme.textSubtle,
+      fontSize: 11,
+      fontWeight: '700',
+    },
+    stageCardSub: {
+      color: theme.textMuted,
+      fontSize: 11,
+      lineHeight: 15,
+    },
+
     mediaGrid: {
       flexDirection: 'row',
       flexWrap: 'wrap',
       gap: 8,
     },
     mediaTile: {
-      width: '31%',
-      backgroundColor: theme.surface,
+      width: '31.5%',
+      backgroundColor: theme.surfaceAlt,
       borderRadius: 10,
       overflow: 'hidden',
       borderWidth: 1,
-      borderColor: theme.border,
+      borderColor: theme.borderSubtle,
     },
     mediaTileImg: {
       width: '100%',
@@ -8283,34 +8529,34 @@ const createStyles = (
     },
     manageRow: {
       flexDirection: 'row',
-      justifyContent: 'space-between',
       alignItems: 'center',
-      backgroundColor: theme.surface,
+      justifyContent: 'space-between',
+      backgroundColor: theme.surfaceAlt,
       borderRadius: 12,
       borderWidth: 1,
-      borderColor: theme.border,
+      borderColor: theme.borderSubtle,
       padding: 10,
       marginBottom: 8,
       gap: 8,
     },
     approveBtn: {
       backgroundColor: '#22C55E',
+      borderRadius: 8,
       paddingHorizontal: 10,
       paddingVertical: 6,
-      borderRadius: 8,
     },
     approveBtnText: {
       color: '#09090B',
-      fontWeight: '800',
-      fontSize: 11,
+      fontWeight: 'bold',
+      fontSize: 12,
     },
     kickBtn: {
       backgroundColor: '#F9731622',
       borderWidth: 1,
       borderColor: '#F97316',
+      borderRadius: 8,
       paddingHorizontal: 8,
       paddingVertical: 6,
-      borderRadius: 8,
     },
     kickBtnText: {
       color: '#F97316',
@@ -8321,9 +8567,9 @@ const createStyles = (
       backgroundColor: '#EF444422',
       borderWidth: 1,
       borderColor: '#EF4444',
+      borderRadius: 8,
       paddingHorizontal: 8,
       paddingVertical: 6,
-      borderRadius: 8,
     },
     rejectBtnText: {
       color: '#EF4444',
@@ -8331,32 +8577,129 @@ const createStyles = (
       fontSize: 11,
     },
     roleToggleBtn: {
-      backgroundColor: theme.surfaceAlt,
+      backgroundColor: theme.surface,
       borderWidth: 1,
       borderColor: '#EAB308',
+      borderRadius: 8,
       paddingHorizontal: 8,
       paddingVertical: 6,
-      borderRadius: 8,
     },
     roleToggleBtnActive: {
       borderColor: '#EF4444',
     },
     roleToggleText: {
       color: '#EAB308',
-      fontSize: 11,
       fontWeight: '700',
+      fontSize: 11,
     },
-    listItem: {
-      backgroundColor: theme.surfaceAlt,
-      borderRadius: 14,
-      padding: 12,
-      marginBottom: 10,
+    actionSheetBackdrop: {
+      flex: 1,
+      backgroundColor: theme.sheetBackdrop,
+      justifyContent: 'flex-end',
+    },
+    actionSheetBox: {
+      backgroundColor: theme.surface,
+      borderTopLeftRadius: 20,
+      borderTopRightRadius: 20,
+      padding: 18,
       borderWidth: 1,
       borderColor: theme.border,
+      gap: 8,
+    },
+    actionSheetLabel: {
+      color: theme.textMuted,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    emojiPickerScroll: {
+      maxHeight: 46,
+      marginBottom: 4,
+    },
+    emojiPickerRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingRight: 8,
+    },
+    emojiChoiceBtn: {
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      backgroundColor: theme.surfaceAlt,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderWidth: 1,
+      borderColor: theme.borderSubtle,
+    },
+    emojiChoiceBtnSelected: {
+      borderColor: '#EAB308',
+      backgroundColor: '#EAB30822',
+    },
+    emojiChoiceText: {
+      fontSize: 18,
+    },
+    actionRowBtn: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 10,
+      backgroundColor: theme.surfaceAlt,
+      borderRadius: 12,
+      paddingVertical: 12,
+      paddingHorizontal: 14,
+      borderWidth: 1,
+      borderColor: theme.borderSubtle,
     },
+    actionRowBtnText: {
+      color: theme.text,
+      fontSize: 14,
+      fontWeight: '700',
+    },
+    floatingLightbox: {
+      flex: 1,
+      backgroundColor: '#000000',
+      justifyContent: 'space-between',
+      paddingTop: roomTopSafePadding,
+      paddingBottom: 24,
+    },
+    lightboxTopBar: {
+      flexDirection: 'row',
+      justifyContent: 'flex-end',
+      paddingHorizontal: 16,
+    },
+    lightboxBody: {
+      flex: 1,
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    lightboxImage: {
+      width: width,
+      height: '80%',
+    },
+    lightboxVideo: {
+      width: width,
+      height: 320,
+    },
+    lightboxBottomCaptionCard: {
+      marginHorizontal: 16,
+      backgroundColor: 'rgba(18,18,21,0.92)',
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: '#27272A',
+      padding: 12,
+    },
+    lightboxSender: {
+      color: '#EAB308',
+      fontSize: 12,
+      fontWeight: '800',
+      marginBottom: 4,
+    },
+    lightboxBottomCaptionText: {
+      color: '#FAFAFA',
+      fontSize: 13,
+      lineHeight: 18,
+    },
+
+    /* Discover-Style Profile & Post Modals */
     profileCenterHeader: {
       alignItems: 'center',
       marginBottom: 14,
@@ -8365,17 +8708,15 @@ const createStyles = (
       width: 90,
       height: 90,
       borderRadius: 45,
-      backgroundColor: theme.surfaceAlt,
-      borderWidth: 2,
-      borderColor: '#EAB308',
+      backgroundColor: '#EAB308',
       alignItems: 'center',
       justifyContent: 'center',
       marginBottom: 8,
       overflow: 'hidden',
     },
     profileAvatarLgText: {
-      color: '#EAB308',
-      fontSize: 34,
+      color: '#09090B',
+      fontSize: 36,
       fontWeight: 'bold',
     },
     profileModalName: {
@@ -8389,31 +8730,32 @@ const createStyles = (
       flexWrap: 'wrap',
       justifyContent: 'center',
       gap: 6,
-      marginBottom: 6,
+      marginVertical: 6,
     },
     profileSportPill: {
       backgroundColor: theme.surfaceAlt,
-      borderColor: '#EAB308',
-      borderWidth: 1,
       paddingHorizontal: 10,
       paddingVertical: 4,
       borderRadius: 12,
+      borderWidth: 1,
+      borderColor: theme.borderSubtle,
     },
     profileSportPillText: {
       color: '#EAB308',
       fontSize: 12,
-      fontWeight: '700',
+      fontWeight: 'bold',
     },
     profileMetaLine: {
       color: theme.textMuted,
-      fontSize: 13,
+      fontSize: 12,
+      textAlign: 'center',
     },
     profileStatsBar: {
       flexDirection: 'row',
       backgroundColor: theme.surfaceAlt,
       borderRadius: 16,
-      paddingVertical: 12,
-      marginBottom: 14,
+      paddingVertical: 14,
+      marginBottom: 16,
       borderWidth: 1,
       borderColor: theme.border,
     },
@@ -8428,15 +8770,15 @@ const createStyles = (
     },
     profileStatLabel: {
       color: theme.textMuted,
-      fontSize: 11,
+      fontSize: 12,
       marginTop: 2,
     },
     profileFollowBtn: {
       backgroundColor: '#EAB308',
-      paddingVertical: 11,
-      borderRadius: 14,
+      paddingVertical: 12,
+      borderRadius: 12,
       alignItems: 'center',
-      justifyContent: 'center',
+      marginBottom: 10,
     },
     profileFollowingBtnAlt: {
       backgroundColor: theme.surfaceAlt,
@@ -8446,34 +8788,33 @@ const createStyles = (
     profileFollowBtnText: {
       color: '#09090B',
       fontWeight: 'bold',
-      fontSize: 14,
+      fontSize: 15,
     },
     profilePrimaryBtn: {
       backgroundColor: '#EAB308',
-      borderRadius: 14,
-      paddingVertical: 12,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
       gap: 8,
+      paddingVertical: 12,
+      borderRadius: 12,
     },
     profilePrimaryBtnText: {
       color: '#09090B',
-      fontWeight: '800',
+      fontWeight: 'bold',
       fontSize: 14,
     },
     profileBlockBtn: {
-      alignSelf: 'center',
-      backgroundColor: '#EF444418',
+      backgroundColor: 'rgba(239,68,68,0.12)',
       borderWidth: 1,
-      borderColor: '#EF4444',
-      borderRadius: 10,
-      paddingVertical: 6,
-      paddingHorizontal: 14,
+      borderColor: 'rgba(239,68,68,0.35)',
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
-      gap: 5,
+      gap: 6,
+      paddingVertical: 9,
+      borderRadius: 10,
+      marginTop: 8,
     },
     profileBlockBtnText: {
       color: '#EF4444',
@@ -8487,11 +8828,11 @@ const createStyles = (
       alignItems: 'center',
       borderWidth: 1,
       borderColor: theme.border,
-      marginTop: 10,
+      marginTop: 6,
     },
     privateAccountTitle: {
       color: theme.text,
-      fontSize: 17,
+      fontSize: 16,
       fontWeight: 'bold',
       marginBottom: 6,
     },
@@ -8499,6 +8840,7 @@ const createStyles = (
       color: theme.textMuted,
       fontSize: 13,
       textAlign: 'center',
+      lineHeight: 19,
     },
     postsSectionHeader: {
       flexDirection: 'row',
@@ -8508,17 +8850,17 @@ const createStyles = (
     },
     profileSectionTitle: {
       color: theme.text,
-      fontSize: 16,
+      fontSize: 15,
       fontWeight: 'bold',
     },
     emptyPostsBox: {
-      backgroundColor: theme.surfaceAlt,
-      borderRadius: 16,
-      padding: 24,
       alignItems: 'center',
+      paddingVertical: 24,
+      backgroundColor: theme.surfaceAlt,
+      borderRadius: 14,
       borderWidth: 1,
       borderColor: theme.border,
-      gap: 6,
+      gap: 8,
     },
     emptyPostsText: {
       color: theme.textMuted,
@@ -8527,12 +8869,12 @@ const createStyles = (
     postsGrid: {
       flexDirection: 'row',
       flexWrap: 'wrap',
-      gap: 8,
+      gap: 6,
     },
     postThumbnailBox: {
-      width: (width - 88) / 3,
-      height: (width - 88) / 3,
-      borderRadius: 12,
+      width: '32%',
+      height: 110,
+      borderRadius: 10,
       overflow: 'hidden',
       backgroundColor: theme.surfaceAlt,
       borderWidth: 1,
@@ -8546,59 +8888,56 @@ const createStyles = (
       position: 'absolute',
       top: 6,
       right: 6,
-      backgroundColor: 'rgba(0,0,0,0.65)',
-      paddingHorizontal: 5,
-      paddingVertical: 3,
+      backgroundColor: 'rgba(0,0,0,0.75)',
+      padding: 4,
       borderRadius: 6,
     },
     postDetailCard: {
       backgroundColor: theme.surfaceAlt,
-      borderRadius: 16,
+      borderRadius: 18,
       padding: 14,
       borderWidth: 1,
       borderColor: theme.border,
-      marginBottom: 16,
     },
     postDetailHeader: {
       flexDirection: 'row',
       alignItems: 'center',
-      marginBottom: 12,
+      marginBottom: 10,
     },
     postDetailAvatarBox: {
       width: 38,
       height: 38,
       borderRadius: 19,
       backgroundColor: theme.surface,
-      borderWidth: 1,
-      borderColor: '#EAB308',
       alignItems: 'center',
       justifyContent: 'center',
+      marginRight: 10,
       overflow: 'hidden',
     },
     postDetailAvatarPlaceholder: {
       width: '100%',
       height: '100%',
+      backgroundColor: '#EAB308',
       alignItems: 'center',
       justifyContent: 'center',
     },
     postDetailAvatarPlaceholderText: {
-      color: '#EAB308',
+      color: '#09090B',
       fontWeight: 'bold',
       fontSize: 15,
     },
     postDetailUserInfo: {
       flex: 1,
-      marginLeft: 10,
     },
     postDetailUserName: {
       color: theme.text,
       fontWeight: 'bold',
-      fontSize: 14,
+      fontSize: 15,
     },
     postSportBadge: {
       backgroundColor: theme.surface,
-      borderColor: '#EAB308',
       borderWidth: 1,
+      borderColor: '#EAB308',
       paddingHorizontal: 8,
       paddingVertical: 3,
       borderRadius: 10,
@@ -8606,11 +8945,11 @@ const createStyles = (
     },
     postSportBadgeText: {
       color: '#EAB308',
-      fontSize: 10,
-      fontWeight: '700',
+      fontSize: 11,
+      fontWeight: 'bold',
     },
     postDetailTime: {
-      color: theme.textSubtle,
+      color: theme.textMuted,
       fontSize: 11,
     },
     postDetailBodyText: {
@@ -8621,10 +8960,10 @@ const createStyles = (
     },
     postDetailMediaBox: {
       width: '100%',
-      height: 280,
+      height: 240,
       borderRadius: 14,
       overflow: 'hidden',
-      backgroundColor: '#000',
+      backgroundColor: theme.bg,
       marginBottom: 12,
     },
     postDetailMediaContent: {
@@ -8646,10 +8985,10 @@ const createStyles = (
     postActionText: {
       color: theme.textMuted,
       fontSize: 13,
+      fontWeight: '600',
     },
     commentRow: {
       flexDirection: 'row',
-      alignItems: 'flex-start',
       marginBottom: 12,
       gap: 8,
     },
@@ -8657,6 +8996,7 @@ const createStyles = (
       width: 28,
       height: 28,
       borderRadius: 14,
+      marginTop: 2,
     },
     commentAvatarPlaceholder: {
       width: 28,
@@ -8667,28 +9007,28 @@ const createStyles = (
       borderColor: '#EAB308',
       alignItems: 'center',
       justifyContent: 'center',
+      marginTop: 2,
     },
     commentBubble: {
       flex: 1,
       backgroundColor: theme.surfaceAlt,
-      borderRadius: 12,
       padding: 10,
+      borderRadius: 12,
       borderWidth: 1,
       borderColor: theme.border,
     },
     commentUser: {
       color: '#EAB308',
-      fontSize: 12,
       fontWeight: 'bold',
+      fontSize: 12,
     },
     commentTimeText: {
-      color: theme.textSubtle,
+      color: theme.textMuted,
       fontSize: 10,
     },
     commentText: {
       color: theme.textSecondary,
       fontSize: 13,
-      lineHeight: 18,
     },
     commentInputRow: {
       flexDirection: 'row',
@@ -8701,120 +9041,28 @@ const createStyles = (
     commentInput: {
       flex: 1,
       backgroundColor: theme.surfaceAlt,
-      borderWidth: 1,
-      borderColor: theme.border,
-      borderRadius: 12,
-      paddingHorizontal: 12,
-      paddingVertical: 8,
       color: theme.text,
+      borderRadius: 20,
+      paddingHorizontal: 14,
+      paddingVertical: 8,
       fontSize: 13,
+      borderWidth: 1,
+      borderColor: theme.borderSubtle,
     },
     commentSendBtn: {
       backgroundColor: '#EAB308',
-      width: 38,
-      height: 38,
-      borderRadius: 12,
+      width: 36,
+      height: 36,
+      borderRadius: 18,
       alignItems: 'center',
       justifyContent: 'center',
     },
-    actionSheetBackdrop: {
-      flex: 1,
-      backgroundColor: theme.sheetBackdrop,
-      justifyContent: 'flex-end',
-    },
-    actionSheetBox: {
-      backgroundColor: theme.surface,
-      borderTopLeftRadius: 22,
-      borderTopRightRadius: 22,
-      padding: 18,
-      borderTopWidth: 1,
-      borderColor: theme.border,
-    },
-    actionSheetLabel: {
-      color: theme.textMuted,
-      fontSize: 12,
-      fontWeight: '700',
-      marginBottom: 8,
-    },
-    emojiPickerScroll: {
-      marginBottom: 14,
-    },
-    emojiPickerRow: {
+    listItem: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 8,
-      paddingRight: 8,
-    },
-    emojiChoiceBtn: {
-      paddingHorizontal: 10,
-      paddingVertical: 6,
-      borderRadius: 12,
-      backgroundColor: theme.surfaceAlt,
-      borderWidth: 1,
-      borderColor: theme.border,
-    },
-    emojiChoiceBtnSelected: {
-      borderColor: '#EAB308',
-      backgroundColor: '#EAB30822',
-    },
-    emojiChoiceText: {
-      fontSize: 18,
-    },
-    actionRowBtn: {
-      flexDirection: 'row',
-      alignItems: 'center',
+      paddingVertical: 10,
+      borderBottomWidth: 1,
+      borderBottomColor: theme.border,
       gap: 10,
-      paddingVertical: 13,
-      borderTopWidth: 1,
-      borderTopColor: theme.borderSubtle,
-    },
-    actionRowBtnText: {
-      color: theme.text,
-      fontSize: 14,
-      fontWeight: '700',
-    },
-    floatingLightbox: {
-      flex: 1,
-      backgroundColor: '#050507',
-      justifyContent: 'space-between',
-      paddingTop: roomTopSafePadding,
-      paddingBottom: 24,
-      paddingHorizontal: 16,
-    },
-    lightboxTopBar: {
-      flexDirection: 'row',
-      justifyContent: 'flex-end',
-      alignItems: 'center',
-    },
-    lightboxBody: {
-      flex: 1,
-      justifyContent: 'center',
-      alignItems: 'center',
-    },
-    lightboxImage: {
-      width: '100%',
-      height: '80%',
-    },
-    lightboxVideo: {
-      width: '100%',
-      height: '80%',
-    },
-    lightboxBottomCaptionCard: {
-      backgroundColor: '#121215',
-      borderWidth: 1,
-      borderColor: '#27272A',
-      borderRadius: 16,
-      padding: 14,
-      gap: 4,
-    },
-    lightboxSender: {
-      color: '#EAB308',
-      fontSize: 12,
-      fontWeight: '800',
-    },
-    lightboxBottomCaptionText: {
-      color: '#FAFAFA',
-      fontSize: 13,
-      lineHeight: 18,
     },
   });
