@@ -187,14 +187,129 @@ function withCopyWidgetFiles(config) {
   ]);
 }
 
-function safeAddSourceFile(xcodeProject, filePathInIos, targetUuid, groupUuid) {
-  try {
-    if (targetUuid) {
-      xcodeProject.addSourceFile(filePathInIos, { target: targetUuid }, groupUuid);
-    } else {
-      xcodeProject.addSourceFile(filePathInIos, {}, groupUuid);
-    }
-  } catch (_) {}
+function getSourcesBuildPhaseForTarget(xcodeProject, targetUuid) {
+  const nativeTargets = xcodeProject.pbxNativeTargetSection();
+  const target = nativeTargets[targetUuid];
+  if (!target) return null;
+
+  const sourcesPhases = xcodeProject.hash.project.objects.PBXSourcesBuildPhase || {};
+  const phaseUuid = (target.buildPhases || [])
+    .map((bp) => bp.value)
+    .find((id) => Boolean(sourcesPhases[id]));
+
+  if (phaseUuid) {
+    return { uuid: phaseUuid, phase: sourcesPhases[phaseUuid] };
+  }
+
+  const created = xcodeProject.addBuildPhase([], 'PBXSourcesBuildPhase', 'Sources', targetUuid);
+  const newPhaseUuid = created?.uuid;
+  if (newPhaseUuid && sourcesPhases[newPhaseUuid]) {
+    return { uuid: newPhaseUuid, phase: sourcesPhases[newPhaseUuid] };
+  }
+
+  return null;
+}
+
+function ensureSourceInTarget(xcodeProject, fullRelPathFromIos, targetUuid, groupUuid) {
+  if (!targetUuid) return;
+  const sourcesInfo = getSourcesBuildPhaseForTarget(xcodeProject, targetUuid);
+  if (!sourcesInfo) return;
+
+  const fileName = path.basename(fullRelPathFromIos);
+  const buildFiles = xcodeProject.pbxBuildFileSection() || {};
+  const fileRefs = xcodeProject.pbxFileReferenceSection() || {};
+
+  const alreadyLinked = (sourcesInfo.phase.files || []).some((entry) => {
+    const bf = buildFiles[entry.value];
+    if (!bf || !bf.fileRef) return false;
+    const fr = fileRefs[bf.fileRef];
+    const refPath = String(fr?.path || '').replace(/^"|"$/g, '');
+    return refPath.endsWith(fileName);
+  });
+
+  if (alreadyLinked) return;
+
+  const addedFile = xcodeProject.addSourceFile(
+    fullRelPathFromIos,
+    { target: targetUuid },
+    groupUuid
+  );
+
+  // Normalize fileRef path so Xcode resolves ios/<fullRelPathFromIos> without duplicating group folder
+  if (addedFile && addedFile.fileRef && fileRefs[addedFile.fileRef]) {
+    fileRefs[addedFile.fileRef].path = `"${fullRelPathFromIos}"`;
+  }
+
+  const nowLinked = (sourcesInfo.phase.files || []).some((entry) => {
+    const bf = buildFiles[entry.value];
+    if (!bf || !bf.fileRef) return false;
+    const fr = fileRefs[bf.fileRef];
+    const refPath = String(fr?.path || '').replace(/^"|"$/g, '');
+    return refPath.endsWith(fileName);
+  });
+
+  if (!nowLinked && addedFile && addedFile.uuid) {
+    sourcesInfo.phase.files = sourcesInfo.phase.files || [];
+    sourcesInfo.phase.files.push({
+      value: addedFile.uuid,
+      comment: `${fileName} in Sources`,
+    });
+  }
+}
+
+function ensureEmbedExtensionPhase(xcodeProject, mainTargetUuid, widgetTarget) {
+  if (!mainTargetUuid || !widgetTarget?.uuid) return;
+
+  const nativeTargets = xcodeProject.pbxNativeTargetSection();
+  const mainTarget = nativeTargets[mainTargetUuid];
+  const widgetNativeTarget = nativeTargets[widgetTarget.uuid];
+  if (!mainTarget || !widgetNativeTarget) return;
+
+  const productFileRef = widgetNativeTarget.productReference;
+  if (!productFileRef) return;
+
+  const copyFilesSection = xcodeProject.hash.project.objects.PBXCopyFilesBuildPhase || {};
+  let embedPhaseUuid = (mainTarget.buildPhases || [])
+    .map((bp) => bp.value)
+    .find((id) => copyFilesSection[id] && Number(copyFilesSection[id].dstSubfolderSpec) === 13);
+
+  if (!embedPhaseUuid) {
+    const createdPhase = xcodeProject.addBuildPhase(
+      [],
+      'PBXCopyFilesBuildPhase',
+      'Embed App Extensions',
+      mainTargetUuid,
+      'app_extension'
+    );
+    embedPhaseUuid = createdPhase?.uuid;
+  }
+
+  if (!embedPhaseUuid || !copyFilesSection[embedPhaseUuid]) return;
+
+  const embedPhase = copyFilesSection[embedPhaseUuid];
+  embedPhase.files = embedPhase.files || [];
+
+  const buildFiles = xcodeProject.pbxBuildFileSection() || {};
+  const alreadyEmbedded = embedPhase.files.some((entry) => {
+    const bf = buildFiles[entry.value];
+    return bf && bf.fileRef === productFileRef;
+  });
+
+  if (!alreadyEmbedded) {
+    const embedBuildFileUuid = xcodeProject.generateUuid();
+    buildFiles[embedBuildFileUuid] = {
+      isa: 'PBXBuildFile',
+      fileRef: productFileRef,
+      fileRef_comment: `${WIDGET_NAME}.appex`,
+      settings: { ATTRIBUTES: ['RemoveHeadersOnCopy'] },
+    };
+    buildFiles[`${embedBuildFileUuid}_comment`] = `${WIDGET_NAME}.appex in Embed App Extensions`;
+
+    embedPhase.files.push({
+      value: embedBuildFileUuid,
+      comment: `${WIDGET_NAME}.appex in Embed App Extensions`,
+    });
+  }
 }
 
 function readTeamFromEasJson(projectRoot) {
@@ -250,7 +365,6 @@ function getTargetConfigKeys(xcodeProject, targetName) {
 function applyWidgetBuildSettings(settings, { deploymentTarget, targetName, widgetBundleId, teamId, isRelease }) {
   settings.SDKROOT = 'iphoneos';
   settings.ARCHS = 'arm64';
-  settings.VALID_ARCHS = 'arm64';
   settings.ONLY_ACTIVE_ARCH = isRelease ? 'NO' : 'YES';
   settings.IPHONEOS_DEPLOYMENT_TARGET = deploymentTarget;
   settings.SWIFT_VERSION = '5.0';
@@ -279,8 +393,8 @@ function withWidgetXcodeConfiguration(config) {
 
     const mainAppGroup = xcodeProject.pbxGroupByName(appName);
     const appGroupUuid = mainAppGroup?.uuid || mainGroupKey;
-    safeAddSourceFile(xcodeProject, `${appName}/LockWidgetBridge.swift`, mainTargetUuid, appGroupUuid);
-    safeAddSourceFile(xcodeProject, `${appName}/LockWidgetBridge.m`, mainTargetUuid, appGroupUuid);
+    ensureSourceInTarget(xcodeProject, `${appName}/LockWidgetBridge.swift`, mainTargetUuid, appGroupUuid);
+    ensureSourceInTarget(xcodeProject, `${appName}/LockWidgetBridge.m`, mainTargetUuid, appGroupUuid);
 
     const bridgingHeaderRelPath = ensureBridgingHeader(mod.modRequest.platformProjectRoot, appName);
 
@@ -292,34 +406,47 @@ function withWidgetXcodeConfiguration(config) {
         targetName,
         widgetBundleId
       );
+    }
 
-      if (widgetTarget?.uuid) {
-        const widgetGroup = xcodeProject.addPbxGroup(
-          [
-            `${targetName}/${targetName}.swift`,
-            `${targetName}/Info.plist`,
-            `${targetName}/${targetName}.entitlements`,
-          ],
-          targetName,
-          targetName
-        );
+    if (widgetTarget?.uuid) {
+      const nativeTargets = xcodeProject.pbxNativeTargetSection();
+      if (nativeTargets[widgetTarget.uuid] && !nativeTargets[widgetTarget.uuid].productType) {
+        nativeTargets[widgetTarget.uuid].productType = '"com.apple.product-type.app-extension"';
+      }
+
+      let widgetGroup = xcodeProject.pbxGroupByName(targetName);
+      if (!widgetGroup) {
+        widgetGroup = xcodeProject.addPbxGroup([], targetName, targetName);
         if (widgetGroup?.uuid) {
+          const pbxGroups = xcodeProject.hash.project.objects.PBXGroup || {};
+          if (pbxGroups[widgetGroup.uuid]) {
+            delete pbxGroups[widgetGroup.uuid].path;
+          }
           xcodeProject.addToPbxGroup(widgetGroup.uuid, mainGroupKey);
         }
-
-        safeAddSourceFile(
-          xcodeProject,
-          `${targetName}/${targetName}.swift`,
-          widgetTarget.uuid,
-          widgetGroup?.uuid || mainGroupKey
-        );
-
-        if (mainTargetUuid) {
-          try {
-            xcodeProject.addTargetDependency(mainTargetUuid, [widgetTarget.uuid]);
-          } catch (_) {}
-        }
       }
+
+      ensureSourceInTarget(
+        xcodeProject,
+        `${targetName}/${targetName}.swift`,
+        widgetTarget.uuid,
+        widgetGroup?.uuid || mainGroupKey
+      );
+
+      const verifySources = getSourcesBuildPhaseForTarget(xcodeProject, widgetTarget.uuid);
+      if (!verifySources || !verifySources.phase.files || verifySources.phase.files.length === 0) {
+        throw new Error(
+          `[withLockScreenWidget] Failed to attach ${targetName}.swift to ${targetName} PBXSourcesBuildPhase.`
+        );
+      }
+
+      if (mainTargetUuid) {
+        try {
+          xcodeProject.addTargetDependency(mainTargetUuid, [widgetTarget.uuid]);
+        } catch (_) {}
+      }
+
+      ensureEmbedExtensionPhase(xcodeProject, mainTargetUuid, widgetTarget);
     }
 
     const configurations = xcodeProject.pbxXCBuildConfigurationSection();
