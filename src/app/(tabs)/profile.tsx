@@ -7,7 +7,6 @@ import { db } from '../../firebase';
 import { useAuth } from '../../context/AuthContext';
 import { router } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
-import { uploadAsync, FileSystemUploadType } from 'expo-file-system/legacy';
 import * as Location from 'expo-location';
 import Purchases from 'react-native-purchases';
 import Constants, { ExecutionEnvironment } from 'expo-constants';
@@ -23,22 +22,41 @@ const uploadAvatarToCloudinary = async (localUri: string): Promise<string> => {
     return localUri;
   }
 
-  const uploadUrl = `https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/image/upload`;
-  const response = await uploadAsync(uploadUrl, localUri, {
-    httpMethod: 'POST',
-    uploadType: FileSystemUploadType.MULTIPART,
-    fieldName: 'file',
-    parameters: {
-      upload_preset: CLOUDINARY_UPLOAD_PRESET,
-      folder: 'world_sports/avatars',
-    },
-  });
+  const normalizedUri =
+    localUri.startsWith('file://') || localUri.startsWith('content://')
+      ? localUri
+      : `file://${localUri}`;
 
-  if (response.status < 200 || response.status >= 300) {
-    throw new Error(`Cloudinary upload failed (${response.status}): ${response.body}`);
+  const fileName = normalizedUri.split('/').pop() || `avatar_${Date.now()}.jpg`;
+  const match = /\.(\w+)$/.exec(fileName);
+  const ext = match ? match[1].toLowerCase() : 'jpg';
+  const fallbackMime = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
+
+  const fileResponse = await fetch(normalizedUri);
+  if (!fileResponse.ok) {
+    throw new Error(`Failed to read local image file (${fileResponse.status})`);
   }
 
-  const parsed = response.body ? JSON.parse(response.body) : {};
+  const blob = await fileResponse.blob();
+  const mimeType = blob.type || fallbackMime;
+
+  const formData = new FormData();
+  formData.append('file', blob as any, fileName);
+  formData.append('upload_preset', CLOUDINARY_UPLOAD_PRESET);
+  formData.append('folder', 'world_sports/avatars');
+
+  const uploadUrl = `https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/image/upload`;
+  const response = await fetch(uploadUrl, {
+    method: 'POST',
+    body: formData,
+  });
+
+  const rawText = await response.text();
+  if (!response.ok) {
+    throw new Error(`Cloudinary upload failed (${response.status}): ${rawText}`);
+  }
+
+  const parsed = rawText ? JSON.parse(rawText) : {};
   if (!parsed.secure_url) {
     throw new Error('Missing secure_url in Cloudinary response');
   }
@@ -321,6 +339,16 @@ export default function ProfileScreen() {
   const [zoomedAvatarUri, setZoomedAvatarUri] = useState<string | null>(null);
 
   const lastTapRef = useRef<{ [postId: string]: number }>({});
+  const isSavingRef = useRef(false);
+  const isEditOpenRef = useRef(false);
+
+  useEffect(() => {
+    isSavingRef.current = isSavingProfile;
+  }, [isSavingProfile]);
+
+  useEffect(() => {
+    isEditOpenRef.current = isEditModalVisible;
+  }, [isEditModalVisible]);
 
   const currentUserId = currentUser?.uid || '';
   const blockedUsersList = Array.isArray(currentUser?.blockedUsers) ? currentUser.blockedUsers : [];
@@ -330,7 +358,7 @@ export default function ProfileScreen() {
       setEditName(currentUser.name || '');
       setEditAvatar(currentUser.avatar || '');
     }
-  }, [isEditModalVisible, currentUser?.uid]);
+  }, [isEditModalVisible, currentUser?.uid, currentUser?.name, currentUser?.avatar, isSavingProfile]);
 
   const isBlockedBidirectional = useCallback((otherUserId?: string, otherUserName?: string): boolean => {
     const cleanName = (otherUserName || '').trim().toLowerCase();
@@ -464,6 +492,9 @@ export default function ProfileScreen() {
   useEffect(() => {
     if (!firebaseUser) return;
 
+    let unsubscribeUser: (() => void) | undefined;
+    let isCancelled = false;
+
     const loadUserData = async () => {
       try {
         const userId = firebaseUser.email ? firebaseUser.email.toLowerCase().replace(/[^a-z0-9]/g, '_') : firebaseUser.uid;
@@ -471,6 +502,8 @@ export default function ProfileScreen() {
         const userRef = doc(db, 'users', userId);
         
         const userSnap = await getDoc(userRef);
+        if (isCancelled) return;
+
         if (!userSnap.exists()) {
           await setDoc(userRef, {
             uid: userId,
@@ -499,16 +532,17 @@ export default function ProfileScreen() {
           }, { merge: true });
         }
 
+        if (isCancelled) return;
         fetchAndSaveAutomaticLocation(userId);
 
-        const unsubscribeUser = onSnapshot(userRef, (docSnap) => {
+        unsubscribeUser = onSnapshot(userRef, (docSnap) => {
           if (docSnap.exists()) {
             const data = docSnap.data() as any;
             setCurrentUser({
               ...data,
               uid: docSnap.id,
             });
-            if (!isSavingProfile && !isEditModalVisible) {
+            if (!isSavingRef.current && !isEditOpenRef.current) {
               setEditName(data.name || '');
               setEditAvatar(data.avatar || '');
             }
@@ -525,13 +559,18 @@ export default function ProfileScreen() {
             if (data.notifications_storiesPosts !== undefined) setNotificationsStoriesPosts(data.notifications_storiesPosts);
           }
         });
-        return () => unsubscribeUser();
       } catch (e) {
         console.error('Error loading user profile', e);
       }
     };
+
     loadUserData();
-  }, [firebaseUser, isSavingProfile, isEditModalVisible]);
+
+    return () => {
+      isCancelled = true;
+      if (unsubscribeUser) unsubscribeUser();
+    };
+  }, [firebaseUser]);
 
   useEffect(() => {
     const unsubscribeAll = onSnapshot(collection(db, 'users'), (snapshot) => {
@@ -964,7 +1003,8 @@ export default function ProfileScreen() {
         mediaTypes: ['images'],
         allowsEditing: true,
         aspect: [1, 1],
-        quality: 0.5,
+        quality: 0.4,
+        base64: false,
       });
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
@@ -999,21 +1039,29 @@ export default function ProfileScreen() {
         avatar: finalAvatarUrl,
       });
 
+      setCurrentUser(prev =>
+        prev ? { ...prev, name: newName, avatar: finalAvatarUrl } : prev
+      );
       setEditAvatar(finalAvatarUrl);
 
       const postsQuery = query(collection(db, 'posts'), where('userId', '==', currentUser.uid));
       const postsSnapshot = await getDocs(postsQuery);
-      const postUpdatePromises = postsSnapshot.docs.map(postDoc => 
-        updateDoc(doc(db, 'posts', postDoc.id), {
-          avatarUrl: finalAvatarUrl,
-          userName: newName,
-          authorName: newName
-        })
-      );
-      await Promise.all(postUpdatePromises);
+      if (!postsSnapshot.empty) {
+        await Promise.all(
+          postsSnapshot.docs.map(postDoc =>
+            updateDoc(doc(db, 'posts', postDoc.id), {
+              avatarUrl: finalAvatarUrl,
+              userName: newName,
+              authorName: newName,
+            }).catch(() => {})
+          )
+        );
+      }
 
       setIsEditModalVisible(false);
-      Alert.alert('Success', 'Profile updated successfully! 🚀');
+      setTimeout(() => {
+        Alert.alert('Success', 'Profile updated successfully! 🚀');
+      }, 150);
     } catch (error: any) {
       console.error('Error updating profile:', error);
       Alert.alert('Error', error?.message || 'Could not upload avatar or update profile.');
@@ -1225,7 +1273,11 @@ export default function ProfileScreen() {
             activeOpacity={0.7}
           >
             {currentUser?.avatar ? (
-              <Image source={{ uri: currentUser.avatar }} style={styles.avatarImage} />
+              <Image
+                key={currentUser.avatar}
+                source={{ uri: currentUser.avatar }}
+                style={styles.avatarImage}
+              />
             ) : (
               <Text style={styles.avatarLargeText}>{currentUser?.name ? currentUser.name[0] : 'P'}</Text>
             )}
