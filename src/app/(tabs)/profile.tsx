@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import { StyleSheet, Text, View, TouchableOpacity, ScrollView, Modal, Alert, TextInput, Image, Dimensions, TouchableWithoutFeedback, Platform, Switch, Linking, ActivityIndicator } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
-import { doc, collection, onSnapshot, updateDoc, setDoc, getDoc, arrayUnion, arrayRemove, query, where, getDocs, addDoc, serverTimestamp, orderBy } from 'firebase/firestore';
+import { doc, collection, onSnapshot, updateDoc, setDoc, getDoc, arrayUnion, arrayRemove, query, where, getDocs, addDoc, serverTimestamp } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { useAuth } from '../../context/AuthContext';
 import { router } from 'expo-router';
@@ -154,17 +154,6 @@ type PostItem = {
   createdAt?: any;
 };
 
-type AppNotification = {
-  id: string;
-  senderUid?: string;
-  type?: string;
-  message: string;
-  postId?: string;
-  isRead?: boolean;
-  status?: 'pending' | 'accepted' | 'rejected' | 'unread' | 'read';
-  createdAt?: any;
-};
-
 const getTimeAgo = (timestamp: any) => {
   if (!timestamp) return 'Just now';
   try {
@@ -267,9 +256,6 @@ export default function ProfileScreen() {
   const [themeMode, setThemeMode] = useState<ThemeMode>('dark');
   const [isSavingProfile, setIsSavingProfile] = useState(false);
 
-  const [notificationsList, setNotificationsList] = useState<AppNotification[]>([]);
-  const [notificationsModalVisible, setNotificationsModalVisible] = useState(false);
-  
   const [privateAccount, setPrivateAccount] = useState(false);
   const [notificationsChat, setNotificationsChat] = useState(true);
   const [notificationsLikes, setNotificationsLikes] = useState(true);
@@ -339,6 +325,13 @@ export default function ProfileScreen() {
   const currentUserId = currentUser?.uid || '';
   const blockedUsersList = Array.isArray(currentUser?.blockedUsers) ? currentUser.blockedUsers : [];
 
+  useEffect(() => {
+    if (isEditModalVisible && currentUser && !isSavingProfile) {
+      setEditName(currentUser.name || '');
+      setEditAvatar(currentUser.avatar || '');
+    }
+  }, [isEditModalVisible, currentUser?.uid]);
+
   const isBlockedBidirectional = useCallback((otherUserId?: string, otherUserName?: string): boolean => {
     const cleanName = (otherUserName || '').trim().toLowerCase();
     const resolvedOther = allUsers.find(
@@ -354,85 +347,6 @@ export default function ProfileScreen() {
 
     return iBlockedThem || theyBlockedMe;
   }, [allUsers, blockedUsersList, currentUserId]);
-
-  useEffect(() => {
-    if (!currentUserId) {
-      setNotificationsList([]);
-      return;
-    }
-
-    const notifRef = collection(db, 'users', currentUserId, 'notifications');
-    const q = query(notifRef, orderBy('createdAt', 'desc'));
-
-    const unsubscribe = onSnapshot(
-      q,
-      snapshot => {
-        const loadedNotifs: AppNotification[] = snapshot.docs.map(docSnap => ({
-          id: docSnap.id,
-          ...(docSnap.data() as Omit<AppNotification, 'id'>),
-        }));
-        setNotificationsList(loadedNotifs);
-      },
-      error => {
-        console.error('Error listening to notifications in Profile:', error);
-      }
-    );
-
-    return () => unsubscribe();
-  }, [currentUserId]);
-
-  const unreadNotificationsCount = useMemo(
-    () =>
-      notificationsList.filter(
-        n => n.isRead !== true && !isBlockedBidirectional(n.senderUid)
-      ).length,
-    [notificationsList, isBlockedBidirectional]
-  );
-
-  const markNotificationsAsRead = useCallback(
-    async (items: AppNotification[]) => {
-      if (!currentUserId || items.length === 0) return;
-      const unreadItems = items.filter(n => n.isRead !== true);
-      if (unreadItems.length === 0) return;
-
-      const unreadIds = new Set(unreadItems.map(n => n.id));
-      setNotificationsList(prev =>
-        prev.map(n => (unreadIds.has(n.id) ? { ...n, isRead: true } : n))
-      );
-
-      await Promise.all(
-        unreadItems.map(n =>
-          updateDoc(doc(db, 'users', currentUserId, 'notifications', n.id), {
-            isRead: true,
-            status: n.status === 'unread' ? 'read' : n.status,
-          }).catch(err => console.error('Error marking notification as read:', err))
-        )
-      );
-    },
-    [currentUserId]
-  );
-
-  const markSingleNotificationAsRead = useCallback(
-    async (notifId: string) => {
-      if (!currentUserId || !notifId) return;
-      const target = notificationsList.find(n => n.id === notifId);
-      if (!target || target.isRead === true) return;
-
-      setNotificationsList(prev =>
-        prev.map(n => (n.id === notifId ? { ...n, isRead: true } : n))
-      );
-
-      try {
-        await updateDoc(doc(db, 'users', currentUserId, 'notifications', notifId), {
-          isRead: true,
-          status: target.status === 'unread' ? 'read' : target.status,
-        });
-      } catch (err) {
-        console.error('Error marking single notification as read:', err);
-      }
-    },
-    [currentUserId, notificationsList]
-  );
 
   const sendPushNotificationToUser = useCallback(async (
     targetUid: string,
@@ -594,8 +508,10 @@ export default function ProfileScreen() {
               ...data,
               uid: docSnap.id,
             });
-            setEditName(data.name || '');
-            setEditAvatar(data.avatar || '');
+            if (!isSavingProfile && !isEditModalVisible) {
+              setEditName(data.name || '');
+              setEditAvatar(data.avatar || '');
+            }
             if (data.themeMode === 'light' || data.themeMode === 'dark') {
               setThemeMode(data.themeMode);
               AsyncStorage.setItem('@world_sports_theme_mode', data.themeMode).catch(() => {});
@@ -615,7 +531,7 @@ export default function ProfileScreen() {
       }
     };
     loadUserData();
-  }, [firebaseUser]);
+  }, [firebaseUser, isSavingProfile, isEditModalVisible]);
 
   useEffect(() => {
     const unsubscribeAll = onSnapshot(collection(db, 'users'), (snapshot) => {
@@ -1037,29 +953,44 @@ export default function ProfileScreen() {
   };
 
   const pickImage = async () => {
-    let result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      allowsEditing: true,
-      aspect: [1, 1],
-      quality: 0.5,
-    });
+    try {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert('Permission Required', 'Please allow photo library access to choose an avatar.');
+        return;
+      }
 
-    if (!result.canceled && result.assets && result.assets.length > 0) {
-      setEditAvatar(result.assets[0].uri);
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.5,
+      });
+
+      if (!result.canceled && result.assets && result.assets.length > 0) {
+        const selectedUri = result.assets[0].uri;
+        if (selectedUri) {
+          setEditAvatar(selectedUri);
+        }
+      }
+    } catch (error) {
+      console.error('Error picking image:', error);
+      Alert.alert('Error', 'Could not open photo library.');
     }
   };
 
   const handleSaveProfile = async () => {
     if (!currentUser || isSavingProfile) return;
+
+    const newName = editName.trim();
+    if (!newName) {
+      Alert.alert('Error', 'Username cannot be empty.');
+      return;
+    }
+
     try {
       setIsSavingProfile(true);
       const userRef = doc(db, 'users', currentUser.uid);
-      const newName = editName.trim();
-
-      if (!newName) {
-        Alert.alert('Error', 'Username cannot be empty.');
-        return;
-      }
 
       const finalAvatarUrl = editAvatar ? await uploadAvatarToCloudinary(editAvatar) : '';
 
@@ -1083,9 +1014,9 @@ export default function ProfileScreen() {
 
       setIsEditModalVisible(false);
       Alert.alert('Success', 'Profile updated successfully! 🚀');
-    } catch (error) {
+    } catch (error: any) {
       console.error('Error updating profile:', error);
-      Alert.alert('Error', 'Could not upload avatar or update profile.');
+      Alert.alert('Error', error?.message || 'Could not upload avatar or update profile.');
     } finally {
       setIsSavingProfile(false);
     }
@@ -1263,8 +1194,6 @@ export default function ProfileScreen() {
 
   const canViewFullProfile = !isAnyBlockBetweenUs && (isViewingMyOwnProfile || !isPrivateAccount || isApprovedFollower);
 
-  const visibleNotifications = notificationsList.filter(n => !isBlockedBidirectional(n.senderUid));
-
   return (
     <View style={[styles.container, themedStyles.container]}>
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
@@ -1276,46 +1205,6 @@ export default function ProfileScreen() {
           </View>
 
           <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-            <TouchableOpacity
-              style={[styles.notificationBellBtn, themedStyles.notificationBellBtn]}
-              onPress={() => {
-                setNotificationsModalVisible(true);
-                markNotificationsAsRead(notificationsList);
-              }}
-              activeOpacity={0.8}
-            >
-              <Ionicons name="notifications-outline" size={18} color={palette.accent} />
-              {unreadNotificationsCount > 0 && (
-                <View
-                  style={{
-                    position: 'absolute',
-                    top: -4,
-                    right: -4,
-                    minWidth: 18,
-                    height: 18,
-                    paddingHorizontal: 4,
-                    borderRadius: 9,
-                    backgroundColor: palette.danger,
-                    borderWidth: 1.5,
-                    borderColor: palette.bgPrimary,
-                    justifyContent: 'center',
-                    alignItems: 'center',
-                  }}
-                >
-                  <Text
-                    style={{
-                      color: '#FFFFFF',
-                      fontSize: 10,
-                      fontWeight: '800',
-                      lineHeight: 12,
-                    }}
-                  >
-                    {unreadNotificationsCount > 99 ? '99+' : String(unreadNotificationsCount)}
-                  </Text>
-                </View>
-              )}
-            </TouchableOpacity>
-
             <TouchableOpacity style={[styles.settingsBtn, themedStyles.settingsBtn]} onPress={() => setSettingsModalVisible(true)} activeOpacity={0.8}>
               <Ionicons name="settings-outline" size={16} color={palette.accent} />
             </TouchableOpacity>
@@ -1427,93 +1316,6 @@ export default function ProfileScreen() {
         )}
 
       </ScrollView>
-
-      {/* Notifications Modal */}
-      <Modal
-        visible={notificationsModalVisible}
-        animationType="slide"
-        transparent={true}
-        onRequestClose={() => setNotificationsModalVisible(false)}
-      >
-        <View style={[styles.modalOverlayCenter, themedStyles.modalOverlayCenter]}>
-          <View style={[styles.modalContentCenter, themedStyles.modalContentCenter]}>
-            <View style={styles.modalHeader}>
-              <Text style={[styles.modalTitle, themedStyles.modalTitle]}>Notifications History 🔔</Text>
-              <TouchableOpacity
-                onPress={() => setNotificationsModalVisible(false)}
-                activeOpacity={0.8}
-                style={[styles.closeHomeModalBtn, themedStyles.closeHomeModalBtn]}
-              >
-                <Ionicons name="close" size={22} color={palette.textPrimary} />
-              </TouchableOpacity>
-            </View>
-
-            <ScrollView style={{ maxHeight: 380 }} showsVerticalScrollIndicator={false}>
-              {visibleNotifications.length === 0 ? (
-                <View style={{ alignItems: 'center', paddingVertical: 40 }}>
-                  <Ionicons name="notifications-off-outline" size={36} color={palette.textMuted} />
-                  <Text style={{ color: palette.textMuted, fontSize: 13, marginTop: 10 }}>
-                    No notifications yet.
-                  </Text>
-                </View>
-              ) : (
-                visibleNotifications.map(notif => {
-                  const senderUser = allUsers.find(u => u.uid === notif.senderUid);
-                  return (
-                    <TouchableOpacity
-                      key={notif.id}
-                      style={[
-                        styles.listItem,
-                        themedStyles.listItem,
-                        notif.isRead !== true && { borderColor: palette.accent },
-                      ]}
-                      onPress={() => {
-                        markSingleNotificationAsRead(notif.id);
-                        setNotificationsModalVisible(false);
-                        setTimeout(() => {
-                          if (notif.postId) {
-                            const targetPost = [...userPosts, ...targetUserPosts].find(
-                              p => p.id === notif.postId
-                            );
-                            if (targetPost) {
-                              setSelectedPostModal(targetPost);
-                              return;
-                            }
-                          }
-                          if (notif.senderUid) {
-                            openUserProfileById(notif.senderUid, senderUser?.name);
-                          }
-                        }, 80);
-                      }}
-                      activeOpacity={0.85}
-                    >
-                      <View style={[styles.listAvatar, themedStyles.listAvatar]}>
-                        {senderUser?.avatar ? (
-                          <Image
-                            source={{ uri: senderUser.avatar }}
-                            style={{ width: 36, height: 36, borderRadius: 18 }}
-                          />
-                        ) : (
-                          <Text style={{ color: palette.accent, fontWeight: 'bold' }}>
-                            {senderUser?.name ? senderUser.name[0].toUpperCase() : 'U'}
-                          </Text>
-                        )}
-                      </View>
-
-                      <View style={{ flex: 1, marginRight: 8 }}>
-                        <Text style={[styles.listName, themedStyles.listName]}>{notif.message}</Text>
-                        <Text style={[styles.listCity, themedStyles.listCity]}>
-                          {getTimeAgo(notif.createdAt)}
-                        </Text>
-                      </View>
-                    </TouchableOpacity>
-                  );
-                })
-              )}
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
 
       {/* Settings Modal */}
       <Modal visible={settingsModalVisible && !blockedUsersModalVisible} animationType="slide" transparent={true} onRequestClose={() => setSettingsModalVisible(false)}>
@@ -2436,7 +2238,6 @@ const createThemedStyles = (palette: ThemePalette) =>
   StyleSheet.create({
     container: { backgroundColor: palette.bgPrimary },
     appTitle: { color: palette.textPrimary },
-    notificationBellBtn: { backgroundColor: palette.bgSurface, borderColor: palette.border },
     settingsBtn: { backgroundColor: palette.bgSurface, borderColor: palette.border },
     avatarLarge: { backgroundColor: palette.bgElevated },
     profileName: { color: palette.textPrimary },
@@ -2521,7 +2322,6 @@ const styles = StyleSheet.create({
   editProfileBtn: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#EAB308', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20 },
   editProfileBtnText: { color: '#09090B', fontWeight: '900', fontSize: 12 },
   
-  notificationBellBtn: { width: 38, height: 38, borderRadius: 19, backgroundColor: '#121215', borderWidth: 1, borderColor: '#27272A', justifyContent: 'center', alignItems: 'center', position: 'relative' },
   settingsBtn: { width: 38, height: 38, borderRadius: 19, backgroundColor: '#121215', borderWidth: 1, borderColor: '#27272A', justifyContent: 'center', alignItems: 'center' },
 
   settingsModalContent: { backgroundColor: '#121215', borderRadius: 28, padding: 20, borderWidth: 1, borderColor: '#27272A', width: '100%', maxWidth: 420, height: '88%', shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.5, shadowRadius: 16, elevation: 12 },

@@ -20,8 +20,6 @@ import {
   doc,
   addDoc,
   updateDoc,
-  query,
-  orderBy,
   arrayUnion,
   arrayRemove,
   serverTimestamp,
@@ -122,17 +120,6 @@ type PostItem = {
   authorMeta?: string;
   likesList?: string[];
   comments?: Comment[];
-  createdAt?: any;
-};
-
-type AppNotification = {
-  id: string;
-  senderUid?: string;
-  type?: string;
-  message: string;
-  postId?: string;
-  isRead?: boolean;
-  status?: 'pending' | 'accepted' | 'rejected' | 'unread' | 'read';
   createdAt?: any;
 };
 
@@ -250,9 +237,6 @@ export default function DiscoverScreen() {
   const [allUsers, setAllUsers] = useState<UserProfile[]>([]);
   const [allPosts, setAllPosts] = useState<PostItem[]>([]);
 
-  const [notificationsList, setNotificationsList] = useState<AppNotification[]>([]);
-  const [notificationsModalVisible, setNotificationsModalVisible] = useState(false);
-
   const [searchQuery, setSearchQuery] = useState('');
   const [themeMode, setThemeMode] = useState<ThemeMode>('dark');
 
@@ -367,86 +351,6 @@ export default function DiscoverScreen() {
       return iBlockedThem || theyBlockedMe;
     },
     [allUsers, blockedUsersList, currentUserId]
-  );
-
-  // האזנה להתראות של המשתמש הנוכחי - מסונכרן עם מסך הבית
-  useEffect(() => {
-    if (!currentUserId) {
-      setNotificationsList([]);
-      return;
-    }
-
-    const notifRef = collection(db, 'users', currentUserId, 'notifications');
-    const q = query(notifRef, orderBy('createdAt', 'desc'));
-
-    const unsubscribe = onSnapshot(
-      q,
-      snapshot => {
-        const loadedNotifs: AppNotification[] = snapshot.docs.map(docSnap => ({
-          id: docSnap.id,
-          ...(docSnap.data() as Omit<AppNotification, 'id'>),
-        }));
-        setNotificationsList(loadedNotifs);
-      },
-      error => {
-        console.error('Error listening to notifications in Discover:', error);
-      }
-    );
-
-    return () => unsubscribe();
-  }, [currentUserId]);
-
-  const unreadNotificationsCount = useMemo(
-    () =>
-      notificationsList.filter(
-        n => n.isRead !== true && !isBlockedBidirectional(n.senderUid)
-      ).length,
-    [notificationsList, isBlockedBidirectional]
-  );
-
-  const markNotificationsAsRead = useCallback(
-    async (items: AppNotification[]) => {
-      if (!currentUserId || items.length === 0) return;
-      const unreadItems = items.filter(n => n.isRead !== true);
-      if (unreadItems.length === 0) return;
-
-      const unreadIds = new Set(unreadItems.map(n => n.id));
-      setNotificationsList(prev =>
-        prev.map(n => (unreadIds.has(n.id) ? { ...n, isRead: true } : n))
-      );
-
-      await Promise.all(
-        unreadItems.map(n =>
-          updateDoc(doc(db, 'users', currentUserId, 'notifications', n.id), {
-            isRead: true,
-            status: n.status === 'unread' ? 'read' : n.status,
-          }).catch(err => console.error('Error marking notification as read:', err))
-        )
-      );
-    },
-    [currentUserId]
-  );
-
-  const markSingleNotificationAsRead = useCallback(
-    async (notifId: string) => {
-      if (!currentUserId || !notifId) return;
-      const target = notificationsList.find(n => n.id === notifId);
-      if (!target || target.isRead === true) return;
-
-      setNotificationsList(prev =>
-        prev.map(n => (n.id === notifId ? { ...n, isRead: true } : n))
-      );
-
-      try {
-        await updateDoc(doc(db, 'users', currentUserId, 'notifications', notifId), {
-          isRead: true,
-          status: target.status === 'unread' ? 'read' : target.status,
-        });
-      } catch (err) {
-        console.error('Error marking single notification as read:', err);
-      }
-    },
-    [currentUserId, notificationsList]
   );
 
   const sendPushNotificationToUser = useCallback(
@@ -856,8 +760,6 @@ export default function DiscoverScreen() {
   const targetFollowersList = allUsers.filter(u => targetProfileUser?.followers?.includes(u.uid));
   const targetFollowingList = allUsers.filter(u => targetProfileUser?.following?.includes(u.uid));
 
-  const visibleNotifications = notificationsList.filter(n => !isBlockedBidirectional(n.senderUid));
-
   return (
     <View style={[styles.container, themedStyles.container]}>
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
@@ -868,46 +770,6 @@ export default function DiscoverScreen() {
               World <Text style={{ color: palette.accent }}>Sports</Text>
             </Text>
           </View>
-
-          <TouchableOpacity
-            style={[styles.notificationBellBtn, themedStyles.notificationBellBtn]}
-            onPress={() => {
-              setNotificationsModalVisible(true);
-              markNotificationsAsRead(notificationsList);
-            }}
-            activeOpacity={0.8}
-          >
-            <Ionicons name="notifications-outline" size={20} color={palette.accent} />
-            {unreadNotificationsCount > 0 && (
-              <View
-                style={{
-                  position: 'absolute',
-                  top: -4,
-                  right: -4,
-                  minWidth: 18,
-                  height: 18,
-                  paddingHorizontal: 4,
-                  borderRadius: 9,
-                  backgroundColor: palette.danger,
-                  borderWidth: 1.5,
-                  borderColor: palette.bgPrimary,
-                  justifyContent: 'center',
-                  alignItems: 'center',
-                }}
-              >
-                <Text
-                  style={{
-                    color: '#FFFFFF',
-                    fontSize: 10,
-                    fontWeight: '800',
-                    lineHeight: 12,
-                  }}
-                >
-                  {unreadNotificationsCount > 99 ? '99+' : String(unreadNotificationsCount)}
-                </Text>
-              </View>
-            )}
-          </TouchableOpacity>
         </View>
 
         <View style={[styles.searchBox, themedStyles.searchBox]}>
@@ -1000,87 +862,6 @@ export default function DiscoverScreen() {
           ))
         )}
       </ScrollView>
-
-      {/* מודאל התראות מסונכרן עם מסך הבית */}
-      <Modal
-        visible={notificationsModalVisible}
-        animationType="slide"
-        transparent={true}
-        onRequestClose={() => setNotificationsModalVisible(false)}
-      >
-        <View style={[styles.modalOverlayCenter, themedStyles.modalOverlayCenter]}>
-          <View style={[styles.modalContentCenter, themedStyles.modalContentCenter]}>
-            <View style={styles.modalHeader}>
-              <Text style={[styles.modalTitle, themedStyles.modalTitle]}>Notifications History 🔔</Text>
-              <TouchableOpacity onPress={() => setNotificationsModalVisible(false)} activeOpacity={0.8}>
-                <Ionicons name="close" size={24} color={palette.textPrimary} />
-              </TouchableOpacity>
-            </View>
-
-            <ScrollView style={{ maxHeight: 380 }} showsVerticalScrollIndicator={false}>
-              {visibleNotifications.length === 0 ? (
-                <View style={{ alignItems: 'center', paddingVertical: 40 }}>
-                  <Ionicons name="notifications-off-outline" size={36} color={palette.textMuted} />
-                  <Text style={{ color: palette.textMuted, fontSize: 13, marginTop: 10 }}>
-                    No notifications yet.
-                  </Text>
-                </View>
-              ) : (
-                visibleNotifications.map(notif => {
-                  const senderUser = allUsers.find(u => u.uid === notif.senderUid);
-                  return (
-                    <TouchableOpacity
-                      key={notif.id}
-                      style={[
-                        styles.listItem,
-                        themedStyles.listItem,
-                        notif.isRead !== true && { borderColor: palette.accent },
-                      ]}
-                      onPress={() => {
-                        markSingleNotificationAsRead(notif.id);
-                        setNotificationsModalVisible(false);
-                        setTimeout(() => {
-                          if (notif.postId) {
-                            const targetPost = allPosts.find(p => p.id === notif.postId);
-                            if (targetPost) {
-                              setSelectedPostModal(targetPost);
-                              return;
-                            }
-                          }
-                          if (notif.senderUid) {
-                            openUserProfileById(notif.senderUid, senderUser?.name);
-                          }
-                        }, 80);
-                      }}
-                      activeOpacity={0.85}
-                    >
-                      <View style={[styles.listAvatar, themedStyles.avatarPlaceholder]}>
-                        {senderUser?.avatar ? (
-                          <Image
-                            source={{ uri: senderUser.avatar }}
-                            style={{ width: 36, height: 36, borderRadius: 18 }}
-                          />
-                        ) : (
-                          <Text style={styles.avatarLetter}>
-                            {senderUser?.name ? senderUser.name[0] : 'U'}
-                          </Text>
-                        )}
-                      </View>
-
-                      <View style={{ flex: 1, marginRight: 8 }}>
-                        <Text style={[styles.listName, themedStyles.listName]}>{notif.message}</Text>
-                        <Text style={[styles.listCity, themedStyles.listCity]}>
-                          {getTimeAgo(notif.createdAt)}
-                        </Text>
-                      </View>
-                    </TouchableOpacity>
-                  );
-                })
-              )}
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
 
       {/* מודאל פרופיל משתמש */}
       <Modal
@@ -1607,7 +1388,6 @@ const createThemedStyles = (palette: ThemePalette) =>
   StyleSheet.create({
     container: { backgroundColor: palette.bgPrimary },
     appTitle: { color: palette.textPrimary },
-    notificationBellBtn: { backgroundColor: palette.bgSurface, borderColor: palette.border },
     searchBox: { backgroundColor: palette.bgSurface, borderColor: palette.border },
     searchInput: { color: palette.textPrimary },
     vipFeaturedContainer: { backgroundColor: palette.bgSurface, borderColor: palette.accent },
@@ -1661,17 +1441,6 @@ const styles = StyleSheet.create({
   headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 18 },
   discoverCategory: { color: '#EAB308', fontSize: 11, fontWeight: '800', letterSpacing: 0.5 },
   appTitle: { color: '#FAFAFA', fontSize: 24, fontWeight: '900', fontStyle: 'italic', letterSpacing: 1 },
-  notificationBellBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: '#121215',
-    borderWidth: 1,
-    borderColor: '#27272A',
-    justifyContent: 'center',
-    alignItems: 'center',
-    position: 'relative',
-  },
   searchBox: {
     flexDirection: 'row',
     alignItems: 'center',
