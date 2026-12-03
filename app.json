@@ -9,7 +9,7 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.naor823.WorldSports",
-      "buildNumber": "12",
+      "buildNumber": "13",
       "deploymentTarget": "16.4",
       "icon": "./assets/notification-icon.png",
       "entitlements": {

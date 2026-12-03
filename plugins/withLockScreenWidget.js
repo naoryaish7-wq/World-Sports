@@ -197,12 +197,6 @@ function safeAddSourceFile(xcodeProject, filePathInIos, targetUuid, groupUuid) {
   } catch (_) {}
 }
 
-function safeAddBuildPhase(xcodeProject, files, buildPhaseType, comment, targetUuid) {
-  try {
-    xcodeProject.addBuildPhase(files, buildPhaseType, comment, targetUuid);
-  } catch (_) {}
-}
-
 function readTeamFromEasJson(projectRoot) {
   try {
     const easPath = path.join(projectRoot, 'eas.json');
@@ -253,9 +247,11 @@ function getTargetConfigKeys(xcodeProject, targetName) {
   return keys;
 }
 
-function applyWidgetBuildSettings(settings, { deploymentTarget, targetName, widgetBundleId, teamId }) {
+function applyWidgetBuildSettings(settings, { deploymentTarget, targetName, widgetBundleId, teamId, isRelease }) {
   settings.SDKROOT = 'iphoneos';
   settings.ARCHS = 'arm64';
+  settings.VALID_ARCHS = 'arm64';
+  settings.ONLY_ACTIVE_ARCH = isRelease ? 'NO' : 'YES';
   settings.IPHONEOS_DEPLOYMENT_TARGET = deploymentTarget;
   settings.SWIFT_VERSION = '5.0';
   settings.INFOPLIST_FILE = `${targetName}/Info.plist`;
@@ -266,7 +262,7 @@ function applyWidgetBuildSettings(settings, { deploymentTarget, targetName, widg
   settings.PRODUCT_NAME = `"$(TARGET_NAME)"`;
   settings.PRODUCT_BUNDLE_IDENTIFIER = `"${widgetBundleId}"`;
   settings.LD_RUNPATH_SEARCH_PATHS = '"$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"';
-  settings.CODE_SIGN_STYLE = 'Manual';
+  settings.CODE_SIGN_STYLE = 'Automatic';
   settings.DEVELOPMENT_TEAM = teamId;
 }
 
@@ -288,39 +284,40 @@ function withWidgetXcodeConfiguration(config) {
 
     const bridgingHeaderRelPath = ensureBridgingHeader(mod.modRequest.platformProjectRoot, appName);
 
-    if (!xcodeProject.pbxTargetByName(targetName)) {
-      const widgetGroup = xcodeProject.addPbxGroup(
-        [
-          `${targetName}/${targetName}.swift`,
-          `${targetName}/Info.plist`,
-          `${targetName}/${targetName}.entitlements`,
-        ],
-        targetName,
-        targetName
-      );
-      xcodeProject.addToPbxGroup(widgetGroup.uuid, mainGroupKey);
-
-      const target = xcodeProject.addTarget(
+    let widgetTarget = xcodeProject.pbxTargetByName(targetName);
+    if (!widgetTarget) {
+      widgetTarget = xcodeProject.addTarget(
         targetName,
         'app_extension',
         targetName,
         widgetBundleId
       );
 
-      if (target?.uuid) {
-        safeAddBuildPhase(xcodeProject, [], 'PBXFrameworksBuildPhase', 'Frameworks', target.uuid);
-        safeAddBuildPhase(xcodeProject, [], 'PBXResourcesBuildPhase', 'Resources', target.uuid);
-        safeAddBuildPhase(xcodeProject, [], 'PBXSourcesBuildPhase', 'Sources', target.uuid);
+      if (widgetTarget?.uuid) {
+        const widgetGroup = xcodeProject.addPbxGroup(
+          [
+            `${targetName}/${targetName}.swift`,
+            `${targetName}/Info.plist`,
+            `${targetName}/${targetName}.entitlements`,
+          ],
+          targetName,
+          targetName
+        );
+        if (widgetGroup?.uuid) {
+          xcodeProject.addToPbxGroup(widgetGroup.uuid, mainGroupKey);
+        }
 
         safeAddSourceFile(
           xcodeProject,
           `${targetName}/${targetName}.swift`,
-          target.uuid,
-          widgetGroup.uuid
+          widgetTarget.uuid,
+          widgetGroup?.uuid || mainGroupKey
         );
 
         if (mainTargetUuid) {
-          xcodeProject.addTargetDependency(mainTargetUuid, [target.uuid]);
+          try {
+            xcodeProject.addTargetDependency(mainTargetUuid, [widgetTarget.uuid]);
+          } catch (_) {}
         }
       }
     }
@@ -337,14 +334,19 @@ function withWidgetXcodeConfiguration(config) {
       if (bundleId === mainBundleId) {
         item.buildSettings.SWIFT_OBJC_BRIDGING_HEADER = bridgingHeaderRelPath;
         item.buildSettings.SWIFT_VERSION = item.buildSettings.SWIFT_VERSION || '5.0';
+        if (!item.buildSettings.DEVELOPMENT_TEAM) {
+          item.buildSettings.DEVELOPMENT_TEAM = teamId;
+        }
       }
 
       if (widgetConfigKeys.has(key) || bundleId === widgetBundleId) {
+        const isRelease = String(item.name || '').toLowerCase().includes('release');
         applyWidgetBuildSettings(item.buildSettings, {
           deploymentTarget,
           targetName,
           widgetBundleId,
           teamId,
+          isRelease,
         });
       }
     });
