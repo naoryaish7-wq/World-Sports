@@ -144,6 +144,7 @@ type PinnedMessageInfo = {
 
 type PersonalConversationItem = {
   chatId: string;
+  otherUid: string;
   otherUser: UserProfile;
   lastMessageText: string;
   lastUpdated?: any;
@@ -928,7 +929,15 @@ export default function MessagesScreen() {
   const [groupSearchSports, setGroupSearchSports] = useState<string[]>(['All Sports']);
   const [groupFilterPanelOpen, setGroupFilterPanelOpen] = useState(false);
 
-  const [personalConversations, setPersonalConversations] = useState<PersonalConversationItem[]>([]);
+  const [rawPersonalChats, setRawPersonalChats] = useState<
+    Array<{
+      chatId: string;
+      otherUid: string;
+      lastMessageText: string;
+      lastUpdated?: any;
+      pinnedMessage?: PinnedMessageInfo | null;
+    }>
+  >([]);
   const [cityGroups, setCityGroups] = useState<CityGroupChat[]>([]);
   const [pinnedGroupIds, setPinnedGroupIds] = useState<string[]>([]);
 
@@ -960,7 +969,7 @@ export default function MessagesScreen() {
   const [creatingGroup, setCreatingGroup] = useState(false);
 
   const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
-  const [groupMessages, setGroupMessages] = useState<ChatMessage[]>([]);
+  const [rawGroupMessages, setRawGroupMessages] = useState<ChatMessage[]>([]);
   const [groupMessageInput, setGroupMessageInput] = useState('');
   const [groupReplyTarget, setGroupReplyTarget] = useState<ReplyInfo | null>(null);
   const [pendingGroupMedia, setPendingGroupMedia] = useState<PendingMediaDraft | null>(null);
@@ -1001,11 +1010,26 @@ export default function MessagesScreen() {
 
   const groupScrollRef = useRef<any>(null);
   const overlayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const activeGroup = cityGroups.find(g => g.id === activeGroupId) || null;
+  const usersMap = useMemo(() => {
+    const map = new Map<string, UserProfile>();
+    allUsers.forEach(u => {
+      if (u.uid) map.set(u.uid, u);
+    });
+    return map;
+  }, [allUsers]);
+
+  const activeGroup = useMemo(
+    () => cityGroups.find(g => g.id === activeGroupId) || null,
+    [cityGroups, activeGroupId]
+  );
   const settingsGroup = activeGroup;
   const activeGroupWallpaper = activeGroup?.wallpaperUrl;
-  const activeGroupStageInfo = getBoostStageInfo(activeGroup?.boostCount || 0);
+  const activeGroupStageInfo = useMemo(
+    () => getBoostStageInfo(activeGroup?.boostCount || 0),
+    [activeGroup?.boostCount]
+  );
   const isSportFilterActive = !groupSearchSports.includes('All Sports');
 
   const personalChatId =
@@ -1013,13 +1037,68 @@ export default function MessagesScreen() {
       ? [currentUserId, activePersonalUser.uid].sort().join('_')
       : undefined;
 
-  const activePersonalConv =
-    personalConversations.find(c => c.chatId === personalChatId) || null;
+  const isBlockedBidirectional = useCallback(
+    (otherUid?: string, otherUserName?: string): boolean => {
+      const cleanName = (otherUserName || '').trim().toLowerCase();
+      let otherObj = otherUid ? usersMap.get(otherUid) : undefined;
+      if (!otherObj && cleanName) {
+        for (const u of usersMap.values()) {
+          if (getDisplayName(u).trim().toLowerCase() === cleanName) {
+            otherObj = u;
+            break;
+          }
+        }
+      }
+      const resolvedUid = otherObj?.uid || otherUid;
+      if (!resolvedUid || resolvedUid === currentUserId) return false;
+
+      const iBlocked = blockedUsers.includes(resolvedUid);
+      const theyBlocked =
+        Array.isArray(otherObj?.blockedUsers) && currentUserId
+          ? otherObj.blockedUsers.includes(currentUserId)
+          : false;
+      return iBlocked || theyBlocked;
+    },
+    [currentUserId, usersMap, blockedUsers]
+  );
+
+  const personalConversations: PersonalConversationItem[] = useMemo(() => {
+    const items: PersonalConversationItem[] = [];
+    for (const raw of rawPersonalChats) {
+      if (isBlockedBidirectional(raw.otherUid)) continue;
+      const otherUser = usersMap.get(raw.otherUid) || {
+        uid: raw.otherUid,
+        name: raw.otherUid,
+        city: userCity,
+      };
+      items.push({
+        chatId: raw.chatId,
+        otherUid: raw.otherUid,
+        otherUser,
+        lastMessageText: raw.lastMessageText,
+        lastUpdated: raw.lastUpdated,
+        pinnedMessage: raw.pinnedMessage,
+      });
+    }
+    return items;
+  }, [rawPersonalChats, userCity, isBlockedBidirectional, usersMap]);
+
+  const groupMessages: ChatMessage[] = useMemo(() => {
+    return rawGroupMessages.filter(m => !isBlockedBidirectional(m.senderId));
+  }, [rawGroupMessages, isBlockedBidirectional]);
+
+  const activePersonalConv = useMemo(
+    () => personalConversations.find(c => c.chatId === personalChatId) || null,
+    [personalConversations, personalChatId]
+  );
 
   useEffect(() => {
     return () => {
       if (overlayTimerRef.current) {
         clearTimeout(overlayTimerRef.current);
+      }
+      if (scrollTimerRef.current) {
+        clearTimeout(scrollTimerRef.current);
       }
     };
   }, []);
@@ -1028,6 +1107,10 @@ export default function MessagesScreen() {
     if (overlayTimerRef.current) {
       clearTimeout(overlayTimerRef.current);
       overlayTimerRef.current = null;
+    }
+    if (scrollTimerRef.current) {
+      clearTimeout(scrollTimerRef.current);
+      scrollTimerRef.current = null;
     }
     setMessageActionSheet(null);
     setEditingMessageTarget(null);
@@ -1083,7 +1166,10 @@ export default function MessagesScreen() {
         ]);
         if (!isMounted) return;
         if (savedTheme === 'light' || savedTheme === 'dark') {
-          setIsLightMode(savedTheme === 'light');
+          setIsLightMode(prev => {
+            const next = savedTheme === 'light';
+            return prev !== next ? next : prev;
+          });
         }
         if (savedEmail) {
           const uid = savedEmail.toLowerCase().replace(/[^a-z0-9]/g, '_');
@@ -1095,11 +1181,9 @@ export default function MessagesScreen() {
     };
 
     syncSavedThemeAndUser();
-    const pollInterval = setInterval(syncSavedThemeAndUser, 1000);
 
     return () => {
       isMounted = false;
-      clearInterval(pollInterval);
     };
   }, []);
 
@@ -1165,27 +1249,6 @@ export default function MessagesScreen() {
     [currentUserId]
   );
 
-  const isBlockedBidirectional = useCallback(
-    (otherUid?: string, otherUserName?: string): boolean => {
-      const cleanName = (otherUserName || '').trim().toLowerCase();
-      const otherObj = allUsers.find(
-        u =>
-          (otherUid && u.uid === otherUid) ||
-          (cleanName && getDisplayName(u).trim().toLowerCase() === cleanName)
-      );
-      const resolvedUid = otherObj?.uid || otherUid;
-      if (!resolvedUid || resolvedUid === currentUserId) return false;
-
-      const iBlocked = blockedUsers.includes(resolvedUid);
-      const theyBlocked =
-        Array.isArray(otherObj?.blockedUsers) && currentUserId
-          ? otherObj.blockedUsers.includes(currentUserId)
-          : false;
-      return iBlocked || theyBlocked;
-    },
-    [allUsers, blockedUsers, currentUserId]
-  );
-
   const sendExpoPushNotification = useCallback(
     async (targetUserId: string, title: string, body: string, data?: any) => {
       try {
@@ -1236,7 +1299,7 @@ export default function MessagesScreen() {
       if (!currentUserId || !recipientUid || recipientUid === currentUserId) return;
       if (isBlockedBidirectional(recipientUid)) return;
 
-      const recipientObj = allUsers.find(u => u.uid === recipientUid);
+      const recipientObj = usersMap.get(recipientUid);
       if (prefKey && recipientObj && recipientObj[`notifications_${prefKey}`] === false) {
         return;
       }
@@ -1268,10 +1331,11 @@ export default function MessagesScreen() {
         console.error('Error sending synced notification:', e);
       }
     },
-    [currentUserId, currentUser, allUsers, isBlockedBidirectional, sendExpoPushNotification]
+    [currentUserId, currentUser, isBlockedBidirectional, sendExpoPushNotification, usersMap]
   );
 
   useEffect(() => {
+    let isMounted = true;
     let unsubUser: (() => void) | undefined;
     let liveDetectedCity = false;
 
@@ -1279,6 +1343,7 @@ export default function MessagesScreen() {
       try {
         if (currentUserId) {
           const savedPinsRaw = await AsyncStorage.getItem(`@pinned_city_groups_${currentUserId}`);
+          if (!isMounted) return;
           if (savedPinsRaw) {
             const parsedPins = JSON.parse(savedPinsRaw);
             if (Array.isArray(parsedPins)) {
@@ -1287,6 +1352,7 @@ export default function MessagesScreen() {
           }
 
           const savedWallsRaw = await AsyncStorage.getItem(`@personal_chat_wallpapers_${currentUserId}`);
+          if (!isMounted) return;
           if (savedWallsRaw) {
             const parsedWalls = JSON.parse(savedWallsRaw);
             if (parsedWalls && typeof parsedWalls === 'object') {
@@ -1295,6 +1361,7 @@ export default function MessagesScreen() {
           }
 
           unsubUser = onSnapshot(doc(db, 'users', currentUserId), snap => {
+            if (!isMounted) return;
             if (snap.exists()) {
               const data = { uid: snap.id, ...(snap.data() as Omit<UserProfile, 'uid'>) };
               setCurrentUser(data);
@@ -1317,24 +1384,28 @@ export default function MessagesScreen() {
         }
 
         const { status } = await Location.requestForegroundPermissionsAsync();
-        if (status === 'granted') {
-          const loc = await Location.getCurrentPositionAsync({
-            accuracy: Location.Accuracy.Balanced,
-          });
-          const geo = await Location.reverseGeocodeAsync({
-            latitude: loc.coords.latitude,
-            longitude: loc.coords.longitude,
-          });
-          if (geo.length > 0) {
-            const rawDetected = geo[0].city || geo[0].subregion || '';
-            if (rawDetected) {
-              liveDetectedCity = true;
-              setUserCity(normalizeCity(rawDetected));
-            }
-            if (geo[0].country) {
-              const normGeoCountry = normalizeCountry(geo[0].country);
-              setUserCountry(normGeoCountry);
-            }
+        if (!isMounted || status !== 'granted') return;
+
+        const loc = await Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.Balanced,
+        });
+        if (!isMounted) return;
+
+        const geo = await Location.reverseGeocodeAsync({
+          latitude: loc.coords.latitude,
+          longitude: loc.coords.longitude,
+        });
+        if (!isMounted) return;
+
+        if (geo.length > 0) {
+          const rawDetected = geo[0].city || geo[0].subregion || '';
+          if (rawDetected) {
+            liveDetectedCity = true;
+            setUserCity(normalizeCity(rawDetected));
+          }
+          if (geo[0].country) {
+            const normGeoCountry = normalizeCountry(geo[0].country);
+            setUserCountry(normGeoCountry);
           }
         }
       } catch (e) {
@@ -1343,6 +1414,7 @@ export default function MessagesScreen() {
     })();
 
     return () => {
+      isMounted = false;
       if (unsubUser) unsubUser();
     };
   }, [currentUserId]);
@@ -1371,14 +1443,20 @@ export default function MessagesScreen() {
 
   useEffect(() => {
     if (!currentUserId) {
-      setPersonalConversations([]);
+      setRawPersonalChats([]);
       return;
     }
 
     const qChats = query(collection(db, 'chats'), orderBy('lastUpdated', 'desc'));
 
     const unsubChats = onSnapshot(qChats, snap => {
-      const items: PersonalConversationItem[] = [];
+      const items: Array<{
+        chatId: string;
+        otherUid: string;
+        lastMessageText: string;
+        lastUpdated?: any;
+        pinnedMessage?: PinnedMessageInfo | null;
+      }> = [];
       const seenOtherUids = new Set<string>();
 
       snap.docs.forEach(docSnap => {
@@ -1388,30 +1466,22 @@ export default function MessagesScreen() {
 
         const otherUid = participants.find(p => p !== currentUserId);
         if (!otherUid || seenOtherUids.has(otherUid)) return;
-        if (isBlockedBidirectional(otherUid)) return;
 
         seenOtherUids.add(otherUid);
-
-        const otherUser = allUsers.find(u => u.uid === otherUid) || {
-          uid: otherUid,
-          name: otherUid,
-          city: userCity,
-        };
-
         items.push({
           chatId: docSnap.id,
-          otherUser,
+          otherUid,
           lastMessageText: data.lastMessageText || 'Start chatting...',
           lastUpdated: data.lastUpdated,
           pinnedMessage: data.pinnedMessage || null,
         });
       });
 
-      setPersonalConversations(items);
+      setRawPersonalChats(items);
     });
 
     return () => unsubChats();
-  }, [currentUserId, allUsers, userCity, isBlockedBidirectional]);
+  }, [currentUserId]);
 
   useEffect(() => {
     const qGroups = query(collection(db, 'cityGroups'), orderBy('lastUpdated', 'desc'));
@@ -1466,17 +1536,24 @@ export default function MessagesScreen() {
         ...(d.data() as any),
       }));
       setPersonalMessages(msgs);
-      setTimeout(() => {
+      if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
+      scrollTimerRef.current = setTimeout(() => {
         (personalScrollRef.current as any)?.scrollToEnd({ animated: true });
-      }, 80);
+      }, 90);
     });
 
-    return () => unsubMsgs();
+    return () => {
+      unsubMsgs();
+      if (scrollTimerRef.current) {
+        clearTimeout(scrollTimerRef.current);
+        scrollTimerRef.current = null;
+      }
+    };
   }, [currentUserId, activePersonalUser]);
 
   useEffect(() => {
     if (!activeGroupId) {
-      setGroupMessages([]);
+      setRawGroupMessages([]);
       return;
     }
 
@@ -1486,20 +1563,25 @@ export default function MessagesScreen() {
     );
 
     const unsubGroupMsgs = onSnapshot(qGroupMsgs, snap => {
-      const msgs: ChatMessage[] = snap.docs
-        .map(d => ({
-          id: d.id,
-          ...(d.data() as any),
-        }))
-        .filter(m => !isBlockedBidirectional(m.senderId));
-      setGroupMessages(msgs);
-      setTimeout(() => {
+      const msgs: ChatMessage[] = snap.docs.map(d => ({
+        id: d.id,
+        ...(d.data() as any),
+      }));
+      setRawGroupMessages(msgs);
+      if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
+      scrollTimerRef.current = setTimeout(() => {
         (groupScrollRef.current as any)?.scrollToEnd({ animated: true });
-      }, 80);
+      }, 90);
     });
 
-    return () => unsubGroupMsgs();
-  }, [activeGroupId, isBlockedBidirectional]);
+    return () => {
+      unsubGroupMsgs();
+      if (scrollTimerRef.current) {
+        clearTimeout(scrollTimerRef.current);
+        scrollTimerRef.current = null;
+      }
+    };
+  }, [activeGroupId]);
 
   const isCurrentUserGroupCreator = useCallback(
     (group: CityGroupChat | null): boolean => {
@@ -1536,21 +1618,26 @@ export default function MessagesScreen() {
         overlayTimerRef.current = null;
       }
 
-      const found =
-        allUsers.find(
-          u =>
-            (targetUid && u.uid === targetUid) ||
-            (cleanName && getDisplayName(u).trim().toLowerCase() === cleanName)
-        ) || {
-          uid: targetUid || cleanName,
-          name: fallbackName || targetUid || 'Player',
-          city: userCity,
-          country: userCountry,
-          sports: ['Football'],
-          followers: [],
-          following: [],
-          pendingRequests: [],
-        };
+      let found: UserProfile | undefined = targetUid ? usersMap.get(targetUid) : undefined;
+      if (!found && cleanName) {
+        for (const u of usersMap.values()) {
+          if (getDisplayName(u).trim().toLowerCase() === cleanName) {
+            found = u;
+            break;
+          }
+        }
+      }
+
+      const resolvedProfile: UserProfile = found || {
+        uid: targetUid || cleanName,
+        name: fallbackName || targetUid || 'Player',
+        city: userCity,
+        country: userCountry,
+        sports: ['Football'],
+        followers: [],
+        following: [],
+        pendingRequests: [],
+      };
 
       setSelectedPostModal(null);
       setCommentsModalPost(null);
@@ -1569,13 +1656,13 @@ export default function MessagesScreen() {
       setGroupReplyTarget(null);
 
       if (activePersonalUser || activeGroupId) {
-        setInRoomProfileUser(found);
+        setInRoomProfileUser(resolvedProfile);
         return;
       }
 
-      setProfileModalUser(found);
+      setProfileModalUser(resolvedProfile);
     },
-    [allUsers, userCity, userCountry, activePersonalUser, activeGroupId]
+    [userCity, userCountry, activePersonalUser, activeGroupId, usersMap]
   );
 
   const handleOpenMediaLightbox = useCallback(
@@ -2379,7 +2466,7 @@ export default function MessagesScreen() {
       return;
     }
 
-    const targetUser = allUsers.find(u => u.uid === targetUid);
+    const targetUser = usersMap.get(targetUid);
     const targetName = getDisplayName(targetUser) || targetUid;
 
     Alert.alert(
@@ -2429,7 +2516,7 @@ export default function MessagesScreen() {
       return;
     }
 
-    const targetUser = allUsers.find(u => u.uid === targetUid);
+    const targetUser = usersMap.get(targetUid);
     const targetName = getDisplayName(targetUser) || targetUid;
 
     Alert.alert(
@@ -2711,7 +2798,7 @@ export default function MessagesScreen() {
   };
 
   const handleSendPersonalMessage = async () => {
-    if (!currentUserId || !activePersonalUser) return;
+    if (!currentUserId || !activePersonalUser || sendingPersonalMedia) return;
     if (isBlockedBidirectional(activePersonalUser.uid)) {
       Alert.alert('Blocked', 'Messaging is unavailable between you and this user.');
       return;
@@ -2989,7 +3076,7 @@ export default function MessagesScreen() {
   };
 
   const handleSendGroupMessage = async () => {
-    if (!currentUserId || !activeGroup) return;
+    if (!currentUserId || !activeGroup || sendingGroupMedia) return;
     if (!isCurrentUserGroupMember(activeGroup)) {
       Alert.alert('Members Only', 'Join the group first to send messages.');
       return;
@@ -3599,7 +3686,7 @@ export default function MessagesScreen() {
                 ))}
               </View>
               <Text style={styles.profileMetaLine}>
-                📍 {normalizeCity(profileTarget.city)}, {profileTarget.country || 'Israel'} | Age:{' '}
+                📍{profileTarget.country || 'Israel'}, {normalizeCity(profileTarget.city)} | Age:{' '}
                 {profileTarget.age || 20}
               </Text>
             </>
@@ -3953,7 +4040,7 @@ export default function MessagesScreen() {
                         )}
                       </View>
                       <Text style={styles.cardSubtitle}>
-                        📍 {normalizeCity(item.city)}, {normalizeCountry(item.country)}
+                        📍{normalizeCountry(item.country)}, {normalizeCity(item.city)}
                         {item.age ? ` | Age: ${item.age}` : ''}
                       </Text>
                     </View>
@@ -5623,8 +5710,9 @@ export default function MessagesScreen() {
                     multiline
                   />
                   <TouchableOpacity
-                    style={styles.sendBtn}
+                    style={[styles.sendBtn, sendingPersonalMedia && { opacity: 0.5 }]}
                     onPress={handleSendPersonalMessage}
+                    disabled={sendingPersonalMedia}
                     activeOpacity={0.85}
                   >
                     <Ionicons name="send" size={16} color="#09090B" />
@@ -5774,7 +5862,7 @@ export default function MessagesScreen() {
                   </TouchableOpacity>
 
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.eyebrow}>GROUP MANAGEMENT</Text>
+                    <Text style={styles.eyebrow}>Group Management</Text>
                     <Text style={styles.fullScreenSettingsTitle} numberOfLines={1}>
                       {settingsGroup.name}
                     </Text>
@@ -6196,7 +6284,7 @@ export default function MessagesScreen() {
                                   {st.maxMembers === null
                                     ? 'Unlimited members'
                                     : `Up to ${st.maxMembers} members`}{' '}
-                                  • {st.exposureSummary}
+                                  - {st.exposureSummary}
                                 </Text>
                               </View>
 
@@ -6908,8 +6996,9 @@ export default function MessagesScreen() {
                         multiline
                       />
                       <TouchableOpacity
-                        style={styles.sendBtn}
+                        style={[styles.sendBtn, sendingGroupMedia && { opacity: 0.5 }]}
                         onPress={handleSendGroupMessage}
+                        disabled={sendingGroupMedia}
                         activeOpacity={0.85}
                       >
                         <Ionicons name="send" size={16} color="#09090B" />
@@ -7006,7 +7095,7 @@ export default function MessagesScreen() {
                             )}
                           </View>
                           <Text style={styles.cardSubtitle}>
-                            📍 {normalizeCity(item.city)}, {normalizeCountry(item.country)}
+                            📍{normalizeCountry(item.country)}, {normalizeCity(item.city)} 
                             {item.age ? ` | Age: ${item.age}` : ''}
                           </Text>
                         </View>
@@ -7179,16 +7268,18 @@ export default function MessagesScreen() {
             ) : null}
           </View>
 
-          <View style={styles.lightboxBottomCaptionCard}>
-            {!!lightboxMedia?.senderName && (
-              <Text style={styles.lightboxSender}>{lightboxMedia.senderName}</Text>
-            )}
-            <Text style={styles.lightboxBottomCaptionText}>
-              {lightboxMedia?.caption?.trim()
-                ? lightboxMedia.caption
-                : 'No additional text attached'}
-            </Text>
-          </View>
+          {lightboxMedia && (
+            <View style={styles.lightboxBottomCaptionCard}>
+              {!!lightboxMedia.senderName && (
+                <Text style={styles.lightboxSender}>{lightboxMedia.senderName}</Text>
+              )}
+              <Text style={styles.lightboxBottomCaptionText}>
+                {lightboxMedia.caption?.trim()
+                  ? lightboxMedia.caption
+                  : 'No additional text attached'}
+              </Text>
+            </View>
+          )}
         </View>
       </Modal>
     </View>
@@ -7205,37 +7296,35 @@ const createStyles = (
       flex: 1,
       backgroundColor: theme.bg,
       paddingTop: topSafePadding,
-      paddingHorizontal: 16,
     },
     header: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      alignItems: 'center',
+      paddingHorizontal: 20,
       marginBottom: 12,
     },
     eyebrow: {
-      color: '#EAB308',
+      color: theme.textMuted,
       fontSize: 12,
-      fontWeight: '700',
-      textTransform: 'uppercase',
-      letterSpacing: 1,
+      fontWeight: '600',
+      letterSpacing: 0.4,
     },
     headerTitle: {
       color: theme.text,
       fontSize: 28,
-      fontWeight: 'bold',
+      fontWeight: '900',
+      letterSpacing: -0.5,
     },
     accent: {
       color: '#EAB308',
     },
     subTabsRow: {
       flexDirection: 'row',
+      marginHorizontal: 20,
       backgroundColor: theme.surface,
       borderRadius: 14,
       padding: 4,
       borderWidth: 1,
       borderColor: theme.border,
-      marginBottom: 12,
+      marginBottom: 14,
       gap: 4,
     },
     subTabBtn: {
@@ -7243,9 +7332,9 @@ const createStyles = (
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
+      gap: 6,
       paddingVertical: 9,
-      borderRadius: 10,
-      gap: 5,
+      borderRadius: 11,
     },
     subTabBtnActive: {
       backgroundColor: '#EAB308',
@@ -7253,26 +7342,27 @@ const createStyles = (
     subTabText: {
       color: theme.textMuted,
       fontWeight: '700',
-      fontSize: 12,
+      fontSize: 13,
     },
     subTabTextActive: {
       color: '#09090B',
     },
     tabBody: {
       flex: 1,
+      paddingHorizontal: 20,
     },
     searchActionRow: {
       flexDirection: 'row',
+      gap: 10,
+      marginBottom: 10,
       alignItems: 'center',
-      gap: 8,
-      marginBottom: 8,
     },
     searchBox: {
       flex: 1,
       flexDirection: 'row',
       alignItems: 'center',
       backgroundColor: theme.surface,
-      borderRadius: 12,
+      borderRadius: 13,
       borderWidth: 1,
       borderColor: theme.border,
       paddingHorizontal: 12,
@@ -7284,34 +7374,15 @@ const createStyles = (
       color: theme.text,
       fontSize: 14,
     },
-    compactSearchBox: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      backgroundColor: theme.surfaceAlt,
-      borderRadius: 11,
-      borderWidth: 1,
-      borderColor: theme.border,
-      paddingHorizontal: 10,
-      height: 38,
-      gap: 7,
-      marginBottom: 12,
-    },
-    compactSearchInput: {
-      flex: 1,
-      color: theme.text,
-      fontSize: 13,
-      paddingVertical: 0,
-    },
     filterBtn: {
       width: 44,
       height: 44,
-      borderRadius: 12,
+      borderRadius: 13,
       backgroundColor: theme.surface,
       borderWidth: 1,
       borderColor: theme.border,
       alignItems: 'center',
       justifyContent: 'center',
-      position: 'relative',
     },
     filterBtnActive: {
       backgroundColor: '#EAB308',
@@ -7344,34 +7415,176 @@ const createStyles = (
       color: theme.textSecondary,
       fontSize: 12,
       fontWeight: '700',
+      flex: 1,
     },
     filterResetText: {
       color: '#EAB308',
       fontSize: 12,
       fontWeight: '700',
     },
+    pinHelperText: {
+      color: theme.textSubtle,
+      fontSize: 11,
+      marginBottom: 6,
+    },
     iconActionBtn: {
       width: 44,
       height: 44,
-      borderRadius: 12,
+      borderRadius: 13,
       backgroundColor: '#EAB308',
       alignItems: 'center',
       justifyContent: 'center',
     },
-    pinHelperText: {
+    multiSportWrap: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 8,
+      marginBottom: 10,
+    },
+    sportFilterChip: {
+      paddingHorizontal: 11,
+      paddingVertical: 7,
+      borderRadius: 20,
+      backgroundColor: theme.surfaceAlt,
+      borderWidth: 1,
+      borderColor: theme.border,
+    },
+    sportFilterChipActive: {
+      backgroundColor: '#EAB308',
+      borderColor: '#EAB308',
+    },
+    sportFilterChipText: {
+      color: theme.textMuted,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    sportFilterChipTextActive: {
+      color: '#09090B',
+    },
+    compactScopeRow: {
+      flexDirection: 'row',
+      backgroundColor: theme.surface,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: theme.border,
+      padding: 3,
+      marginBottom: 10,
+      gap: 4,
+    },
+    compactScopeBtn: {
+      flex: 1,
+      paddingVertical: 7,
+      borderRadius: 9,
+      alignItems: 'center',
+    },
+    compactScopeBtnActive: {
+      backgroundColor: '#EAB308',
+    },
+    compactScopeText: {
+      color: theme.textMuted,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    compactScopeTextActive: {
+      color: '#09090B',
+      fontWeight: '800',
+    },
+    countrySubheader: {
+      color: '#EAB308',
+      fontSize: 13,
+      fontWeight: '800',
+      marginBottom: 8,
+    },
+    leaderboardSortRow: {
+      flexDirection: 'row',
+      gap: 8,
+      marginBottom: 10,
+    },
+    sortPillBtn: {
+      flex: 1,
+      paddingVertical: 8,
+      borderRadius: 10,
+      backgroundColor: theme.surface,
+      borderWidth: 1,
+      borderColor: theme.border,
+      alignItems: 'center',
+    },
+    sortPillBtnActive: {
+      backgroundColor: '#EAB30822',
+      borderColor: '#EAB308',
+    },
+    sortPillText: {
+      color: theme.textMuted,
+      fontSize: 11,
+      fontWeight: '700',
+    },
+    sortPillTextActive: {
+      color: '#EAB308',
+      fontWeight: '800',
+    },
+    leaderboardHeaderBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      marginBottom: 6,
+    },
+    lbColText: {
       color: theme.textSubtle,
       fontSize: 11,
-      marginBottom: 4,
+      fontWeight: '800',
+      textTransform: 'uppercase',
+    },
+    leaderboardRowCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: theme.surface,
+      borderRadius: 14,
+      padding: 10,
+      marginBottom: 8,
+      borderWidth: 1,
+      borderColor: theme.border,
+    },
+    lbRankNum: {
+      fontSize: 13,
+      fontWeight: '900',
+    },
+    lbGroupLogoBox: {
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      backgroundColor: theme.surfaceAlt,
+      borderWidth: 1,
+      borderColor: theme.borderSubtle,
+      alignItems: 'center',
+      justifyContent: 'center',
+      overflow: 'hidden',
+      marginRight: 8,
+    },
+    lbGroupLogoLetter: {
+      color: '#EAB308',
+      fontSize: 14,
+      fontWeight: '900',
+    },
+    lbMetricValue: {
+      color: theme.text,
+      fontSize: 12,
+      fontWeight: '800',
+    },
+    lbStageSub: {
+      color: theme.textSubtle,
+      fontSize: 10,
+      fontWeight: '700',
     },
     listCard: {
       flexDirection: 'row',
       alignItems: 'center',
       backgroundColor: theme.surface,
-      borderRadius: 14,
+      borderRadius: 16,
+      padding: 13,
+      marginBottom: 10,
       borderWidth: 1,
       borderColor: theme.border,
-      padding: 12,
-      marginBottom: 10,
       gap: 12,
     },
     pinnedListCard: {
@@ -7389,10 +7602,10 @@ const createStyles = (
       justifyContent: 'center',
       overflow: 'hidden',
     },
-    groupHeaderAvatar: {
-      width: 40,
-      height: 40,
-      borderRadius: 20,
+    smallAvatar: {
+      width: 36,
+      height: 36,
+      borderRadius: 18,
       backgroundColor: theme.surfaceAlt,
       borderWidth: 1,
       borderColor: theme.borderSubtle,
@@ -7400,13 +7613,13 @@ const createStyles = (
       justifyContent: 'center',
       overflow: 'hidden',
     },
-    smallAvatar: {
+    groupHeaderAvatar: {
       width: 38,
       height: 38,
       borderRadius: 19,
       backgroundColor: theme.surfaceAlt,
       borderWidth: 1,
-      borderColor: theme.borderSubtle,
+      borderColor: '#EAB30855',
       alignItems: 'center',
       justifyContent: 'center',
       overflow: 'hidden',
@@ -7415,25 +7628,26 @@ const createStyles = (
       width: '100%',
       height: '100%',
     },
-    avatarImage: {
-      width: '100%',
-      height: '100%',
-    },
     avatarLetter: {
       color: '#EAB308',
-      fontWeight: 'bold',
+      fontWeight: '800',
       fontSize: 16,
     },
     cardTopLine: {
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
-      marginBottom: 3,
+      marginBottom: 2,
     },
     cardTitle: {
       color: theme.text,
-      fontWeight: '700',
       fontSize: 15,
+      fontWeight: '700',
+    },
+    timeLabel: {
+      color: theme.textSubtle,
+      fontSize: 11,
+      fontWeight: '600',
     },
     groupSportsSubtitle: {
       color: '#EAB308',
@@ -7445,13 +7659,9 @@ const createStyles = (
       color: theme.textMuted,
       fontSize: 13,
     },
-    timeLabel: {
-      color: theme.textSubtle,
-      fontSize: 11,
-    },
     groupBadgeIcon: {
-      width: 48,
-      height: 48,
+      width: 46,
+      height: 46,
       borderRadius: 14,
       borderWidth: 1,
       alignItems: 'center',
@@ -7463,7 +7673,7 @@ const createStyles = (
       gap: 3,
       paddingHorizontal: 6,
       paddingVertical: 2,
-      borderRadius: 99,
+      borderRadius: 8,
       borderWidth: 1,
       backgroundColor: theme.surfaceAlt,
     },
@@ -7485,6 +7695,8 @@ const createStyles = (
     },
     pendingPill: {
       backgroundColor: '#EAB30822',
+      borderWidth: 1,
+      borderColor: '#EAB308',
       borderRadius: 8,
       paddingHorizontal: 7,
       paddingVertical: 2,
@@ -7492,152 +7704,39 @@ const createStyles = (
     pendingPillText: {
       color: '#EAB308',
       fontSize: 10,
-      fontWeight: '700',
-    },
-    compactScopeRow: {
-      flexDirection: 'row',
-      backgroundColor: theme.surface,
-      borderRadius: 11,
-      padding: 3,
-      borderWidth: 1,
-      borderColor: theme.border,
-      marginBottom: 8,
-      gap: 4,
-    },
-    compactScopeBtn: {
-      flex: 1,
-      paddingVertical: 6,
-      borderRadius: 8,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    compactScopeBtnActive: {
-      backgroundColor: '#EAB308',
-    },
-    compactScopeText: {
-      color: theme.textMuted,
-      fontSize: 12,
-      fontWeight: '700',
-    },
-    compactScopeTextActive: {
-      color: '#09090B',
-    },
-    countrySubheader: {
-      color: '#EAB308',
-      fontSize: 12,
       fontWeight: '800',
-      marginBottom: 8,
-    },
-    leaderboardSortRow: {
-      flexDirection: 'row',
-      gap: 8,
-      marginBottom: 10,
-    },
-    sortPillBtn: {
-      flex: 1,
-      paddingVertical: 7,
-      borderRadius: 10,
-      backgroundColor: theme.surface,
-      borderWidth: 1,
-      borderColor: theme.border,
-      alignItems: 'center',
-    },
-    sortPillBtnActive: {
-      backgroundColor: '#EAB30822',
-      borderColor: '#EAB308',
-    },
-    sortPillText: {
-      color: theme.textMuted,
-      fontSize: 12,
-      fontWeight: '700',
-    },
-    sortPillTextActive: {
-      color: '#EAB308',
-    },
-    leaderboardHeaderBar: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      paddingHorizontal: 10,
-      paddingBottom: 6,
-    },
-    lbColText: {
-      color: theme.textSubtle,
-      fontSize: 11,
-      fontWeight: '700',
-      textTransform: 'uppercase',
-    },
-    leaderboardRowCard: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      backgroundColor: theme.surface,
-      borderRadius: 13,
-      borderWidth: 1,
-      borderColor: theme.border,
-      paddingVertical: 10,
-      paddingHorizontal: 10,
-      marginBottom: 8,
-      gap: 8,
-    },
-    lbRankNum: {
-      fontSize: 14,
-      fontWeight: '800',
-    },
-    lbGroupLogoBox: {
-      width: 34,
-      height: 34,
-      borderRadius: 10,
-      backgroundColor: theme.surfaceAlt,
-      borderWidth: 1,
-      borderColor: theme.borderSubtle,
-      alignItems: 'center',
-      justifyContent: 'center',
-      overflow: 'hidden',
-    },
-    lbGroupLogoLetter: {
-      color: '#EAB308',
-      fontSize: 14,
-      fontWeight: '800',
-    },
-    lbMetricValue: {
-      color: theme.text,
-      fontSize: 12,
-      fontWeight: '800',
-    },
-    lbStageSub: {
-      color: theme.textSubtle,
-      fontSize: 10,
-      fontWeight: '600',
     },
     emptyCard: {
       backgroundColor: theme.surface,
-      borderRadius: 16,
+      borderRadius: 18,
       borderWidth: 1,
       borderColor: theme.border,
       padding: 28,
       alignItems: 'center',
-      marginTop: 12,
-      gap: 8,
+      marginTop: 14,
     },
     emptyTitle: {
       color: theme.text,
       fontSize: 16,
-      fontWeight: 'bold',
+      fontWeight: '800',
+      marginTop: 10,
     },
     emptySub: {
       color: theme.textMuted,
       fontSize: 13,
       textAlign: 'center',
+      marginTop: 4,
+      marginBottom: 16,
     },
     emptyPrimaryBtn: {
-      marginTop: 8,
       backgroundColor: '#EAB308',
       paddingHorizontal: 18,
       paddingVertical: 10,
-      borderRadius: 10,
+      borderRadius: 12,
     },
     emptyPrimaryBtnText: {
       color: '#09090B',
-      fontWeight: 'bold',
+      fontWeight: '800',
       fontSize: 13,
     },
     modalOverlay: {
@@ -7645,75 +7744,26 @@ const createStyles = (
       backgroundColor: theme.overlay,
       justifyContent: 'flex-end',
     },
-    floatingOverlayCenter: {
-      flex: 1,
-      backgroundColor: theme.centerOverlay,
-      justifyContent: 'center',
-      padding: 20,
-    },
-    modalContentCenter: {
+    modalSheet: {
       backgroundColor: theme.surface,
-      borderRadius: 20,
+      borderTopLeftRadius: 24,
+      borderTopRightRadius: 24,
       padding: 20,
-      borderWidth: 1,
+      maxHeight: '88%',
+      borderTopWidth: 1,
       borderColor: theme.border,
-      maxHeight: '85%',
-      width: '100%',
-    },
-    profileModalSheet: {
-      backgroundColor: theme.surface,
-      borderRadius: 24,
-      padding: 20,
-      borderWidth: 1,
-      borderColor: theme.border,
-      height: '88%',
-      width: '100%',
     },
     fullScreenSheet: {
       flex: 1,
       backgroundColor: theme.bg,
       paddingTop: roomTopSafePadding,
-      paddingHorizontal: 18,
-      paddingBottom: 24,
+      paddingHorizontal: 16,
     },
     roomSheet: {
       flex: 1,
       backgroundColor: theme.bg,
       paddingTop: roomTopSafePadding,
       paddingHorizontal: 16,
-      paddingBottom: 14,
-    },
-    modalSheet: {
-      backgroundColor: theme.surface,
-      borderTopLeftRadius: 22,
-      borderTopRightRadius: 22,
-      padding: 20,
-      maxHeight: '88%',
-      borderWidth: 1,
-      borderColor: theme.border,
-    },
-    fullScreenSettingsHeader: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 10,
-      paddingBottom: 12,
-      borderBottomWidth: 1,
-      borderBottomColor: theme.border,
-    },
-    fullScreenSettingsTitle: {
-      color: theme.text,
-      fontSize: 18,
-      fontWeight: '800',
-    },
-    closeFullScreenBtn: {
-      width: 38,
-      height: 38,
-      borderRadius: 19,
-      backgroundColor: theme.surfaceAlt,
-      borderWidth: 1,
-      borderColor: theme.borderSubtle,
-      alignItems: 'center',
-      justifyContent: 'center',
     },
     modalHeader: {
       flexDirection: 'row',
@@ -7724,116 +7774,110 @@ const createStyles = (
     modalTitle: {
       color: theme.text,
       fontSize: 19,
-      fontWeight: 'bold',
+      fontWeight: '800',
+    },
+    compactSearchBox: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: theme.surface,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: theme.border,
+      paddingHorizontal: 11,
+      height: 38,
+      gap: 8,
+      marginBottom: 12,
+    },
+    compactSearchInput: {
+      flex: 1,
+      color: theme.text,
+      fontSize: 13,
+      paddingVertical: 0,
     },
     userPickRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      paddingVertical: 10,
+      gap: 12,
+      paddingVertical: 11,
       borderBottomWidth: 1,
-      borderBottomColor: theme.border,
-      gap: 10,
+      borderBottomColor: theme.borderSubtle,
     },
     fieldLabel: {
       color: theme.textSecondary,
       fontSize: 13,
-      fontWeight: '600',
+      fontWeight: '700',
       marginBottom: 6,
-      marginTop: 8,
+      marginTop: 6,
     },
     input: {
       backgroundColor: theme.surfaceAlt,
-      color: theme.text,
+      borderWidth: 1,
+      borderColor: theme.borderSubtle,
       borderRadius: 12,
-      borderWidth: 1,
-      borderColor: theme.borderSubtle,
-      paddingHorizontal: 12,
-      paddingVertical: 10,
+      paddingHorizontal: 14,
+      paddingVertical: 11,
+      color: theme.text,
       fontSize: 14,
-    },
-    multiSportWrap: {
-      flexDirection: 'row',
-      flexWrap: 'wrap',
-      gap: 8,
-      marginTop: 4,
-    },
-    sportFilterChip: {
-      paddingHorizontal: 11,
-      paddingVertical: 7,
-      borderRadius: 99,
-      backgroundColor: theme.surfaceAlt,
-      borderWidth: 1,
-      borderColor: theme.borderSubtle,
-    },
-    sportFilterChipActive: {
-      backgroundColor: '#EAB308',
-      borderColor: '#EAB308',
-    },
-    sportFilterChipText: {
-      color: theme.textMuted,
-      fontSize: 12,
-      fontWeight: '700',
-    },
-    sportFilterChipTextActive: {
-      color: '#09090B',
+      marginBottom: 10,
     },
     privacyRow: {
       flexDirection: 'row',
       gap: 10,
       marginTop: 4,
+      marginBottom: 18,
     },
     privacyCard: {
       flex: 1,
       backgroundColor: theme.surfaceAlt,
-      borderRadius: 12,
+      borderRadius: 14,
       borderWidth: 1,
       borderColor: theme.borderSubtle,
       padding: 12,
+      alignItems: 'center',
       gap: 4,
     },
     privacyCardPublic: {
       borderColor: '#22C55E',
-      backgroundColor: '#22C55E11',
+      backgroundColor: '#22C55E12',
     },
     privacyCardPrivate: {
       borderColor: '#EAB308',
-      backgroundColor: '#EAB30811',
+      backgroundColor: '#EAB30812',
     },
     privacyTitle: {
       color: theme.text,
-      fontWeight: 'bold',
+      fontWeight: '800',
       fontSize: 14,
     },
     privacySub: {
       color: theme.textMuted,
       fontSize: 11,
+      textAlign: 'center',
     },
     primarySubmitBtn: {
       backgroundColor: '#EAB308',
-      borderRadius: 12,
-      paddingVertical: 13,
+      borderRadius: 14,
+      paddingVertical: 14,
       alignItems: 'center',
-      marginTop: 18,
-      marginBottom: 8,
+      marginBottom: 20,
     },
     primarySubmitBtnText: {
       color: '#09090B',
-      fontWeight: 'bold',
+      fontWeight: '900',
       fontSize: 15,
     },
     roomHeader: {
       flexDirection: 'row',
       alignItems: 'center',
-      justifyContent: 'space-between',
-      paddingBottom: 10,
+      gap: 10,
+      paddingBottom: 12,
       borderBottomWidth: 1,
       borderBottomColor: theme.border,
-      gap: 8,
     },
     backIconBtn: {
-      width: 36,
-      height: 36,
-      borderRadius: 10,
+      width: 38,
+      height: 38,
+      borderRadius: 19,
       backgroundColor: theme.surface,
       borderWidth: 1,
       borderColor: theme.border,
@@ -7843,7 +7887,7 @@ const createStyles = (
     roomTitle: {
       color: theme.text,
       fontSize: 16,
-      fontWeight: 'bold',
+      fontWeight: '800',
     },
     roomSubtitle: {
       color: theme.textMuted,
@@ -7855,16 +7899,16 @@ const createStyles = (
       gap: 8,
       backgroundColor: theme.pinnedBg,
       borderWidth: 1,
-      borderColor: '#EAB30866',
-      borderRadius: 11,
-      paddingHorizontal: 10,
-      paddingVertical: 7,
+      borderColor: '#EAB30855',
+      borderRadius: 12,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
       marginTop: 8,
     },
     pinnedBannerTitle: {
       color: '#EAB308',
       fontSize: 11,
-      fontWeight: '700',
+      fontWeight: '800',
     },
     pinnedBannerText: {
       color: theme.textSecondary,
@@ -7882,7 +7926,7 @@ const createStyles = (
     swipeWrapper: {
       position: 'relative',
       justifyContent: 'center',
-      marginBottom: 8,
+      marginBottom: 10,
       width: '100%',
     },
     swipeAnimatedBubble: {
@@ -7891,9 +7935,9 @@ const createStyles = (
     swipeReplyIconLeft: {
       position: 'absolute',
       left: 6,
-      width: 30,
-      height: 30,
-      borderRadius: 15,
+      width: 28,
+      height: 28,
+      borderRadius: 14,
       backgroundColor: '#EAB308',
       alignItems: 'center',
       justifyContent: 'center',
@@ -7902,9 +7946,9 @@ const createStyles = (
     swipeReplyIconRight: {
       position: 'absolute',
       right: 6,
-      width: 30,
-      height: 30,
-      borderRadius: 15,
+      width: 28,
+      height: 28,
+      borderRadius: 14,
       backgroundColor: '#EAB308',
       alignItems: 'center',
       justifyContent: 'center',
@@ -7913,28 +7957,30 @@ const createStyles = (
     bubbleRow: {
       maxWidth: '82%',
     },
-    bubbleLeft: {
-      alignSelf: 'flex-start',
-    },
     bubbleRight: {
       alignSelf: 'flex-end',
     },
+    bubbleLeft: {
+      alignSelf: 'flex-start',
+    },
     bubble: {
-      borderRadius: 14,
-      paddingHorizontal: 12,
-      paddingVertical: 8,
+      borderRadius: 16,
+      paddingHorizontal: 13,
+      paddingVertical: 9,
     },
     bubbleMe: {
       backgroundColor: '#EAB308',
+      borderBottomRightRadius: 4,
     },
     bubbleOther: {
       backgroundColor: theme.surface,
       borderWidth: 1,
       borderColor: theme.border,
+      borderBottomLeftRadius: 4,
     },
     highlightedBubble: {
-      borderWidth: 2,
       borderColor: '#EAB308',
+      borderWidth: 2,
     },
     senderTag: {
       fontSize: 11,
@@ -7942,71 +7988,49 @@ const createStyles = (
     },
     adminTag: {
       color: '#22C55E',
-      fontSize: 10,
-      fontWeight: '800',
+      fontSize: 9,
+      fontWeight: '900',
+      backgroundColor: '#22C55E1E',
+      paddingHorizontal: 5,
+      paddingVertical: 1,
+      borderRadius: 5,
+      overflow: 'hidden',
     },
     replyQuoteBox: {
-      borderRadius: 9,
-      paddingHorizontal: 9,
-      paddingVertical: 6,
-      marginBottom: 6,
       borderLeftWidth: 3,
+      borderRadius: 8,
+      paddingHorizontal: 8,
+      paddingVertical: 5,
+      marginBottom: 6,
+    },
+    replyQuoteBoxMe: {
+      backgroundColor: 'rgba(9, 9, 11, 0.14)',
+      borderLeftColor: '#09090B',
     },
     replyQuoteBoxOther: {
       backgroundColor: theme.surfaceAlt,
       borderLeftColor: '#EAB308',
     },
-    replyQuoteBoxMe: {
-      backgroundColor: 'rgba(9,9,11,0.12)',
-      borderLeftColor: '#09090B',
-    },
     replyQuoteAuthor: {
-      fontSize: 11,
+      fontSize: 10,
       fontWeight: '800',
       marginBottom: 1,
     },
     replyQuoteText: {
+      fontSize: 11,
       color: theme.textMuted,
-      fontSize: 11,
-    },
-    replyComposerBanner: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 10,
-      backgroundColor: theme.surface,
-      borderRadius: 12,
-      borderWidth: 1,
-      borderColor: theme.border,
-      paddingHorizontal: 10,
-      paddingVertical: 7,
-      marginTop: 6,
-    },
-    replyComposerAccentBar: {
-      width: 3,
-      alignSelf: 'stretch',
-      borderRadius: 2,
-      backgroundColor: '#EAB308',
-    },
-    replyComposerTitle: {
-      color: '#EAB308',
-      fontSize: 11,
-      fontWeight: '800',
-    },
-    replyComposerText: {
-      color: theme.textSecondary,
-      fontSize: 12,
     },
     chatInlineMedia: {
       width: 210,
-      height: 155,
-      borderRadius: 10,
+      height: 150,
+      borderRadius: 12,
       marginBottom: 6,
-      backgroundColor: theme.surfaceAlt,
+      backgroundColor: theme.surfaceDeep,
     },
     chatInlineVideo: {
       width: 210,
-      height: 155,
-      borderRadius: 10,
+      height: 150,
+      borderRadius: 12,
       marginBottom: 6,
     },
     videoPreviewCard: {
@@ -8016,39 +8040,65 @@ const createStyles = (
       justifyContent: 'center',
     },
     videoPlayCircle: {
-      width: 42,
-      height: 42,
-      borderRadius: 21,
-      backgroundColor: 'rgba(234,179,8,0.92)',
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      backgroundColor: '#EAB308',
       alignItems: 'center',
       justifyContent: 'center',
-      paddingLeft: 2,
     },
     pendingMediaPreviewBox: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 10,
       backgroundColor: theme.surface,
-      borderRadius: 12,
       borderWidth: 1,
       borderColor: '#EAB30866',
+      borderRadius: 14,
       padding: 8,
-      marginTop: 6,
+      marginBottom: 6,
     },
     pendingMediaThumb: {
-      width: 46,
-      height: 46,
-      borderRadius: 8,
+      width: 48,
+      height: 48,
+      borderRadius: 10,
       backgroundColor: theme.surfaceAlt,
     },
     pendingMediaTitle: {
       color: theme.text,
       fontSize: 12,
-      fontWeight: '700',
+      fontWeight: '800',
     },
     pendingMediaSub: {
       color: theme.textMuted,
       fontSize: 11,
+    },
+    replyComposerBanner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      backgroundColor: theme.surface,
+      borderWidth: 1,
+      borderColor: '#EAB30855',
+      borderRadius: 12,
+      paddingHorizontal: 10,
+      paddingVertical: 7,
+      marginBottom: 6,
+    },
+    replyComposerAccentBar: {
+      width: 3,
+      height: 30,
+      borderRadius: 2,
+      backgroundColor: '#EAB308',
+    },
+    replyComposerTitle: {
+      color: '#EAB308',
+      fontSize: 11,
+      fontWeight: '800',
+    },
+    replyComposerText: {
+      color: theme.textMuted,
+      fontSize: 12,
     },
     bubbleText: {
       color: theme.text,
@@ -8059,25 +8109,28 @@ const createStyles = (
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'flex-end',
-      marginTop: 3,
+      gap: 6,
+      marginTop: 4,
     },
     bubbleTime: {
-      color: theme.textMuted,
+      color: theme.textSubtle,
       fontSize: 10,
+      marginTop: 3,
+      alignSelf: 'flex-end',
     },
     reactionsRow: {
       flexDirection: 'row',
       flexWrap: 'wrap',
-      gap: 4,
-      marginTop: 5,
+      gap: 5,
+      marginTop: 6,
     },
     reactionChip: {
       backgroundColor: theme.surfaceAlt,
-      borderRadius: 99,
-      paddingHorizontal: 6,
-      paddingVertical: 2,
       borderWidth: 1,
       borderColor: theme.borderSubtle,
+      borderRadius: 10,
+      paddingHorizontal: 6,
+      paddingVertical: 2,
     },
     reactionChipMine: {
       borderColor: '#EAB308',
@@ -8091,8 +8144,11 @@ const createStyles = (
     composerRow: {
       flexDirection: 'row',
       alignItems: 'flex-end',
-      gap: 6,
-      marginTop: 6,
+      gap: 7,
+      paddingTop: 8,
+      paddingBottom: Platform.OS === 'ios' ? 24 : 14,
+      borderTopWidth: 1,
+      borderTopColor: theme.border,
     },
     mediaAttachBtn: {
       width: 38,
@@ -8107,30 +8163,28 @@ const createStyles = (
     composerInput: {
       flex: 1,
       backgroundColor: theme.surface,
-      color: theme.text,
-      borderRadius: 12,
       borderWidth: 1,
       borderColor: theme.border,
-      paddingHorizontal: 12,
+      borderRadius: 14,
+      paddingHorizontal: 13,
       paddingVertical: 10,
-      maxHeight: 100,
+      color: theme.text,
       fontSize: 14,
+      maxHeight: 100,
     },
     sendBtn: {
       width: 42,
       height: 42,
-      borderRadius: 12,
+      borderRadius: 14,
       backgroundColor: '#EAB308',
       alignItems: 'center',
       justifyContent: 'center',
     },
     joinFooterBox: {
-      backgroundColor: theme.surface,
-      borderRadius: 14,
-      borderWidth: 1,
-      borderColor: theme.border,
-      padding: 12,
-      marginTop: 8,
+      paddingTop: 10,
+      paddingBottom: Platform.OS === 'ios' ? 24 : 14,
+      borderTopWidth: 1,
+      borderTopColor: theme.border,
       gap: 8,
     },
     joinFooterHint: {
@@ -8144,28 +8198,51 @@ const createStyles = (
       justifyContent: 'center',
       gap: 8,
       backgroundColor: '#EAB308',
-      borderRadius: 12,
-      paddingVertical: 12,
+      borderRadius: 14,
+      paddingVertical: 13,
     },
     joinGroupPrimaryBtnText: {
       color: '#09090B',
-      fontWeight: 'bold',
+      fontWeight: '900',
       fontSize: 14,
+    },
+    fullScreenSettingsHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      paddingBottom: 12,
+      borderBottomWidth: 1,
+      borderBottomColor: theme.border,
+      marginBottom: 12,
+    },
+    fullScreenSettingsTitle: {
+      color: theme.text,
+      fontSize: 18,
+      fontWeight: '900',
+    },
+    closeFullScreenBtn: {
+      width: 38,
+      height: 38,
+      borderRadius: 19,
+      backgroundColor: theme.surface,
+      borderWidth: 1,
+      borderColor: theme.border,
+      alignItems: 'center',
+      justifyContent: 'center',
     },
     settingsPillsRow: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       gap: 6,
       marginBottom: 14,
-      marginTop: 12,
-      flexWrap: 'wrap',
     },
     settingsPillBtn: {
-      paddingHorizontal: 11,
+      paddingHorizontal: 10,
       paddingVertical: 7,
       borderRadius: 10,
-      backgroundColor: theme.surfaceAlt,
+      backgroundColor: theme.surface,
       borderWidth: 1,
-      borderColor: theme.borderSubtle,
+      borderColor: theme.border,
     },
     settingsPillActive: {
       backgroundColor: '#EAB308',
@@ -8173,28 +8250,29 @@ const createStyles = (
     },
     settingsPillText: {
       color: theme.textMuted,
-      fontSize: 12,
+      fontSize: 11,
       fontWeight: '700',
     },
     settingsPillTextActive: {
       color: '#09090B',
+      fontWeight: '800',
     },
     groupProfileEditRow: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 12,
-      backgroundColor: theme.surfaceAlt,
+      backgroundColor: theme.surface,
       borderRadius: 14,
       borderWidth: 1,
       borderColor: theme.border,
       padding: 12,
-      marginBottom: 10,
+      marginBottom: 12,
     },
     groupEditAvatarBox: {
       width: 56,
       height: 56,
-      borderRadius: 16,
-      backgroundColor: theme.surface,
+      borderRadius: 28,
+      backgroundColor: theme.surfaceAlt,
       borderWidth: 1,
       borderColor: '#EAB308',
       alignItems: 'center',
@@ -8210,11 +8288,10 @@ const createStyles = (
     mutedNote: {
       color: theme.textSubtle,
       fontSize: 12,
-      marginBottom: 8,
+      marginBottom: 10,
     },
     wallpaperActionsRow: {
       flexDirection: 'row',
-      alignItems: 'center',
       gap: 8,
       marginBottom: 10,
     },
@@ -8225,34 +8302,34 @@ const createStyles = (
       justifyContent: 'center',
       gap: 6,
       backgroundColor: '#EAB308',
-      borderRadius: 10,
-      paddingVertical: 10,
+      borderRadius: 12,
+      paddingVertical: 11,
     },
     wallpaperPrimaryBtnText: {
       color: '#09090B',
-      fontWeight: '700',
+      fontWeight: '800',
       fontSize: 13,
     },
     wallpaperClearBtn: {
-      paddingHorizontal: 12,
-      paddingVertical: 10,
-      borderRadius: 10,
+      paddingHorizontal: 14,
+      borderRadius: 12,
       backgroundColor: theme.surfaceAlt,
       borderWidth: 1,
       borderColor: theme.borderSubtle,
+      justifyContent: 'center',
     },
     wallpaperClearBtnText: {
       color: theme.textSecondary,
-      fontSize: 12,
       fontWeight: '700',
+      fontSize: 12,
     },
     wallpaperPreview: {
       width: '100%',
       height: 130,
-      borderRadius: 12,
-      marginBottom: 12,
+      borderRadius: 14,
+      marginBottom: 10,
       borderWidth: 1,
-      borderColor: theme.borderSubtle,
+      borderColor: theme.border,
     },
     membershipActionsBox: {
       marginTop: 22,
@@ -8275,7 +8352,7 @@ const createStyles = (
     leaveGroupBtnText: {
       color: '#F97316',
       fontWeight: '800',
-      fontSize: 14,
+      fontSize: 13,
     },
     closeGroupBtn: {
       flexDirection: 'row',
@@ -8291,31 +8368,30 @@ const createStyles = (
     closeGroupBtnText: {
       color: '#EF4444',
       fontWeight: '800',
-      fontSize: 14,
+      fontSize: 13,
     },
-
-    /* Upgraded Group Boost UI */
     boostHeroCard: {
       backgroundColor: theme.surface,
       borderRadius: 18,
-      borderWidth: 1.5,
+      borderWidth: 1,
       padding: 15,
-      marginBottom: 16,
+      marginBottom: 14,
     },
     boostHeroTop: {
       flexDirection: 'row',
-      alignItems: 'flex-start',
       justifyContent: 'space-between',
+      alignItems: 'flex-start',
       gap: 10,
+      marginBottom: 12,
     },
     boostStageChip: {
-      alignSelf: 'flex-start',
       flexDirection: 'row',
       alignItems: 'center',
+      alignSelf: 'flex-start',
       gap: 5,
-      paddingHorizontal: 10,
+      paddingHorizontal: 9,
       paddingVertical: 4,
-      borderRadius: 99,
+      borderRadius: 20,
       borderWidth: 1,
       marginBottom: 6,
     },
@@ -8331,15 +8407,15 @@ const createStyles = (
     boostTotalBadge: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 5,
+      gap: 4,
       backgroundColor: '#EAB308',
-      paddingHorizontal: 12,
-      paddingVertical: 7,
-      borderRadius: 99,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      borderRadius: 12,
     },
     boostTotalBadgeText: {
       color: '#09090B',
-      fontSize: 14,
+      fontSize: 13,
       fontWeight: '900',
     },
     boostStatsStrip: {
@@ -8348,10 +8424,9 @@ const createStyles = (
       backgroundColor: theme.surfaceAlt,
       borderRadius: 12,
       borderWidth: 1,
-      borderColor: theme.border,
-      paddingVertical: 10,
-      paddingHorizontal: 8,
-      marginTop: 14,
+      borderColor: theme.borderSubtle,
+      paddingVertical: 9,
+      paddingHorizontal: 6,
       marginBottom: 12,
     },
     boostStatBox: {
@@ -8361,7 +8436,7 @@ const createStyles = (
     boostStatDivider: {
       width: 1,
       height: 24,
-      backgroundColor: theme.border,
+      backgroundColor: theme.borderSubtle,
     },
     boostStatLabel: {
       color: theme.textSubtle,
@@ -8375,29 +8450,26 @@ const createStyles = (
       fontWeight: '800',
     },
     progressBarTrack: {
-      height: 9,
+      height: 8,
       backgroundColor: theme.surfaceAlt,
-      borderRadius: 99,
+      borderRadius: 8,
       overflow: 'hidden',
-      borderWidth: 1,
-      borderColor: theme.border,
+      marginBottom: 8,
     },
     progressBarFill: {
       height: '100%',
-      borderRadius: 99,
+      borderRadius: 8,
     },
     boostProgressCaption: {
       color: theme.textMuted,
-      fontSize: 12,
+      fontSize: 11,
       fontWeight: '600',
-      marginTop: 8,
-      lineHeight: 17,
     },
     boostSectionHeaderRow: {
       flexDirection: 'row',
-      alignItems: 'center',
       justifyContent: 'space-between',
-      marginBottom: 10,
+      alignItems: 'center',
+      marginBottom: 8,
     },
     boostSectionHint: {
       color: theme.textSubtle,
@@ -8407,16 +8479,16 @@ const createStyles = (
     boostPackCard: {
       flexDirection: 'row',
       alignItems: 'center',
+      gap: 11,
       backgroundColor: theme.surface,
       borderRadius: 15,
       borderWidth: 1,
       padding: 12,
-      marginBottom: 10,
-      gap: 11,
+      marginBottom: 9,
     },
     boostPackIconBadge: {
-      width: 42,
-      height: 42,
+      width: 38,
+      height: 38,
       borderRadius: 12,
       borderWidth: 1,
       alignItems: 'center',
@@ -8437,7 +8509,7 @@ const createStyles = (
     packTagPill: {
       paddingHorizontal: 7,
       paddingVertical: 2,
-      borderRadius: 99,
+      borderRadius: 8,
       borderWidth: 1,
     },
     boostPackTagText: {
@@ -8455,7 +8527,6 @@ const createStyles = (
       borderRadius: 11,
       minWidth: 56,
       alignItems: 'center',
-      justifyContent: 'center',
     },
     boostBuyPillText: {
       color: '#09090B',
@@ -8465,299 +8536,232 @@ const createStyles = (
     stageRoadmapCard: {
       flexDirection: 'row',
       alignItems: 'center',
+      gap: 10,
       borderRadius: 14,
       borderWidth: 1,
-      padding: 12,
-      marginBottom: 9,
-      gap: 11,
+      padding: 11,
+      marginBottom: 8,
     },
     stageTierBadge: {
-      width: 36,
-      height: 36,
+      width: 34,
+      height: 34,
       borderRadius: 10,
       borderWidth: 1,
       alignItems: 'center',
       justifyContent: 'center',
     },
     stageTierBadgeText: {
-      fontSize: 12,
+      fontSize: 11,
       fontWeight: '900',
     },
     stageTitleLine: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      gap: 8,
+      gap: 6,
       marginBottom: 2,
     },
     stageCardTitle: {
       fontSize: 13,
       fontWeight: '800',
+      flex: 1,
     },
     stageThresholdTag: {
       color: theme.textSubtle,
-      fontSize: 11,
-      fontWeight: '700',
+      fontSize: 10,
+      fontWeight: '800',
     },
     stageCardSub: {
       color: theme.textMuted,
       fontSize: 11,
       lineHeight: 15,
     },
-
     mediaGrid: {
       flexDirection: 'row',
       flexWrap: 'wrap',
-      gap: 8,
+      gap: 10,
     },
     mediaTile: {
-      width: '31.5%',
-      backgroundColor: theme.surfaceAlt,
-      borderRadius: 10,
-      overflow: 'hidden',
+      width: '48%',
+      backgroundColor: theme.surface,
+      borderRadius: 12,
       borderWidth: 1,
-      borderColor: theme.borderSubtle,
+      borderColor: theme.border,
+      overflow: 'hidden',
     },
     mediaTileImg: {
       width: '100%',
-      height: 92,
+      height: 120,
+      backgroundColor: theme.surfaceDeep,
     },
     mediaTileCaption: {
       color: theme.textSecondary,
-      fontSize: 10,
-      padding: 5,
+      fontSize: 11,
+      padding: 7,
     },
     manageRow: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      backgroundColor: theme.surfaceAlt,
+      backgroundColor: theme.surface,
       borderRadius: 12,
       borderWidth: 1,
-      borderColor: theme.borderSubtle,
+      borderColor: theme.border,
       padding: 10,
       marginBottom: 8,
       gap: 8,
     },
     approveBtn: {
       backgroundColor: '#22C55E',
-      borderRadius: 8,
       paddingHorizontal: 10,
       paddingVertical: 6,
+      borderRadius: 8,
     },
     approveBtnText: {
       color: '#09090B',
-      fontWeight: 'bold',
-      fontSize: 12,
-    },
-    kickBtn: {
-      backgroundColor: '#F9731622',
-      borderWidth: 1,
-      borderColor: '#F97316',
-      borderRadius: 8,
-      paddingHorizontal: 8,
-      paddingVertical: 6,
-    },
-    kickBtnText: {
-      color: '#F97316',
-      fontWeight: '700',
+      fontWeight: '800',
       fontSize: 11,
     },
     rejectBtn: {
       backgroundColor: '#EF444422',
       borderWidth: 1,
       borderColor: '#EF4444',
-      borderRadius: 8,
-      paddingHorizontal: 8,
+      paddingHorizontal: 9,
       paddingVertical: 6,
+      borderRadius: 8,
     },
     rejectBtnText: {
       color: '#EF4444',
-      fontWeight: '700',
+      fontWeight: '800',
+      fontSize: 11,
+    },
+    kickBtn: {
+      backgroundColor: '#F9731622',
+      borderWidth: 1,
+      borderColor: '#F97316',
+      paddingHorizontal: 9,
+      paddingVertical: 6,
+      borderRadius: 8,
+    },
+    kickBtnText: {
+      color: '#F97316',
+      fontWeight: '800',
       fontSize: 11,
     },
     roleToggleBtn: {
-      backgroundColor: theme.surface,
+      backgroundColor: theme.surfaceAlt,
       borderWidth: 1,
       borderColor: '#EAB308',
-      borderRadius: 8,
-      paddingHorizontal: 8,
+      paddingHorizontal: 9,
       paddingVertical: 6,
+      borderRadius: 8,
     },
     roleToggleBtnActive: {
       borderColor: '#EF4444',
+      backgroundColor: '#EF444418',
     },
     roleToggleText: {
       color: '#EAB308',
-      fontWeight: '700',
+      fontWeight: '800',
       fontSize: 11,
     },
-    actionSheetBackdrop: {
+    floatingOverlayCenter: {
       flex: 1,
-      backgroundColor: theme.sheetBackdrop,
-      justifyContent: 'flex-end',
+      backgroundColor: theme.centerOverlay,
+      justifyContent: 'center',
+      padding: 20,
     },
-    actionSheetBox: {
-      backgroundColor: theme.surface,
-      borderTopLeftRadius: 20,
-      borderTopRightRadius: 20,
+    profileModalSheet: {
+      flex: 1,
+      backgroundColor: theme.bg,
+      borderRadius: 24,
       padding: 18,
       borderWidth: 1,
       borderColor: theme.border,
-      gap: 8,
     },
-    actionSheetLabel: {
-      color: theme.textMuted,
-      fontSize: 12,
-      fontWeight: '700',
-    },
-    emojiPickerScroll: {
-      maxHeight: 46,
-      marginBottom: 4,
-    },
-    emojiPickerRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 6,
-      paddingRight: 8,
-    },
-    emojiChoiceBtn: {
-      width: 36,
-      height: 36,
-      borderRadius: 18,
-      backgroundColor: theme.surfaceAlt,
-      alignItems: 'center',
-      justifyContent: 'center',
+    modalContentCenter: {
+      backgroundColor: theme.surface,
+      borderRadius: 22,
+      padding: 18,
       borderWidth: 1,
-      borderColor: theme.borderSubtle,
+      borderColor: theme.border,
+      maxHeight: '85%',
     },
-    emojiChoiceBtnSelected: {
-      borderColor: '#EAB308',
-      backgroundColor: '#EAB30822',
-    },
-    emojiChoiceText: {
-      fontSize: 18,
-    },
-    actionRowBtn: {
+    listItem: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 10,
-      backgroundColor: theme.surfaceAlt,
-      borderRadius: 12,
-      paddingVertical: 12,
-      paddingHorizontal: 14,
-      borderWidth: 1,
-      borderColor: theme.borderSubtle,
+      paddingVertical: 10,
+      borderBottomWidth: 1,
+      borderBottomColor: theme.borderSubtle,
     },
-    actionRowBtnText: {
-      color: theme.text,
-      fontSize: 14,
-      fontWeight: '700',
-    },
-    floatingLightbox: {
-      flex: 1,
-      backgroundColor: '#000000',
-      justifyContent: 'space-between',
-      paddingTop: roomTopSafePadding,
-      paddingBottom: 24,
-    },
-    lightboxTopBar: {
-      flexDirection: 'row',
-      justifyContent: 'flex-end',
-      paddingHorizontal: 16,
-    },
-    lightboxBody: {
-      flex: 1,
-      justifyContent: 'center',
-      alignItems: 'center',
-    },
-    lightboxImage: {
-      width: width,
-      height: '80%',
-    },
-    lightboxVideo: {
-      width: width,
-      height: 320,
-    },
-    lightboxBottomCaptionCard: {
-      marginHorizontal: 16,
-      backgroundColor: 'rgba(18,18,21,0.92)',
-      borderRadius: 14,
-      borderWidth: 1,
-      borderColor: '#27272A',
-      padding: 12,
-    },
-    lightboxSender: {
-      color: '#EAB308',
-      fontSize: 12,
-      fontWeight: '800',
-      marginBottom: 4,
-    },
-    lightboxBottomCaptionText: {
-      color: '#FAFAFA',
-      fontSize: 13,
-      lineHeight: 18,
-    },
-
-    /* Discover-Style Profile & Post Modals */
     profileCenterHeader: {
       alignItems: 'center',
+      paddingVertical: 14,
+      borderBottomWidth: 1,
+      borderBottomColor: theme.border,
       marginBottom: 14,
     },
     profileAvatarLg: {
       width: 90,
       height: 90,
       borderRadius: 45,
-      backgroundColor: '#EAB308',
+      backgroundColor: theme.surfaceAlt,
+      borderWidth: 2,
+      borderColor: '#EAB308',
       alignItems: 'center',
       justifyContent: 'center',
-      marginBottom: 8,
       overflow: 'hidden',
+      marginBottom: 8,
+    },
+    avatarImage: {
+      width: '100%',
+      height: '100%',
+      resizeMode: 'cover',
     },
     profileAvatarLgText: {
-      color: '#09090B',
-      fontSize: 36,
-      fontWeight: 'bold',
+      color: '#EAB308',
+      fontSize: 34,
+      fontWeight: '900',
     },
     profileModalName: {
       color: theme.text,
-      fontSize: 22,
-      fontWeight: 'bold',
-      marginBottom: 4,
+      fontSize: 21,
+      fontWeight: '900',
     },
     profileSportsRow: {
       flexDirection: 'row',
       flexWrap: 'wrap',
       justifyContent: 'center',
       gap: 6,
-      marginVertical: 6,
+      marginTop: 8,
     },
     profileSportPill: {
-      backgroundColor: theme.surfaceAlt,
+      backgroundColor: theme.surface,
+      borderWidth: 1,
+      borderColor: theme.border,
       paddingHorizontal: 10,
       paddingVertical: 4,
       borderRadius: 12,
-      borderWidth: 1,
-      borderColor: theme.borderSubtle,
     },
     profileSportPillText: {
       color: '#EAB308',
       fontSize: 12,
-      fontWeight: 'bold',
+      fontWeight: '700',
     },
     profileMetaLine: {
       color: theme.textMuted,
       fontSize: 12,
-      textAlign: 'center',
+      marginTop: 8,
     },
     profileStatsBar: {
       flexDirection: 'row',
-      backgroundColor: theme.surfaceAlt,
+      backgroundColor: theme.surface,
       borderRadius: 16,
-      paddingVertical: 14,
-      marginBottom: 16,
       borderWidth: 1,
       borderColor: theme.border,
+      paddingVertical: 12,
+      marginBottom: 14,
     },
     profileStatItem: {
       flex: 1,
@@ -8766,7 +8770,7 @@ const createStyles = (
     profileStatNum: {
       color: theme.text,
       fontSize: 18,
-      fontWeight: 'bold',
+      fontWeight: '900',
     },
     profileStatLabel: {
       color: theme.textMuted,
@@ -8775,92 +8779,92 @@ const createStyles = (
     },
     profileFollowBtn: {
       backgroundColor: '#EAB308',
+      borderRadius: 14,
       paddingVertical: 12,
-      borderRadius: 12,
       alignItems: 'center',
-      marginBottom: 10,
+      justifyContent: 'center',
     },
     profileFollowingBtnAlt: {
-      backgroundColor: theme.surfaceAlt,
+      backgroundColor: theme.surface,
       borderWidth: 1,
       borderColor: '#EAB308',
     },
     profileFollowBtnText: {
       color: '#09090B',
-      fontWeight: 'bold',
-      fontSize: 15,
+      fontWeight: '800',
+      fontSize: 14,
     },
     profilePrimaryBtn: {
-      backgroundColor: '#EAB308',
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
       gap: 8,
-      paddingVertical: 12,
-      borderRadius: 12,
+      backgroundColor: '#EAB308',
+      borderRadius: 14,
+      paddingVertical: 13,
     },
     profilePrimaryBtnText: {
       color: '#09090B',
-      fontWeight: 'bold',
+      fontWeight: '800',
       fontSize: 14,
     },
     profileBlockBtn: {
-      backgroundColor: 'rgba(239,68,68,0.12)',
-      borderWidth: 1,
-      borderColor: 'rgba(239,68,68,0.35)',
+      alignSelf: 'flex-start',
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
-      gap: 6,
-      paddingVertical: 9,
-      borderRadius: 10,
-      marginTop: 8,
+      gap: 5,
+      backgroundColor: '#EF444415',
+      borderWidth: 1,
+      borderColor: '#EF444455',
+      borderRadius: 9,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
     },
     profileBlockBtnText: {
       color: '#EF4444',
       fontWeight: '700',
-      fontSize: 12,
+      fontSize: 11,
     },
     privateAccountBox: {
-      backgroundColor: theme.surfaceAlt,
+      backgroundColor: theme.surface,
       borderRadius: 16,
-      padding: 24,
-      alignItems: 'center',
       borderWidth: 1,
       borderColor: theme.border,
+      padding: 24,
+      alignItems: 'center',
       marginTop: 6,
     },
     privateAccountTitle: {
       color: theme.text,
       fontSize: 16,
-      fontWeight: 'bold',
-      marginBottom: 6,
+      fontWeight: '800',
+      marginBottom: 4,
     },
     privateAccountText: {
       color: theme.textMuted,
       fontSize: 13,
       textAlign: 'center',
-      lineHeight: 19,
     },
     postsSectionHeader: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 8,
-      marginBottom: 12,
+      gap: 6,
+      marginBottom: 10,
     },
     profileSectionTitle: {
       color: theme.text,
       fontSize: 15,
-      fontWeight: 'bold',
+      fontWeight: '800',
     },
     emptyPostsBox: {
-      alignItems: 'center',
-      paddingVertical: 24,
-      backgroundColor: theme.surfaceAlt,
-      borderRadius: 14,
+      backgroundColor: theme.surface,
+      borderRadius: 16,
       borderWidth: 1,
       borderColor: theme.border,
-      gap: 8,
+      padding: 24,
+      alignItems: 'center',
+      gap: 6,
     },
     emptyPostsText: {
       color: theme.textMuted,
@@ -8869,31 +8873,33 @@ const createStyles = (
     postsGrid: {
       flexDirection: 'row',
       flexWrap: 'wrap',
-      gap: 6,
+      gap: 8,
     },
     postThumbnailBox: {
-      width: '32%',
-      height: 110,
-      borderRadius: 10,
+      width: (width - 92) / 3,
+      height: (width - 92) / 3,
+      borderRadius: 12,
       overflow: 'hidden',
       backgroundColor: theme.surfaceAlt,
       borderWidth: 1,
       borderColor: theme.border,
+      position: 'relative',
     },
     postThumbnailImage: {
       width: '100%',
       height: '100%',
+      resizeMode: 'cover',
     },
     videoBadgeOverlay: {
       position: 'absolute',
       top: 6,
       right: 6,
-      backgroundColor: 'rgba(0,0,0,0.75)',
+      backgroundColor: 'rgba(9,9,11,0.72)',
+      borderRadius: 8,
       padding: 4,
-      borderRadius: 6,
     },
     postDetailCard: {
-      backgroundColor: theme.surfaceAlt,
+      backgroundColor: theme.surface,
       borderRadius: 18,
       padding: 14,
       borderWidth: 1,
@@ -8903,15 +8909,15 @@ const createStyles = (
       flexDirection: 'row',
       alignItems: 'center',
       marginBottom: 10,
+      gap: 8,
     },
     postDetailAvatarBox: {
-      width: 38,
-      height: 38,
-      borderRadius: 19,
-      backgroundColor: theme.surface,
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      backgroundColor: theme.surfaceAlt,
       alignItems: 'center',
       justifyContent: 'center',
-      marginRight: 10,
       overflow: 'hidden',
     },
     postDetailAvatarPlaceholder: {
@@ -8924,32 +8930,31 @@ const createStyles = (
     postDetailAvatarPlaceholderText: {
       color: '#09090B',
       fontWeight: 'bold',
-      fontSize: 15,
+      fontSize: 14,
     },
     postDetailUserInfo: {
       flex: 1,
     },
     postDetailUserName: {
       color: theme.text,
+      fontSize: 14,
       fontWeight: 'bold',
-      fontSize: 15,
     },
     postSportBadge: {
-      backgroundColor: theme.surface,
-      borderWidth: 1,
-      borderColor: '#EAB308',
+      backgroundColor: theme.surfaceAlt,
       paddingHorizontal: 8,
       paddingVertical: 3,
       borderRadius: 10,
-      marginRight: 8,
+      borderWidth: 1,
+      borderColor: theme.border,
     },
     postSportBadgeText: {
       color: '#EAB308',
-      fontSize: 11,
-      fontWeight: 'bold',
+      fontSize: 10,
+      fontWeight: '700',
     },
     postDetailTime: {
-      color: theme.textMuted,
+      color: theme.textSubtle,
       fontSize: 11,
     },
     postDetailBodyText: {
@@ -8960,11 +8965,11 @@ const createStyles = (
     },
     postDetailMediaBox: {
       width: '100%',
-      height: 240,
+      height: 280,
       borderRadius: 14,
       overflow: 'hidden',
-      backgroundColor: theme.bg,
       marginBottom: 12,
+      backgroundColor: theme.surfaceDeep,
     },
     postDetailMediaContent: {
       width: '100%',
@@ -8981,6 +8986,7 @@ const createStyles = (
       flexDirection: 'row',
       alignItems: 'center',
       gap: 6,
+      paddingVertical: 4,
     },
     postActionText: {
       color: theme.textMuted,
@@ -8989,51 +8995,52 @@ const createStyles = (
     },
     commentRow: {
       flexDirection: 'row',
-      marginBottom: 12,
       gap: 8,
+      marginBottom: 10,
+      alignItems: 'flex-start',
     },
     commentAvatar: {
       width: 28,
       height: 28,
       borderRadius: 14,
-      marginTop: 2,
+      backgroundColor: theme.surfaceAlt,
     },
     commentAvatarPlaceholder: {
       width: 28,
       height: 28,
       borderRadius: 14,
       backgroundColor: theme.surfaceAlt,
-      borderWidth: 1,
-      borderColor: '#EAB308',
       alignItems: 'center',
       justifyContent: 'center',
-      marginTop: 2,
+      borderWidth: 1,
+      borderColor: '#EAB308',
     },
     commentBubble: {
       flex: 1,
       backgroundColor: theme.surfaceAlt,
-      padding: 10,
       borderRadius: 12,
+      padding: 9,
       borderWidth: 1,
       borderColor: theme.border,
     },
     commentUser: {
       color: '#EAB308',
-      fontWeight: 'bold',
       fontSize: 12,
+      fontWeight: 'bold',
     },
     commentTimeText: {
-      color: theme.textMuted,
+      color: theme.textSubtle,
       fontSize: 10,
     },
     commentText: {
       color: theme.textSecondary,
       fontSize: 13,
+      lineHeight: 18,
     },
     commentInputRow: {
       flexDirection: 'row',
-      alignItems: 'center',
       gap: 8,
+      alignItems: 'center',
       borderTopWidth: 1,
       borderTopColor: theme.border,
       paddingTop: 10,
@@ -9042,27 +9049,126 @@ const createStyles = (
       flex: 1,
       backgroundColor: theme.surfaceAlt,
       color: theme.text,
-      borderRadius: 20,
-      paddingHorizontal: 14,
-      paddingVertical: 8,
-      fontSize: 13,
+      borderRadius: 12,
+      paddingHorizontal: 12,
+      paddingVertical: 9,
       borderWidth: 1,
-      borderColor: theme.borderSubtle,
+      borderColor: theme.border,
+      fontSize: 13,
     },
     commentSendBtn: {
       backgroundColor: '#EAB308',
-      width: 36,
-      height: 36,
-      borderRadius: 18,
+      borderRadius: 12,
+      paddingHorizontal: 14,
+      paddingVertical: 10,
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    floatingLightbox: {
+      flex: 1,
+      backgroundColor: 'rgba(9,9,11,0.96)',
+      justifyContent: 'space-between',
+      paddingTop: topSafePadding,
+      paddingBottom: 24,
+      paddingHorizontal: 16,
+    },
+    lightboxTopBar: {
+      flexDirection: 'row',
+      justifyContent: 'flex-end',
+      alignItems: 'center',
+      zIndex: 10,
+    },
+    lightboxBody: {
+      flex: 1,
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    lightboxImage: {
+      width: '100%',
+      height: '82%',
+    },
+    lightboxVideo: {
+      width: '100%',
+      height: '78%',
+    },
+    lightboxBottomCaptionCard: {
+      backgroundColor: 'rgba(24,24,27,0.92)',
+      borderWidth: 1,
+      borderColor: '#27272A',
+      borderRadius: 14,
+      paddingHorizontal: 14,
+      paddingVertical: 10,
+      marginTop: 8,
+    },
+    lightboxSender: {
+      color: '#EAB308',
+      fontSize: 12,
+      fontWeight: '800',
+      marginBottom: 2,
+    },
+    lightboxBottomCaptionText: {
+      color: '#FAFAFA',
+      fontSize: 13,
+      lineHeight: 18,
+    },
+    actionSheetBackdrop: {
+      flex: 1,
+      backgroundColor: theme.sheetBackdrop,
+      justifyContent: 'flex-end',
+    },
+    actionSheetBox: {
+      backgroundColor: theme.surface,
+      borderTopLeftRadius: 22,
+      borderTopRightRadius: 22,
+      padding: 18,
+      borderTopWidth: 1,
+      borderColor: theme.border,
+      gap: 8,
+    },
+    actionSheetLabel: {
+      color: theme.textMuted,
+      fontSize: 12,
+      fontWeight: '700',
+      marginBottom: 2,
+    },
+    emojiPickerScroll: {
+      marginBottom: 4,
+    },
+    emojiPickerRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingRight: 8,
+    },
+    emojiChoiceBtn: {
+      width: 40,
+      height: 40,
+      borderRadius: 12,
+      backgroundColor: theme.surfaceAlt,
+      borderWidth: 1,
+      borderColor: theme.borderSubtle,
       alignItems: 'center',
       justifyContent: 'center',
     },
-    listItem: {
+    emojiChoiceBtnSelected: {
+      borderColor: '#EAB308',
+      backgroundColor: '#EAB30824',
+    },
+    emojiChoiceText: {
+      fontSize: 19,
+    },
+    actionRowBtn: {
       flexDirection: 'row',
       alignItems: 'center',
-      paddingVertical: 10,
-      borderBottomWidth: 1,
-      borderBottomColor: theme.border,
       gap: 10,
+      paddingVertical: 11,
+      paddingHorizontal: 8,
+      borderRadius: 12,
+      backgroundColor: theme.surfaceAlt,
+    },
+    actionRowBtnText: {
+      color: theme.text,
+      fontSize: 14,
+      fontWeight: '700',
     },
   });

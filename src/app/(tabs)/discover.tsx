@@ -252,7 +252,10 @@ export default function DiscoverScreen() {
   const palette = themeMode === 'light' ? LIGHT_THEME : DARK_THEME;
   const themedStyles = useMemo(() => createThemedStyles(palette), [palette]);
 
-  const blockedUsersList = Array.isArray(currentUser?.blockedUsers) ? currentUser.blockedUsers : [];
+  const blockedUsersList = useMemo(
+    () => (Array.isArray(currentUser?.blockedUsers) ? currentUser.blockedUsers : []),
+    [currentUser?.blockedUsers]
+  );
 
   useEffect(() => {
     setAudioModeAsync({
@@ -486,6 +489,22 @@ export default function DiscoverScreen() {
     );
   }, [targetProfileUser, allPosts, isBlockedBidirectional]);
 
+  const targetFollowersList = useMemo(() => {
+    if (!targetProfileUser?.followers?.length) return [];
+    const uniqueIds = Array.from(new Set(targetProfileUser.followers));
+    return allUsers.filter(
+      u => uniqueIds.includes(u.uid) && !isBlockedBidirectional(u.uid, u.name)
+    );
+  }, [targetProfileUser?.followers, allUsers, isBlockedBidirectional]);
+
+  const targetFollowingList = useMemo(() => {
+    if (!targetProfileUser?.following?.length) return [];
+    const uniqueIds = Array.from(new Set(targetProfileUser.following));
+    return allUsers.filter(
+      u => uniqueIds.includes(u.uid) && !isBlockedBidirectional(u.uid, u.name)
+    );
+  }, [targetProfileUser?.following, allUsers, isBlockedBidirectional]);
+
   const openUserProfileById = (userId?: string, playerName?: string) => {
     const cleanPlayerName = (playerName || '').trim().toLowerCase();
     const myCurrentName = (currentUser?.name || '').trim().toLowerCase();
@@ -526,8 +545,10 @@ export default function DiscoverScreen() {
       return;
     }
 
-    const isApproved = targetProfileUser.followers?.includes(currentUserId);
-    const hasRequested = targetProfileUser.pendingRequests?.includes(currentUserId);
+    const isApproved =
+      !!targetProfileUser.followers?.includes(currentUserId) ||
+      !!currentUser?.following?.includes(targetProfileUser.uid);
+    const hasRequested = !!targetProfileUser.pendingRequests?.includes(currentUserId);
     const isPrivateAccount = targetProfileUser.isPrivate === true;
     const activeFollowerName = currentUser?.name || 'Player';
 
@@ -750,15 +771,14 @@ export default function DiscoverScreen() {
       : false;
   const isAnyBlockBetweenUs = !isViewingMyOwnProfile && (isTargetBlockedByMe || isTargetBlockingMe);
 
-  const isApprovedFollower = targetProfileUser?.followers?.includes(currentUserId || '');
-  const hasRequestedFollow = targetProfileUser?.pendingRequests?.includes(currentUserId || '');
+  const isApprovedFollower =
+    !!targetProfileUser?.followers?.includes(currentUserId || '') ||
+    (!!targetProfileUser?.uid && !!currentUser?.following?.includes(targetProfileUser.uid));
+  const hasRequestedFollow = !!targetProfileUser?.pendingRequests?.includes(currentUserId || '');
   const isPrivateAccount = targetProfileUser?.isPrivate === true;
 
   const canViewPostsContent =
     !isAnyBlockBetweenUs && (isViewingMyOwnProfile || !isPrivateAccount || isApprovedFollower);
-
-  const targetFollowersList = allUsers.filter(u => targetProfileUser?.followers?.includes(u.uid));
-  const targetFollowingList = allUsers.filter(u => targetProfileUser?.following?.includes(u.uid));
 
   return (
     <View style={[styles.container, themedStyles.container]}>
@@ -816,7 +836,7 @@ export default function DiscoverScreen() {
                     <Ionicons name="checkmark-circle" size={13} color={palette.accent} />
                   </View>
                   <Text style={[styles.vipFeatureCity, themedStyles.vipFeatureCity]} numberOfLines={1}>
-                    📍 {vipUser.country ? `, ${vipUser.country}` : ', Israel'}
+                    📍{vipUser.country ? ` ${vipUser.country}, ` : ' Israel,'}
                     {normalizeCity(vipUser.city)}
                   </Text>
                 </TouchableOpacity>
@@ -854,7 +874,7 @@ export default function DiscoverScreen() {
                   {user.isPrivate && <Ionicons name="lock-closed" size={12} color={palette.danger} />}
                 </View>
                 <Text style={[styles.userMeta, themedStyles.userMeta]}>
-                  📍 {user.country ? ` ${user.country}` : ' Israel'}, {normalizeCity(user.city)} | Age: {user.age || 20}
+                  📍{user.country ? ` ${user.country}, ` : ' Israel,'} {normalizeCity(user.city)} | Age: {user.age || 20}
                 </Text>
               </View>
               <Ionicons name="chevron-forward" size={18} color={palette.textMuted} />
@@ -949,7 +969,7 @@ export default function DiscoverScreen() {
                       activeOpacity={0.8}
                     >
                       <Text style={[styles.statNumber, { color: palette.accent }]}>
-                        {targetProfileUser.followers?.length || 0}
+                        {targetFollowersList.length}
                       </Text>
                       <Text style={[styles.statLabel, themedStyles.postUserMeta]}>Followers</Text>
                     </TouchableOpacity>
@@ -960,7 +980,7 @@ export default function DiscoverScreen() {
                       activeOpacity={0.8}
                     >
                       <Text style={[styles.statNumber, { color: palette.accent }]}>
-                        {targetProfileUser.following?.length || 0}
+                        {targetFollowingList.length}
                       </Text>
                       <Text style={[styles.statLabel, themedStyles.postUserMeta]}>Following</Text>
                     </TouchableOpacity>
@@ -1327,34 +1347,32 @@ export default function DiscoverScreen() {
             </View>
 
             <ScrollView style={{ maxHeight: 350 }} showsVerticalScrollIndicator={false}>
-              {(targetActiveModalList === 'followers' ? targetFollowersList : targetFollowingList)
-                .filter(item => !isBlockedBidirectional(item.uid, item.name))
-                .map(item => (
-                  <TouchableOpacity
-                    key={item.uid}
-                    style={[styles.listItem, themedStyles.listItem]}
-                    onPress={() => openUserProfileById(item.uid, item.name)}
-                    activeOpacity={0.85}
-                  >
-                    <View style={[styles.listAvatar, themedStyles.avatarPlaceholder]}>
-                      {item.avatar ? (
-                        <Image
-                          source={{ uri: item.avatar }}
-                          style={{ width: 36, height: 36, borderRadius: 18 }}
-                        />
-                      ) : (
-                        <Text style={styles.avatarLetter}>{item.name ? item.name[0] : 'P'}</Text>
-                      )}
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={[styles.listName, themedStyles.listName]}>{item.name}</Text>
-                      <Text style={[styles.listCity, themedStyles.listCity]}>
-                        📍 {normalizeCity(item.city)} | Age: {item.age || 'N/A'}
-                      </Text>
-                    </View>
-                    <Ionicons name="chevron-forward" size={18} color={palette.textMuted} />
-                  </TouchableOpacity>
-                ))}
+              {(targetActiveModalList === 'followers' ? targetFollowersList : targetFollowingList).map(item => (
+                <TouchableOpacity
+                  key={item.uid}
+                  style={[styles.listItem, themedStyles.listItem]}
+                  onPress={() => openUserProfileById(item.uid, item.name)}
+                  activeOpacity={0.85}
+                >
+                  <View style={[styles.listAvatar, themedStyles.avatarPlaceholder]}>
+                    {item.avatar ? (
+                      <Image
+                        source={{ uri: item.avatar }}
+                        style={{ width: 36, height: 36, borderRadius: 18 }}
+                      />
+                    ) : (
+                      <Text style={styles.avatarLetter}>{item.name ? item.name[0] : 'P'}</Text>
+                    )}
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.listName, themedStyles.listName]}>{item.name}</Text>
+                    <Text style={[styles.listCity, themedStyles.listCity]}>
+                      📍 {normalizeCity(item.city)} | Age: {item.age || 'N/A'}
+                    </Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={18} color={palette.textMuted} />
+                </TouchableOpacity>
+              ))}
             </ScrollView>
           </View>
         </View>

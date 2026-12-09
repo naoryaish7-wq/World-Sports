@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { StyleSheet, Text, View, Dimensions, TouchableOpacity, ScrollView, Modal, TextInput, Alert, Linking, Platform, Image, Share } from 'react-native';
+import { StyleSheet, Text, View, Dimensions, TouchableOpacity, ScrollView, Modal, TextInput, Alert, Linking, Platform, Image, Share, AppState, AppStateStatus } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import MapView, { Marker, Circle, PROVIDER_DEFAULT, MapPressEvent } from 'react-native-maps';
@@ -9,6 +9,44 @@ import { db } from '../../firebase';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { registerForPushNotificationsAsync } from '../../services/notificationService';
 import { syncJoinedMatchToLockWidget } from '../../../utils/lockScreenMatch';
+
+let TaskManager: any = null;
+try {
+  TaskManager = require('expo-task-manager');
+} catch (e) {
+  TaskManager = null;
+}
+
+const BACKGROUND_LOCATION_TASK = 'WORLD_SPORTS_BACKGROUND_LOCATION_TASK';
+
+if (TaskManager && !TaskManager.isTaskDefined(BACKGROUND_LOCATION_TASK)) {
+  TaskManager.defineTask(BACKGROUND_LOCATION_TASK, async ({ data, error }: any) => {
+    if (error || !data) return;
+    try {
+      const { locations } = data;
+      const latest = locations?.[0];
+      if (!latest?.coords) return;
+
+      const savedEmail = await AsyncStorage.getItem('@saved_user_email');
+      if (!savedEmail) return;
+
+      const userId = savedEmail.toLowerCase().replace(/[^a-z0-9]/g, '_');
+      await setDoc(
+        doc(db, 'users', userId),
+        {
+          latitude: latest.coords.latitude,
+          longitude: latest.coords.longitude,
+          locationMode: 'always',
+          isRadarActive: true,
+          locationUpdatedAt: Date.now(),
+        },
+        { merge: true }
+      );
+    } catch (e) {
+      console.error('Background location task error:', e);
+    }
+  });
+}
 
 const { width } = Dimensions.get('window');
 
@@ -56,6 +94,9 @@ type UserProfile = {
   xp?: number;
   latitude?: number;
   longitude?: number;
+  locationMode?: 'when_in_use' | 'always';
+  isRadarActive?: boolean;
+  locationUpdatedAt?: number;
   followers?: string[];
   following?: string[];
   pendingRequests?: string[];
@@ -433,12 +474,14 @@ export default function RadarScreen() {
   const [userName, setUserName] = useState('Player');
   const [userAvatar, setUserAvatar] = useState('');
   const [userCoords, setUserCoords] = useState<{ latitude: number; longitude: number } | null>(null);
+  const [locationMode, setLocationMode] = useState<'when_in_use' | 'always'>('when_in_use');
   const [autoCity, setAutoCity] = useState('Current Location');
   const [followingIds, setFollowingIds] = useState<string[]>([]);
   const [followersIds, setFollowersIds] = useState<string[]>([]);
   const [blockedUsersList, setBlockedUsersList] = useState<string[]>([]);
   const [allUsersList, setAllUsersList] = useState<UserProfile[]>([]);
   const [allPosts, setAllPosts] = useState<PostItem[]>([]);
+  const [nowTimestamp, setNowTimestamp] = useState<number>(() => Date.now());
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedSportFilters, setSelectedSportFilters] = useState<string[]>(['All']);
@@ -551,12 +594,19 @@ export default function RadarScreen() {
     };
 
     syncSavedThemeAndUser();
-    const pollInterval = setInterval(syncSavedThemeAndUser, 1000);
+    const pollInterval = setInterval(syncSavedThemeAndUser, 2500);
 
     return () => {
       isMounted = false;
       clearInterval(pollInterval);
     };
+  }, []);
+
+  useEffect(() => {
+    const clockInterval = setInterval(() => {
+      setNowTimestamp(Date.now());
+    }, 30000);
+    return () => clearInterval(clockInterval);
   }, []);
 
   useEffect(() => {
@@ -628,36 +678,217 @@ export default function RadarScreen() {
     }
   }, [allUsersList, currentUserId]);
 
-  useEffect(() => {
-    (async () => {
-      try {
-        let { status } = await Location.requestForegroundPermissionsAsync();
-        if (status === 'granted') {
-          let location = await Location.getCurrentPositionAsync({});
-          const coords = { latitude: location.coords.latitude, longitude: location.coords.longitude };
-          setUserCoords(coords);
-          setMapRegion({ ...coords, latitudeDelta: 0.05, longitudeDelta: 0.05 });
+  const syncUserLocationAndPresence = useCallback(async (isForegroundActive: boolean) => {
+    try {
+      const savedEmail = await AsyncStorage.getItem('@saved_user_email');
+      const userId = savedEmail ? savedEmail.toLowerCase().replace(/[^a-z0-9]/g, '_') : currentUserId;
 
-          let reverseGeocode = await Location.reverseGeocodeAsync(coords);
-          if (reverseGeocode.length > 0) {
-            const cityFound = normalizeCity(reverseGeocode[0].city || reverseGeocode[0].subregion || 'Current Location');
-            setAutoCity(cityFound);
-          }
+      const fgPerm = await Location.getForegroundPermissionsAsync();
+      let fgStatus = fgPerm.status;
+
+      if (fgStatus !== 'granted' && isForegroundActive) {
+        const reqFg = await Location.requestForegroundPermissionsAsync();
+        fgStatus = reqFg.status;
+      }
+
+      if (fgStatus !== 'granted') {
+        if (userId) {
+          await setDoc(
+            doc(db, 'users', userId),
+            {
+              locationMode: 'when_in_use',
+              isRadarActive: false,
+            },
+            { merge: true }
+          );
+        }
+        return;
+      }
+
+      const bgPerm = await Location.getBackgroundPermissionsAsync();
+      const resolvedMode: 'always' | 'when_in_use' = bgPerm.status === 'granted' ? 'always' : 'when_in_use';
+      setLocationMode(resolvedMode);
+
+      if (TaskManager) {
+        const hasStartedBg = await Location.hasStartedLocationUpdatesAsync(BACKGROUND_LOCATION_TASK).catch(() => false);
+        if (resolvedMode === 'always' && !hasStartedBg) {
+          await Location.startLocationUpdatesAsync(BACKGROUND_LOCATION_TASK, {
+            accuracy: Location.Accuracy.Balanced,
+            timeInterval: 30000,
+            distanceInterval: 50,
+            showsBackgroundLocationIndicator: false,
+            foregroundService: {
+              notificationTitle: 'World Sports Radar',
+              notificationBody: 'Sharing live proximity with nearby friends',
+            },
+          }).catch(() => {});
+        } else if (resolvedMode === 'when_in_use' && hasStartedBg) {
+          await Location.stopLocationUpdatesAsync(BACKGROUND_LOCATION_TASK).catch(() => {});
+        }
+      }
+
+      if (!isForegroundActive && resolvedMode === 'when_in_use') {
+        if (userId) {
+          await setDoc(
+            doc(db, 'users', userId),
+            {
+              locationMode: 'when_in_use',
+              isRadarActive: false,
+            },
+            { merge: true }
+          );
+        }
+        return;
+      }
+
+      const location = await Location.getCurrentPositionAsync({
+        accuracy: Location.Accuracy.Balanced,
+      });
+      const coords = {
+        latitude: location.coords.latitude,
+        longitude: location.coords.longitude,
+      };
+      setUserCoords(coords);
+
+      if (isForegroundActive) {
+        setMapRegion(prev => ({
+          ...prev,
+          latitude: coords.latitude,
+          longitude: coords.longitude,
+        }));
+
+        const reverseGeocode = await Location.reverseGeocodeAsync(coords);
+        if (reverseGeocode.length > 0) {
+          const cityFound = normalizeCity(reverseGeocode[0].city || reverseGeocode[0].subregion || 'Current Location');
+          setAutoCity(cityFound);
+        }
+      }
+
+      if (userId) {
+        await setDoc(
+          doc(db, 'users', userId),
+          {
+            latitude: coords.latitude,
+            longitude: coords.longitude,
+            locationMode: resolvedMode,
+            isRadarActive: true,
+            locationUpdatedAt: Date.now(),
+          },
+          { merge: true }
+        );
+      }
+    } catch (error) {
+      console.error('Error syncing location/presence:', error);
+    }
+  }, [currentUserId]);
+
+  useEffect(() => {
+    let locationSubscription: Location.LocationSubscription | null = null;
+    let isMounted = true;
+
+    const startForegroundTracking = async () => {
+      await syncUserLocationAndPresence(true);
+      if (!isMounted) return;
+
+      const fgPerm = await Location.getForegroundPermissionsAsync();
+      if (fgPerm.status !== 'granted') return;
+
+      const bgPerm = await Location.getBackgroundPermissionsAsync();
+      const resolvedMode: 'always' | 'when_in_use' = bgPerm.status === 'granted' ? 'always' : 'when_in_use';
+
+      locationSubscription = await Location.watchPositionAsync(
+        {
+          accuracy: Location.Accuracy.Balanced,
+          timeInterval: 15000,
+          distanceInterval: 25,
+        },
+        async (loc) => {
+          if (!isMounted) return;
+          const coords = {
+            latitude: loc.coords.latitude,
+            longitude: loc.coords.longitude,
+          };
+          setUserCoords(coords);
 
           const savedEmail = await AsyncStorage.getItem('@saved_user_email');
-          if (savedEmail) {
-            const userId = savedEmail.toLowerCase().replace(/[^a-z0-9]/g, '_');
-            await setDoc(doc(db, 'users', userId), {
-              latitude: coords.latitude,
-              longitude: coords.longitude
-            }, { merge: true });
+          const userId = savedEmail ? savedEmail.toLowerCase().replace(/[^a-z0-9]/g, '_') : currentUserId;
+          if (userId) {
+            await setDoc(
+              doc(db, 'users', userId),
+              {
+                latitude: coords.latitude,
+                longitude: coords.longitude,
+                locationMode: resolvedMode,
+                isRadarActive: true,
+                locationUpdatedAt: Date.now(),
+              },
+              { merge: true }
+            ).catch(() => {});
           }
         }
-      } catch (error) {
-        console.error(error);
+      );
+    };
+
+    startForegroundTracking();
+
+    const handleAppStateChange = async (nextAppState: AppStateStatus) => {
+      if (nextAppState === 'active') {
+        await syncUserLocationAndPresence(true);
+      } else if (nextAppState === 'background' || nextAppState === 'inactive') {
+        const bgPerm = await Location.getBackgroundPermissionsAsync();
+        const isAlways = bgPerm.status === 'granted';
+        const savedEmail = await AsyncStorage.getItem('@saved_user_email');
+        const userId = savedEmail ? savedEmail.toLowerCase().replace(/[^a-z0-9]/g, '_') : currentUserId;
+
+        if (!isAlways) {
+          if (locationSubscription) {
+            locationSubscription.remove();
+            locationSubscription = null;
+          }
+          if (userId) {
+            await setDoc(
+              doc(db, 'users', userId),
+              {
+                locationMode: 'when_in_use',
+                isRadarActive: false,
+              },
+              { merge: true }
+            ).catch(() => {});
+          }
+        } else {
+          await syncUserLocationAndPresence(false);
+        }
       }
-    })();
-  }, []);
+    };
+
+    const appStateSub = AppState.addEventListener('change', handleAppStateChange);
+
+    return () => {
+      isMounted = false;
+      appStateSub.remove();
+      if (locationSubscription) {
+        locationSubscription.remove();
+      }
+      Location.getBackgroundPermissionsAsync()
+        .then(async (bgPerm) => {
+          if (bgPerm.status !== 'granted') {
+            const savedEmail = await AsyncStorage.getItem('@saved_user_email');
+            const userId = savedEmail ? savedEmail.toLowerCase().replace(/[^a-z0-9]/g, '_') : currentUserId;
+            if (userId) {
+              await setDoc(
+                doc(db, 'users', userId),
+                {
+                  locationMode: 'when_in_use',
+                  isRadarActive: false,
+                },
+                { merge: true }
+              ).catch(() => {});
+            }
+          }
+        })
+        .catch(() => {});
+    };
+  }, [currentUserId, syncUserLocationAndPresence]);
 
   useEffect(() => {
     if (!currentUserId) return;
@@ -957,16 +1188,18 @@ export default function RadarScreen() {
           players: [...currentPlayers, activeName]
         };
 
-        await syncJoinedMatchToLockWidget(currentUserId, {
-          matchId: gameData.id,
-          title: gameData.title || `${gameData.sport || 'Sport'} Match`,
-          sport: gameData.sport || 'Sport',
-          city: normalizeCity(gameData.city || autoCity),
-          timeLabel: gameData.time || 'Today',
-          playersCount: gameData.players.length,
-          maxPlayers: gameData.maxPlayers,
-          joinedCode: gameData.inviteCode,
-        });
+        if (Platform.OS === 'ios') {
+          await syncJoinedMatchToLockWidget(currentUserId, {
+            matchId: gameData.id,
+            title: gameData.title || `${gameData.sport || 'Sport'} Match`,
+            sport: gameData.sport || 'Sport',
+            city: normalizeCity(gameData.city || autoCity),
+            timeLabel: gameData.time || 'Today',
+            playersCount: gameData.players.length,
+            maxPlayers: gameData.maxPlayers,
+            joinedCode: gameData.inviteCode,
+          });
+        }
 
         await notifyGamePlayers(
           currentPlayers,
@@ -1742,16 +1975,18 @@ export default function RadarScreen() {
 
     try {
       await setDoc(doc(db, 'games', game.id), { players: arrayUnion(activeName) }, { merge: true });
-      await syncJoinedMatchToLockWidget(currentUserId, {
-        matchId: game.id,
-        title: game.title || `${game.sport || 'Sport'} Match`,
-        sport: game.sport || 'Sport',
-        city: normalizeCity(game.city || autoCity),
-        timeLabel: game.time || 'Today',
-        playersCount: playersList.length + 1,
-        maxPlayers: game.maxPlayers,
-        joinedCode: game.inviteCode,
-      });
+      if (Platform.OS === 'ios') {
+        await syncJoinedMatchToLockWidget(currentUserId, {
+          matchId: game.id,
+          title: game.title || `${game.sport || 'Sport'} Match`,
+          sport: game.sport || 'Sport',
+          city: normalizeCity(game.city || autoCity),
+          timeLabel: game.time || 'Today',
+          playersCount: playersList.length + 1,
+          maxPlayers: game.maxPlayers,
+          joinedCode: game.inviteCode,
+        });
+      }
       await notifyGamePlayers(
         playersList,
         'game_join',
@@ -1907,7 +2142,9 @@ export default function RadarScreen() {
       );
       if (updatedPlayers.length === 0) {
         await deleteDoc(doc(db, 'games', game.id));
-        await syncJoinedMatchToLockWidget(currentUserId, null);
+        if (Platform.OS === 'ios') {
+          await syncJoinedMatchToLockWidget(currentUserId, null);
+        }
         setSelectedGame(null);
         Alert.alert('Left Game', 'You left the game and it was removed.');
         return;
@@ -1923,7 +2160,9 @@ export default function RadarScreen() {
         creatorName: newCreatorName,
       }, { merge: true });
 
-      await syncJoinedMatchToLockWidget(currentUserId, null);
+      if (Platform.OS === 'ios') {
+        await syncJoinedMatchToLockWidget(currentUserId, null);
+      }
       setSelectedGame(null);
       Alert.alert('Left Game', 'You have left the game.');
     } catch (e) { console.error(e); }
@@ -1949,7 +2188,9 @@ export default function RadarScreen() {
               );
             }
             await deleteDoc(doc(db, 'games', gameId));
-            await syncJoinedMatchToLockWidget(currentUserId, null);
+            if (Platform.OS === 'ios') {
+              await syncJoinedMatchToLockWidget(currentUserId, null);
+            }
             setSelectedGame(null);
           } catch (e) { console.error('Error deleting game or notifying players:', e); }
         }
@@ -2039,15 +2280,32 @@ export default function RadarScreen() {
     return true;
   });
 
-  const nearbyMutualFriends = allUsersList.filter(u => {
-    if (u.uid === currentUserId) return false;
-    if (isBlockedBidirectional(u.uid, u.name || u.userName || u.displayName)) return false;
-    const isMutual = followingIds.includes(u.uid) && followersIds.includes(u.uid);
-    if (!isMutual) return false;
-    if (!userCoords || !u.latitude || !u.longitude) return false;
-    const dist = calculateDistance(userCoords.latitude, userCoords.longitude, u.latitude, u.longitude);
-    return dist <= 10;
-  });
+  const nearbyMutualFriends = useMemo(() => {
+    const STALE_WHEN_IN_USE_MS = 3 * 60 * 1000;
+
+    return allUsersList.filter(u => {
+      if (u.uid === currentUserId) return false;
+      if (isBlockedBidirectional(u.uid, u.name || u.userName || u.displayName)) return false;
+
+      const isMutual = followingIds.includes(u.uid) && followersIds.includes(u.uid);
+      if (!isMutual) return false;
+
+      if (!userCoords || typeof u.latitude !== 'number' || typeof u.longitude !== 'number') return false;
+
+      const friendMode = u.locationMode || 'when_in_use';
+      if (friendMode === 'always') {
+        if (u.isRadarActive === false) return false;
+      } else {
+        if (u.isRadarActive !== true) return false;
+        if (typeof u.locationUpdatedAt === 'number' && nowTimestamp - u.locationUpdatedAt > STALE_WHEN_IN_USE_MS) {
+          return false;
+        }
+      }
+
+      const dist = calculateDistance(userCoords.latitude, userCoords.longitude, u.latitude, u.longitude);
+      return dist <= 10;
+    });
+  }, [allUsersList, currentUserId, isBlockedBidirectional, followingIds, followersIds, userCoords, nowTimestamp]);
 
   const targetFollowersList = allUsersList.filter(u => targetProfileUser?.followers?.includes(u.uid));
   const targetFollowingList = allUsersList.filter(u => targetProfileUser?.following?.includes(u.uid));
@@ -2195,7 +2453,7 @@ export default function RadarScreen() {
           {userCoords && currentUser && (
             <Marker
               coordinate={userCoords}
-              title="You Are Here"
+              title={`You (${locationMode === 'always' ? 'Always' : 'In App'})`}
               onPress={() => openUserProfileById(currentUser.uid, currentUser.name || currentUser.userName || currentUser.displayName)}
             >
               <View style={styles.myLocationMarker}>

@@ -2,14 +2,14 @@
   "expo": {
     "name": "World Sports",
     "slug": "WorldSport",
-    "version": "1.0.9",
+    "version": "1.0.10",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
     "scheme": "worldsports",
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.naor823.WorldSports",
-      "buildNumber": "14",
+      "buildNumber": "15",
       "deploymentTarget": "16.4",
       "icon": "./assets/notification-icon.png",
       "entitlements": {
@@ -20,23 +20,52 @@
       "infoPlist": {
         "CFBundleDisplayName": "World Sports",
         "NSLocationWhenInUseUsageDescription": "This app uses GPS to detect your live location.",
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "This app uses your location in the background to show live proximity to nearby friends on the Radar.",
+        "NSLocationAlwaysUsageDescription": "This app uses your location in the background to show live proximity to nearby friends on the Radar.",
+        "UIBackgroundModes": [
+          "location"
+        ],
         "ITSAppUsesNonExemptEncryption": false
       }
     },
     "android": {
       "package": "com.naor823.WorldSport",
       "icon": "./assets/notification-icon.png",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/notification-icon.png",
+        "backgroundColor": "#030703"
+      },
       "versionCode": 16,
       "permissions": [
         "ACCESS_FINE_LOCATION",
-        "ACCESS_COARSE_LOCATION"
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_BACKGROUND_LOCATION",
+        "FOREGROUND_SERVICE",
+        "FOREGROUND_SERVICE_LOCATION"
+      ],
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "data": [
+            {
+              "scheme": "worldsports"
+            }
+          ],
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
+        }
       ]
     },
     "plugins": [
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Allow WorldSport to use your location to find nearby football matches."
+          "locationWhenInUsePermission": "Allow WorldSport to use your location to find nearby football matches.",
+          "locationAlwaysAndWhenInUsePermission": "Allow WorldSport to access your location in the background so nearby friends can see you on the Radar.",
+          "isIosBackgroundLocationEnabled": true
         }
       ],
       [
