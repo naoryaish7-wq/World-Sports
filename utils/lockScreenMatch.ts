@@ -17,6 +17,8 @@ export type LockScreenMatchPayload = {
 export const LOCK_SCREEN_MATCH_STORAGE_KEY = 'world_sports_active_lock_match';
 export const APP_GROUP_IDENTIFIER = 'group.com.naor823.WorldSports';
 export const LOCK_WIDGET_KIND = 'WorldSportsLockWidget';
+export const ANDROID_WIDGET_PREFS_NAME = 'WorldSportsLockWidgetPrefs';
+export const ANDROID_WIDGET_RECEIVER_ACTION = 'com.naor823.WorldSports.ACTION_UPDATE_LOCK_WIDGET';
 
 type LockWidgetBridgeNative = {
   setMatchPayload(
@@ -27,13 +29,22 @@ type LockWidgetBridgeNative = {
   ): Promise<boolean>;
 };
 
-const { LockWidgetBridge } = NativeModules as { LockWidgetBridge?: LockWidgetBridgeNative };
+type AndroidLockWidgetBridgeNative = {
+  setMatchPayload?(
+    payload: string | null,
+    key: string,
+    prefsName: string,
+    receiverAction: string
+  ): Promise<boolean> | void;
+  updateWidget?(payload: string | null): Promise<boolean> | void;
+};
 
-async function syncNativeLockWidget(serializedMatch: string | null) {
-  if (Platform.OS !== 'ios') {
-    return;
-  }
+const { LockWidgetBridge, AndroidLockWidgetBridge } = NativeModules as {
+  LockWidgetBridge?: LockWidgetBridgeNative;
+  AndroidLockWidgetBridge?: AndroidLockWidgetBridgeNative;
+};
 
+async function syncIosLockWidget(serializedMatch: string | null) {
   if (!LockWidgetBridge?.setMatchPayload) {
     console.warn(
       'LockWidgetBridge is not available in this build. Rebuild with EAS / native iOS target.'
@@ -47,6 +58,37 @@ async function syncNativeLockWidget(serializedMatch: string | null) {
     APP_GROUP_IDENTIFIER,
     LOCK_WIDGET_KIND
   );
+}
+
+async function syncAndroidLockWidget(serializedMatch: string | null) {
+  if (AndroidLockWidgetBridge?.setMatchPayload) {
+    await AndroidLockWidgetBridge.setMatchPayload(
+      serializedMatch,
+      LOCK_SCREEN_MATCH_STORAGE_KEY,
+      ANDROID_WIDGET_PREFS_NAME,
+      ANDROID_WIDGET_RECEIVER_ACTION
+    );
+    return;
+  }
+
+  if (AndroidLockWidgetBridge?.updateWidget) {
+    await AndroidLockWidgetBridge.updateWidget(serializedMatch);
+    return;
+  }
+
+  // הנתונים כבר נשמרו ב-AsyncStorage וב-Firestore לשימוש הווידג'ט / מסך הנעילה באנדרואיד
+  console.log('AndroidLockWidgetBridge not yet attached; synced via AsyncStorage & Firestore.');
+}
+
+async function syncNativeLockWidget(serializedMatch: string | null) {
+  if (Platform.OS === 'ios') {
+    await syncIosLockWidget(serializedMatch);
+    return;
+  }
+
+  if (Platform.OS === 'android') {
+    await syncAndroidLockWidget(serializedMatch);
+  }
 }
 
 export async function syncJoinedMatchToLockWidget(

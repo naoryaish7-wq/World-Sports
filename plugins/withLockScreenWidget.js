@@ -210,6 +210,20 @@ function getSourcesBuildPhaseForTarget(xcodeProject, targetUuid) {
   return null;
 }
 
+function ensureFrameworksForTarget(xcodeProject, targetUuid) {
+  if (!targetUuid) return;
+  const frameworks = ['WidgetKit.framework', 'SwiftUI.framework'];
+  frameworks.forEach((fwName) => {
+    try {
+      xcodeProject.addFramework(fwName, {
+        target: targetUuid,
+        link: true,
+        customFramework: false,
+      });
+    } catch (_) {}
+  });
+}
+
 function ensureSourceInTarget(xcodeProject, fullRelPathFromIos, targetUuid, groupUuid) {
   if (!targetUuid) return;
   const sourcesInfo = getSourcesBuildPhaseForTarget(xcodeProject, targetUuid);
@@ -235,25 +249,15 @@ function ensureSourceInTarget(xcodeProject, fullRelPathFromIos, targetUuid, grou
     groupUuid
   );
 
-  // Normalize fileRef path so Xcode resolves ios/<fullRelPathFromIos> without duplicating group folder
-  if (addedFile && addedFile.fileRef && fileRefs[addedFile.fileRef]) {
-    fileRefs[addedFile.fileRef].path = `"${fullRelPathFromIos}"`;
-  }
-
-  const nowLinked = (sourcesInfo.phase.files || []).some((entry) => {
-    const bf = buildFiles[entry.value];
-    if (!bf || !bf.fileRef) return false;
-    const fr = fileRefs[bf.fileRef];
-    const refPath = String(fr?.path || '').replace(/^"|"$/g, '');
-    return refPath.endsWith(fileName);
-  });
-
-  if (!nowLinked && addedFile && addedFile.uuid) {
+  if (addedFile && addedFile.uuid) {
     sourcesInfo.phase.files = sourcesInfo.phase.files || [];
-    sourcesInfo.phase.files.push({
-      value: addedFile.uuid,
-      comment: `${fileName} in Sources`,
-    });
+    const existsInPhase = sourcesInfo.phase.files.some((f) => f.value === addedFile.uuid);
+    if (!existsInPhase) {
+      sourcesInfo.phase.files.push({
+        value: addedFile.uuid,
+        comment: `${fileName} in Sources`,
+      });
+    }
   }
 }
 
@@ -432,6 +436,8 @@ function withWidgetXcodeConfiguration(config) {
         widgetTarget.uuid,
         widgetGroup?.uuid || mainGroupKey
       );
+
+      ensureFrameworksForTarget(xcodeProject, widgetTarget.uuid);
 
       const verifySources = getSourcesBuildPhaseForTarget(xcodeProject, widgetTarget.uuid);
       if (!verifySources || !verifySources.phase.files || verifySources.phase.files.length === 0) {
