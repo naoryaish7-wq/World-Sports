@@ -30,9 +30,9 @@
     },
     "android": {
       "package": "com.naor823.WorldSport",
-      "icon": "./assets/notification-icon.png",
+      "icon": "./assets/icon.png",
       "adaptiveIcon": {
-        "foregroundImage": "./assets/notification-icon.png",
+        "foregroundImage": "./assets/icon.png",
         "backgroundColor": "#030703"
       },
       "versionCode": 16,

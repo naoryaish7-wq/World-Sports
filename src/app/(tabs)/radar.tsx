@@ -31,6 +31,7 @@ if (TaskManager && !TaskManager.isTaskDefined(BACKGROUND_LOCATION_TASK)) {
       if (!savedEmail) return;
 
       const userId = savedEmail.toLowerCase().replace(/[^a-z0-9]/g, '_');
+      const now = Date.now();
       await setDoc(
         doc(db, 'users', userId),
         {
@@ -38,7 +39,9 @@ if (TaskManager && !TaskManager.isTaskDefined(BACKGROUND_LOCATION_TASK)) {
           longitude: latest.coords.longitude,
           locationMode: 'always',
           isRadarActive: true,
-          locationUpdatedAt: Date.now(),
+          isOnline: true,
+          lastSeenAt: now,
+          locationUpdatedAt: now,
         },
         { merge: true }
       );
@@ -49,6 +52,25 @@ if (TaskManager && !TaskManager.isTaskDefined(BACKGROUND_LOCATION_TASK)) {
 }
 
 const { width } = Dimensions.get('window');
+
+const DARK_MAP_STYLE = [
+  { elementType: 'geometry', stylers: [{ color: '#111317' }] },
+  { elementType: 'labels.text.stroke', stylers: [{ color: '#111317' }] },
+  { elementType: 'labels.text.fill', stylers: [{ color: '#8E95A2' }] },
+  { featureType: 'administrative', elementType: 'geometry.stroke', stylers: [{ color: '#262B35' }] },
+  { featureType: 'poi', elementType: 'geometry', stylers: [{ color: '#171B21' }] },
+  { featureType: 'poi', elementType: 'labels.text.fill', stylers: [{ color: '#6E7685' }] },
+  { featureType: 'poi.park', elementType: 'geometry', stylers: [{ color: '#13221A' }] },
+  { featureType: 'poi.park', elementType: 'labels.text.fill', stylers: [{ color: '#4ADE80' }] },
+  { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#1E232C' }] },
+  { featureType: 'road', elementType: 'geometry.stroke', stylers: [{ color: '#14181F' }] },
+  { featureType: 'road.highway', elementType: 'geometry', stylers: [{ color: '#2B3240' }] },
+  { featureType: 'road.highway', elementType: 'geometry.stroke', stylers: [{ color: '#EAB308' }, { weight: 0.35 }] },
+  { featureType: 'road.highway', elementType: 'labels.text.fill', stylers: [{ color: '#FACC15' }] },
+  { featureType: 'transit', elementType: 'geometry', stylers: [{ color: '#181C24' }] },
+  { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#0B1320' }] },
+  { featureType: 'water', elementType: 'labels.text.fill', stylers: [{ color: '#38BDF8' }] },
+];
 
 const getRadarTheme = (isLight: boolean) => ({
   isLight,
@@ -66,7 +88,7 @@ const getRadarTheme = (isLight: boolean) => ({
   accentText: '#09090B',
   overlay: isLight ? 'rgba(9,9,11,0.45)' : 'rgba(9,9,11,0.85)',
   menuOverlay: isLight ? 'rgba(9,9,11,0.35)' : 'rgba(9,9,11,0.75)',
-  pillBg: isLight ? 'rgba(255,255,255,0.92)' : 'rgba(9,9,11,0.85)',
+  pillBg: isLight ? 'rgba(255,255,255,0.95)' : 'rgba(14,14,18,0.92)',
 });
 
 type ChatMessage = {
@@ -96,6 +118,8 @@ type UserProfile = {
   longitude?: number;
   locationMode?: 'when_in_use' | 'always';
   isRadarActive?: boolean;
+  isOnline?: boolean;
+  lastSeenAt?: number;
   locationUpdatedAt?: number;
   followers?: string[];
   following?: string[];
@@ -132,6 +156,11 @@ type PostItem = {
   avatarUrl?: string;
   likesList?: string[];
   comments?: Comment[];
+  reports?: Array<{
+    reportedBy: string;
+    reason: string;
+    createdAt?: any;
+  }>;
   createdAt?: any;
 };
 
@@ -245,6 +274,15 @@ const normalizeCity = (rawCity?: string): string => {
     .join(' ');
 };
 
+const formatUserLocationAndAge = (user?: UserProfile | null, fallbackCity: string = 'Current Location') => {
+  const cityText = normalizeCity(user?.city) !== 'Current Location' ? normalizeCity(user?.city) : fallbackCity;
+  const countryText = normalizeCity(user?.country) !== 'Current Location'
+    ? normalizeCity(user?.country)
+    : ((user?.country || '').trim() || 'Israel');
+  const ageText = user?.age ? `Age: ${user.age}` : 'Age: N/A';
+  return `📍 ${cityText}, ${countryText} | ${ageText}`;
+};
+
 const generateInviteCode = () => {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let code = '';
@@ -258,31 +296,31 @@ const getSportIconAndColor = (sportName: string, isLight: boolean = false) => {
   const sport = (sportName || '').toLowerCase().trim();
 
   if (sport.includes('football') || sport.includes('כדורגל') || sport.includes('soccer')) {
-    return { icon: 'football', color: '#22C55E', bg: isLight ? '#DCFCE7' : '#143825', border: '#22C55E' };
+    return { icon: 'football', color: '#22C55E', bg: isLight ? '#DCFCE7' : '#122E1F', border: '#22C55E' };
   }
   if (sport.includes('basketball') || sport.includes('כדורסל')) {
-    return { icon: 'basketball', color: '#F97316', bg: isLight ? '#FFEDD5' : '#3D2012', border: '#F97316' };
+    return { icon: 'basketball', color: '#F97316', bg: isLight ? '#FFEDD5' : '#361C10', border: '#F97316' };
   }
   if (sport.includes('tennis') || sport.includes('טניס')) {
-    return { icon: 'tennisball', color: '#EAB308', bg: isLight ? '#FEF9C3' : '#332E0F', border: '#EAB308' };
+    return { icon: 'tennisball', color: '#EAB308', bg: isLight ? '#FEF9C3' : '#2E280D', border: '#EAB308' };
   }
   if (sport.includes('running') || sport.includes('ריצה')) {
-    return { icon: 'fitness', color: '#3B82F6', bg: isLight ? '#DBEAFE' : '#10223D', border: '#3B82F6' };
+    return { icon: 'fitness', color: '#3B82F6', bg: isLight ? '#DBEAFE' : '#0E1F38', border: '#3B82F6' };
   }
   if (sport.includes('gym') || sport.includes('fitness') || sport.includes('כושר') || sport.includes('workout')) {
-    return { icon: 'barbell', color: '#EF4444', bg: isLight ? '#FEE2E2' : '#3D1518', border: '#EF4444' };
+    return { icon: 'barbell', color: '#EF4444', bg: isLight ? '#FEE2E2' : '#361316', border: '#EF4444' };
   }
   if (sport.includes('padel') || sport.includes('פדל')) {
-    return { icon: 'planet', color: '#A855F7', bg: isLight ? '#F3E8FF' : '#2C153D', border: '#A855F7' };
+    return { icon: 'planet', color: '#A855F7', bg: isLight ? '#F3E8FF' : '#261336', border: '#A855F7' };
   }
   if (sport.includes('cycling') || sport.includes('אופניים')) {
-    return { icon: 'bicycle', color: '#06B6D4', bg: isLight ? '#CFFAFE' : '#0F3138', border: '#06B6D4' };
+    return { icon: 'bicycle', color: '#06B6D4', bg: isLight ? '#CFFAFE' : '#0D2C33', border: '#06B6D4' };
   }
   if (sport.includes('swimming') || sport.includes('שחייה')) {
-    return { icon: 'water', color: '#0EA5E9', bg: isLight ? '#E0F2FE' : '#102B3D', border: '#0EA5E9' };
+    return { icon: 'water', color: '#0EA5E9', bg: isLight ? '#E0F2FE' : '#0E2636', border: '#0EA5E9' };
   }
 
-  return { icon: 'trophy', color: '#EAB308', bg: isLight ? '#FEF9C3' : '#332E0F', border: '#EAB308' };
+  return { icon: 'trophy', color: '#EAB308', bg: isLight ? '#FEF9C3' : '#2E280D', border: '#EAB308' };
 };
 
 const supportsTournamentDraw = (sportName: string) => {
@@ -458,6 +496,18 @@ const getRemainingTime = (timestamp: any) => {
   }
 };
 
+const isUserTrulyOnline = (user?: UserProfile | null, nowTs: number = Date.now()) => {
+  if (!user) return false;
+  if (user.isOnline === false) return false;
+  if (typeof user.lastSeenAt === 'number') {
+    return nowTs - user.lastSeenAt <= 2 * 60 * 1000;
+  }
+  if (typeof user.locationUpdatedAt === 'number') {
+    return nowTs - user.locationUpdatedAt <= 3 * 60 * 1000;
+  }
+  return Boolean(user.isOnline || user.isRadarActive);
+};
+
 export default function RadarScreen() {
   const [isLightMode, setIsLightMode] = useState(false);
   const theme = useMemo(() => getRadarTheme(isLightMode), [isLightMode]);
@@ -520,12 +570,16 @@ export default function RadarScreen() {
 
   const [selectedUserModalId, setSelectedUserModalId] = useState<string | null>(null);
   const [targetProfileUser, setTargetProfileUser] = useState<UserProfile | null>(null);
+  const [targetLiveCity, setTargetLiveCity] = useState<string | null>(null);
   const [targetUserPosts, setTargetUserPosts] = useState<PostItem[]>([]);
   const [targetActiveModalList, setTargetActiveModalList] = useState<'followers' | 'following' | null>(null);
 
   const [selectedPostModal, setSelectedPostModal] = useState<PostItem | null>(null);
   const [commentsModalPost, setCommentsModalPost] = useState<PostItem | null>(null);
   const [modalCommentInput, setModalCommentInput] = useState('');
+  const [reportModalPost, setReportModalPost] = useState<PostItem | null>(null);
+  const [reportReason, setReportReason] = useState('');
+  const [submittingReport, setSubmittingReport] = useState(false);
 
   const [zoomedAvatarUri, setZoomedAvatarUri] = useState<string | null>(null);
   const [teamAverageAge, setTeamAverageAge] = useState<number | string>('Calculating...');
@@ -539,15 +593,27 @@ export default function RadarScreen() {
 
   const studioGame = gamesList.find(g => g.id === studioGameId) || selectedGame || null;
 
+  const calculateDistance = useCallback((lat1: number, lon1: number, lat2: number, lon2: number) => {
+    if (!lat1 || !lon1 || !lat2 || !lon2) return 0;
+    const R = 6371;
+    const dLat = (lat2 - lat1) * (Math.PI / 180);
+    const dLon = (lon2 - lon1) * (Math.PI / 180);
+    const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(lat1 * (Math.PI / 180)) * Math.cos(lat2 * (Math.PI / 180)) *
+      Math.sin(dLon / 2) * Math.sin(dLon / 2);
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    return Number((R * c).toFixed(1));
+  }, []);
+
   const handleCenterOnUser = () => {
     if (!userCoords || !mapRef.current) return;
     mapRef.current.animateCamera(
       {
         center: userCoords,
-        pitch: is3DMode ? 45 : 0,
+        pitch: is3DMode ? 48 : 0,
         heading: 0,
-        altitude: 1800,
-        zoom: 15,
+        altitude: 1600,
+        zoom: 15.2,
       },
       { duration: 600 }
     );
@@ -560,7 +626,7 @@ export default function RadarScreen() {
     mapRef.current.animateCamera(
       {
         center: userCoords || { latitude: mapRegion.latitude, longitude: mapRegion.longitude },
-        pitch: next3D ? 45 : 0,
+        pitch: next3D ? 48 : 0,
       },
       { duration: 500 }
     );
@@ -605,13 +671,16 @@ export default function RadarScreen() {
   useEffect(() => {
     const clockInterval = setInterval(() => {
       setNowTimestamp(Date.now());
-    }, 30000);
+    }, 15000);
     return () => clearInterval(clockInterval);
   }, []);
 
   useEffect(() => {
     return () => {
-      if (timeoutRef.current) clearTimeout(timeoutRef.current);
+      if (timeoutRef.current) {
+        clearTimeout(timeoutRef.current);
+        timeoutRef.current = null;
+      }
     };
   }, []);
 
@@ -682,6 +751,7 @@ export default function RadarScreen() {
     try {
       const savedEmail = await AsyncStorage.getItem('@saved_user_email');
       const userId = savedEmail ? savedEmail.toLowerCase().replace(/[^a-z0-9]/g, '_') : currentUserId;
+      const now = Date.now();
 
       const fgPerm = await Location.getForegroundPermissionsAsync();
       let fgStatus = fgPerm.status;
@@ -698,6 +768,8 @@ export default function RadarScreen() {
             {
               locationMode: 'when_in_use',
               isRadarActive: false,
+              isOnline: isForegroundActive,
+              lastSeenAt: now,
             },
             { merge: true }
           );
@@ -714,8 +786,8 @@ export default function RadarScreen() {
         if (resolvedMode === 'always' && !hasStartedBg) {
           await Location.startLocationUpdatesAsync(BACKGROUND_LOCATION_TASK, {
             accuracy: Location.Accuracy.Balanced,
-            timeInterval: 30000,
-            distanceInterval: 50,
+            timeInterval: 20000,
+            distanceInterval: 25,
             showsBackgroundLocationIndicator: false,
             foregroundService: {
               notificationTitle: 'World Sports Radar',
@@ -727,6 +799,14 @@ export default function RadarScreen() {
         }
       }
 
+      const lastKnown = await Location.getLastKnownPositionAsync().catch(() => null);
+      if (lastKnown?.coords) {
+        setUserCoords(prev => prev || {
+          latitude: lastKnown.coords.latitude,
+          longitude: lastKnown.coords.longitude,
+        });
+      }
+
       if (!isForegroundActive && resolvedMode === 'when_in_use') {
         if (userId) {
           await setDoc(
@@ -734,6 +814,8 @@ export default function RadarScreen() {
             {
               locationMode: 'when_in_use',
               isRadarActive: false,
+              isOnline: false,
+              lastSeenAt: now,
             },
             { merge: true }
           );
@@ -750,6 +832,7 @@ export default function RadarScreen() {
       };
       setUserCoords(coords);
 
+      let cityFound = autoCity;
       if (isForegroundActive) {
         setMapRegion(prev => ({
           ...prev,
@@ -759,7 +842,7 @@ export default function RadarScreen() {
 
         const reverseGeocode = await Location.reverseGeocodeAsync(coords);
         if (reverseGeocode.length > 0) {
-          const cityFound = normalizeCity(reverseGeocode[0].city || reverseGeocode[0].subregion || 'Current Location');
+          cityFound = normalizeCity(reverseGeocode[0].city || reverseGeocode[0].subregion || 'Current Location');
           setAutoCity(cityFound);
         }
       }
@@ -770,9 +853,12 @@ export default function RadarScreen() {
           {
             latitude: coords.latitude,
             longitude: coords.longitude,
+            ...(cityFound && cityFound !== 'Current Location' ? { city: cityFound } : {}),
             locationMode: resolvedMode,
             isRadarActive: true,
-            locationUpdatedAt: Date.now(),
+            isOnline: true,
+            lastSeenAt: now,
+            locationUpdatedAt: now,
           },
           { merge: true }
         );
@@ -780,7 +866,7 @@ export default function RadarScreen() {
     } catch (error) {
       console.error('Error syncing location/presence:', error);
     }
-  }, [currentUserId]);
+  }, [currentUserId, autoCity]);
 
   useEffect(() => {
     let locationSubscription: Location.LocationSubscription | null = null;
@@ -799,8 +885,8 @@ export default function RadarScreen() {
       locationSubscription = await Location.watchPositionAsync(
         {
           accuracy: Location.Accuracy.Balanced,
-          timeInterval: 15000,
-          distanceInterval: 25,
+          timeInterval: 10000,
+          distanceInterval: 15,
         },
         async (loc) => {
           if (!isMounted) return;
@@ -813,6 +899,7 @@ export default function RadarScreen() {
           const savedEmail = await AsyncStorage.getItem('@saved_user_email');
           const userId = savedEmail ? savedEmail.toLowerCase().replace(/[^a-z0-9]/g, '_') : currentUserId;
           if (userId) {
+            const now = Date.now();
             await setDoc(
               doc(db, 'users', userId),
               {
@@ -820,7 +907,9 @@ export default function RadarScreen() {
                 longitude: coords.longitude,
                 locationMode: resolvedMode,
                 isRadarActive: true,
-                locationUpdatedAt: Date.now(),
+                isOnline: true,
+                lastSeenAt: now,
+                locationUpdatedAt: now,
               },
               { merge: true }
             ).catch(() => {});
@@ -831,7 +920,23 @@ export default function RadarScreen() {
 
     startForegroundTracking();
 
+    const heartbeatInterval = setInterval(async () => {
+      if (!isMounted || !currentUserId) return;
+      if (AppState.currentState === 'active') {
+        await setDoc(
+          doc(db, 'users', currentUserId),
+          {
+            isOnline: true,
+            isRadarActive: true,
+            lastSeenAt: Date.now(),
+          },
+          { merge: true }
+        ).catch(() => {});
+      }
+    }, 30000);
+
     const handleAppStateChange = async (nextAppState: AppStateStatus) => {
+      const now = Date.now();
       if (nextAppState === 'active') {
         await syncUserLocationAndPresence(true);
       } else if (nextAppState === 'background' || nextAppState === 'inactive') {
@@ -851,6 +956,8 @@ export default function RadarScreen() {
               {
                 locationMode: 'when_in_use',
                 isRadarActive: false,
+                isOnline: false,
+                lastSeenAt: now,
               },
               { merge: true }
             ).catch(() => {});
@@ -865,6 +972,7 @@ export default function RadarScreen() {
 
     return () => {
       isMounted = false;
+      clearInterval(heartbeatInterval);
       appStateSub.remove();
       if (locationSubscription) {
         locationSubscription.remove();
@@ -880,6 +988,8 @@ export default function RadarScreen() {
                 {
                   locationMode: 'when_in_use',
                   isRadarActive: false,
+                  isOnline: false,
+                  lastSeenAt: Date.now(),
                 },
                 { merge: true }
               ).catch(() => {});
@@ -897,6 +1007,10 @@ export default function RadarScreen() {
       if (userSnap.exists()) {
         const data = userSnap.data() as UserProfile;
         setCurrentUser({ ...data, uid: userSnap.id });
+
+        if (typeof data.latitude === 'number' && typeof data.longitude === 'number') {
+          setUserCoords(prev => prev || { latitude: data.latitude!, longitude: data.longitude! });
+        }
 
         if (data.themeMode === 'light' || data.themeMode === 'dark') {
           setIsLightMode(data.themeMode === 'light');
@@ -932,6 +1046,7 @@ export default function RadarScreen() {
         ...(docSnap.data() as Omit<UserProfile, 'uid'>)
       }));
       setAllUsersList(users);
+      setNowTimestamp(Date.now());
     });
     return () => unsubscribe();
   }, []);
@@ -939,6 +1054,7 @@ export default function RadarScreen() {
   useEffect(() => {
     if (!selectedUserModalId) {
       setTargetProfileUser(null);
+      setTargetLiveCity(null);
       setTargetUserPosts([]);
       setTargetActiveModalList(null);
       return;
@@ -954,6 +1070,45 @@ export default function RadarScreen() {
 
     return () => unsubscribe();
   }, [selectedUserModalId]);
+
+  useEffect(() => {
+    let isCancelled = false;
+    const resolveTargetCityFromCoords = async () => {
+      if (!targetProfileUser) {
+        setTargetLiveCity(null);
+        return;
+      }
+
+      if (typeof targetProfileUser.latitude === 'number' && typeof targetProfileUser.longitude === 'number') {
+        try {
+          const geo = await Location.reverseGeocodeAsync({
+            latitude: targetProfileUser.latitude,
+            longitude: targetProfileUser.longitude,
+          });
+          if (!isCancelled && geo.length > 0) {
+            const rawLoc = geo[0].city || geo[0].subregion || geo[0].region || '';
+            const normalized = normalizeCity(rawLoc);
+            if (normalized && normalized !== 'Current Location') {
+              setTargetLiveCity(normalized);
+              return;
+            }
+          }
+        } catch (err) {
+          console.error('Error reverse geocoding target user city:', err);
+        }
+      }
+
+      if (!isCancelled) {
+        const fallbackCity = normalizeCity(targetProfileUser.city);
+        setTargetLiveCity(fallbackCity !== 'Current Location' ? fallbackCity : autoCity);
+      }
+    };
+
+    resolveTargetCityFromCoords();
+    return () => {
+      isCancelled = true;
+    };
+  }, [targetProfileUser, autoCity]);
 
   useEffect(() => {
     const unsubscribe = onSnapshot(
@@ -1124,18 +1279,6 @@ export default function RadarScreen() {
     }
   };
 
-  const calculateDistance = (lat1: number, lon1: number, lat2: number, lon2: number) => {
-    if (!lat1 || !lon1 || !lat2 || !lon2) return 0;
-    const R = 6371;
-    const dLat = (lat2 - lat1) * (Math.PI / 180);
-    const dLon = (lon2 - lon1) * (Math.PI / 180);
-    const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-      Math.cos(lat1 * (Math.PI / 180)) * Math.cos(lat2 * (Math.PI / 180)) *
-      Math.sin(dLon / 2) * Math.sin(dLon / 2);
-    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-    return Number((R * c).toFixed(1));
-  };
-
   const handleMapPressForCreating = (e: MapPressEvent) => {
     if (isPickingLocation) {
       const coords = e.nativeEvent.coordinate;
@@ -1230,7 +1373,7 @@ export default function RadarScreen() {
     }
   };
 
-  const openUserProfileById = (userId?: string, playerName?: string) => {
+  const openUserProfileById = useCallback((userId?: string, playerName?: string) => {
     const cleanPlayerName = (playerName || '').trim().toLowerCase();
     const myCurrentName = (userName || '').trim().toLowerCase();
 
@@ -1241,34 +1384,35 @@ export default function RadarScreen() {
       return;
     }
 
+    if (timeoutRef.current) {
+      clearTimeout(timeoutRef.current);
+      timeoutRef.current = null;
+    }
+
     setSelectedGame(null);
     setStudioGameId(null);
     setDrawStudioModalVisible(false);
     setSelectedPostModal(null);
     setCommentsModalPost(null);
+    setReportModalPost(null);
     setTargetActiveModalList(null);
-    setSelectedUserModalId(null);
 
-    if (timeoutRef.current) clearTimeout(timeoutRef.current);
-    timeoutRef.current = setTimeout(() => {
-      let found: UserProfile | undefined = undefined;
-      if (userId) {
-        found = allUsersList.find(u => u.uid === userId);
-      }
-      if (!found && playerName) {
-        found = allUsersList.find(u => {
-          const uN = (u.name || u.userName || u.displayName || '').trim().toLowerCase();
-          return uN === cleanPlayerName;
-        });
-      }
+    let found: UserProfile | undefined = undefined;
+    if (userId) {
+      found = allUsersList.find(u => u.uid === userId);
+    }
+    if (!found && playerName) {
+      found = allUsersList.find(u => {
+        const uN = (u.name || u.userName || u.displayName || '').trim().toLowerCase();
+        return uN === cleanPlayerName;
+      });
+    }
 
-      if (found) {
-        setSelectedUserModalId(found.uid);
-      } else if (userId) {
-        setSelectedUserModalId(userId);
-      }
-    }, 60);
-  };
+    const nextTargetId = found?.uid || userId || null;
+    if (nextTargetId) {
+      setSelectedUserModalId(nextTargetId);
+    }
+  }, [allUsersList, currentUserId, userName]);
 
   const handleToggleFollowTarget = async () => {
     if (!targetProfileUser || !currentUserId) return;
@@ -1421,7 +1565,7 @@ export default function RadarScreen() {
 
   const toggleLike = async (postId: string) => {
     if (!currentUserId) return;
-    const post = allPosts.find(p => p.id === postId) || selectedPostModal;
+    const post = allPosts.find(p => p.id === postId) || selectedPostModal || commentsModalPost;
     if (!post) return;
     if (isBlockedBidirectional(post.userId, post.userName || post.authorName)) return;
 
@@ -1481,6 +1625,60 @@ export default function RadarScreen() {
       }
     } catch (e) {
       console.error('Error adding comment:', e);
+    }
+  };
+
+  const submitPostReportToFirestore = useCallback(async (targetPost: PostItem, finalReason: string) => {
+    const postRef = doc(db, 'posts', targetPost.id);
+    const reportEntry = {
+      reportedBy: currentUserId || userName || 'anonymous',
+      reporterName: userName || 'Player',
+      reason: finalReason,
+      createdAt: new Date().toISOString(),
+    };
+
+    await updateDoc(postRef, {
+      reports: arrayUnion(reportEntry),
+    }).catch(() => {});
+
+    await addDoc(collection(db, 'reports'), {
+      targetType: 'post',
+      postId: targetPost.id,
+      postOwnerId: targetPost.userId || '',
+      postOwnerName: targetPost.userName || targetPost.authorName || '',
+      postCaption: targetPost.caption || targetPost.text || '',
+      reportedByUid: currentUserId || '',
+      reportedByName: userName || 'Player',
+      reason: finalReason,
+      sourceScreen: 'RadarFeed',
+      createdAt: serverTimestamp(),
+    });
+  }, [currentUserId, userName]);
+
+  const handleReportPostPress = useCallback((post: PostItem) => {
+    setReportReason('');
+    setReportModalPost(post);
+  }, []);
+
+  const handleSubmitPostReport = async (reasonOverride?: string) => {
+    if (!reportModalPost) return;
+    const finalReason = (reasonOverride ?? reportReason).trim();
+    if (!finalReason) {
+      Alert.alert('Missing Reason', 'Please select or enter a reason for reporting this post.');
+      return;
+    }
+
+    setSubmittingReport(true);
+    try {
+      await submitPostReportToFirestore(reportModalPost, finalReason);
+      setReportReason('');
+      setReportModalPost(null);
+      Alert.alert('Report Submitted 🚨', 'Thank you. Your report has been received for review.');
+    } catch (e) {
+      console.error('Error submitting post report:', e);
+      Alert.alert('Error', 'Could not submit report. Please try again.');
+    } finally {
+      setSubmittingReport(false);
     }
   };
 
@@ -2280,32 +2478,35 @@ export default function RadarScreen() {
     return true;
   });
 
-  const nearbyMutualFriends = useMemo(() => {
-    const STALE_WHEN_IN_USE_MS = 3 * 60 * 1000;
-
+  const mutualFriendsList = useMemo(() => {
     return allUsersList.filter(u => {
-      if (u.uid === currentUserId) return false;
+      if (!u.uid || u.uid === currentUserId) return false;
       if (isBlockedBidirectional(u.uid, u.name || u.userName || u.displayName)) return false;
 
       const isMutual = followingIds.includes(u.uid) && followersIds.includes(u.uid);
       if (!isMutual) return false;
 
-      if (!userCoords || typeof u.latitude !== 'number' || typeof u.longitude !== 'number') return false;
+      if (typeof u.latitude !== 'number' || typeof u.longitude !== 'number') return false;
 
       const friendMode = u.locationMode || 'when_in_use';
+      const onlineNow = isUserTrulyOnline(u, nowTimestamp);
+
       if (friendMode === 'always') {
-        if (u.isRadarActive === false) return false;
-      } else {
-        if (u.isRadarActive !== true) return false;
-        if (typeof u.locationUpdatedAt === 'number' && nowTimestamp - u.locationUpdatedAt > STALE_WHEN_IN_USE_MS) {
-          return false;
-        }
+        return u.isRadarActive !== false;
       }
 
-      const dist = calculateDistance(userCoords.latitude, userCoords.longitude, u.latitude, u.longitude);
-      return dist <= 10;
+      return onlineNow || u.isRadarActive === true;
     });
-  }, [allUsersList, currentUserId, isBlockedBidirectional, followingIds, followersIds, userCoords, nowTimestamp]);
+  }, [allUsersList, currentUserId, isBlockedBidirectional, followingIds, followersIds, nowTimestamp]);
+
+  const nearbyMutualFriends = useMemo(() => {
+    if (!userCoords) return mutualFriendsList;
+    const withinRadius = mutualFriendsList.filter(u => {
+      const dist = calculateDistance(userCoords.latitude, userCoords.longitude, u.latitude!, u.longitude!);
+      return dist <= 50;
+    });
+    return withinRadius.length > 0 ? withinRadius : mutualFriendsList;
+  }, [mutualFriendsList, userCoords, calculateDistance]);
 
   const targetFollowersList = allUsersList.filter(u => targetProfileUser?.followers?.includes(u.uid));
   const targetFollowingList = allUsersList.filter(u => targetProfileUser?.following?.includes(u.uid));
@@ -2326,12 +2527,14 @@ export default function RadarScreen() {
   const activeCustomSports = selectedSportFilters.filter(s => s !== 'All');
   const currentFilterSportStyle = activeCustomSports.length === 1
     ? getSportIconAndColor(activeCustomSports[0], isLightMode)
-    : { icon: 'options-outline', color: '#EAB308', bg: isLightMode ? '#FEF9C3' : '#332E0F', border: '#EAB308' };
+    : { icon: 'options-outline', color: '#EAB308', bg: isLightMode ? '#FEF9C3' : '#2E280D', border: '#EAB308' };
   const filterButtonLabel = isAllSelected || activeCustomSports.length === 0
     ? 'Filter'
     : activeCustomSports.length === 1
       ? activeCustomSports[0]
       : `${activeCustomSports[0]} +${activeCustomSports.length - 1}`;
+
+  const displayedProfileCity = targetLiveCity || normalizeCity(targetProfileUser?.city) || autoCity;
 
   return (
     <View style={styles.container}>
@@ -2431,6 +2634,7 @@ export default function RadarScreen() {
           style={styles.map}
           region={mapRegion}
           mapType={mapType}
+          customMapStyle={!isLightMode && mapType === 'standard' ? DARK_MAP_STYLE : []}
           userInterfaceStyle={isLightMode ? 'light' : 'dark'}
           showsBuildings={true}
           showsCompass={false}
@@ -2452,11 +2656,16 @@ export default function RadarScreen() {
 
           {userCoords && currentUser && (
             <Marker
+              key={`self-marker-${userCoords.latitude.toFixed(5)}-${userCoords.longitude.toFixed(5)}`}
               coordinate={userCoords}
+              tracksViewChanges={true}
               title={`You (${locationMode === 'always' ? 'Always' : 'In App'})`}
-              onPress={() => openUserProfileById(currentUser.uid, currentUser.name || currentUser.userName || currentUser.displayName)}
             >
-              <View style={styles.myLocationMarker}>
+              <View style={styles.myLocationMarker} pointerEvents="none">
+                <View style={styles.liveBadgeTop}>
+                  <View style={styles.liveDotYellow} />
+                  <Text style={styles.liveBadgeText}>YOU</Text>
+                </View>
                 <View style={styles.myLocationPulseRing}>
                   <View style={styles.myLocationAvatarBox}>
                     {userAvatar ? (
@@ -2476,14 +2685,31 @@ export default function RadarScreen() {
 
           {nearbyMutualFriends.map((friend) => {
             const friendName = friend.name || friend.userName || friend.displayName || 'Friend';
+            const friendOnline = isUserTrulyOnline(friend, nowTimestamp);
+            const friendDist = userCoords
+              ? calculateDistance(userCoords.latitude, userCoords.longitude, friend.latitude!, friend.longitude!)
+              : null;
+
             return (
               <Marker
-                key={`friend-${friend.uid}`}
+                key={`friend-${friend.uid}-${friend.latitude?.toFixed(5)}-${friend.longitude?.toFixed(5)}-${friendOnline ? 'on' : 'off'}`}
                 coordinate={{ latitude: friend.latitude!, longitude: friend.longitude! }}
+                tracksViewChanges={true}
                 onPress={() => openUserProfileById(friend.uid, friendName)}
               >
-                <View style={styles.friendMarkerContainer}>
-                  <View style={styles.friendAvatarBox}>
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                  onPress={() => openUserProfileById(friend.uid, friendName)}
+                  style={styles.friendMarkerContainer}
+                >
+                  <View style={[styles.liveBadgeTop, friendOnline ? styles.liveBadgeOnline : styles.liveBadgeIdle]}>
+                    <View style={[styles.liveDot, { backgroundColor: friendOnline ? '#22C55E' : '#94A3B8' }]} />
+                    <Text style={styles.liveBadgeText}>
+                      {friendOnline ? 'LIVE' : 'NEARBY'}{friendDist !== null ? ` • ${friendDist}km` : ''}
+                    </Text>
+                  </View>
+                  <View style={[styles.friendAvatarBox, friendOnline && { borderColor: '#22C55E' }]}>
                     {friend.avatar ? (
                       <Image source={{ uri: friend.avatar }} style={{ width: '100%', height: '100%' }} />
                     ) : (
@@ -2494,7 +2720,7 @@ export default function RadarScreen() {
                     <Text style={styles.friendMarkerName}>{friendName}</Text>
                     {friend.isVip && <Ionicons name="checkmark-circle" size={10} color="#EAB308" />}
                   </View>
-                </View>
+                </TouchableOpacity>
               </Marker>
             );
           })}
@@ -2507,9 +2733,15 @@ export default function RadarScreen() {
               <Marker
                 key={game.id}
                 coordinate={{ latitude: game.latitude, longitude: game.longitude }}
+                tracksViewChanges={true}
                 onPress={() => setSelectedGame(game)}
               >
-                <View style={{ alignItems: 'center' }}>
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                  onPress={() => setSelectedGame(game)}
+                  style={{ alignItems: 'center' }}
+                >
                   <View style={[styles.customMarkerContainer, { backgroundColor: bg, borderColor: border }]}>
                     <View style={[styles.markerIconBox, { backgroundColor: color }]}>
                       <Ionicons name={icon as any} size={13} color="#09090B" />
@@ -2520,7 +2752,7 @@ export default function RadarScreen() {
                     </View>
                   </View>
                   <View style={[styles.markerPointerTriangle, { borderTopColor: border }]} />
-                </View>
+                </TouchableOpacity>
               </Marker>
             );
           })}
@@ -2528,31 +2760,46 @@ export default function RadarScreen() {
           {pickedLocation && <Marker coordinate={pickedLocation} pinColor="gold" title="Chosen Venue Location" />}
         </MapView>
 
-        <View style={styles.floatingMapControls}>
-          <TouchableOpacity style={styles.mapControlBtn} onPress={handleCenterOnUser} activeOpacity={0.85}>
-            <Ionicons name="locate" size={18} color="#EAB308" />
-          </TouchableOpacity>
+        {!isPickingLocation && (
+          <View style={styles.mapTopFloatingRow}>
+            <View style={styles.mapHudPill}>
+              <Ionicons name="location" size={13} color="#EAB308" />
+              <Text style={styles.mapHudText} numberOfLines={1}>{autoCity}</Text>
+              <View style={styles.mapHudDot} />
+              <Text style={styles.mapHudSubText}>
+                {filteredGames.length} games • {nearbyMutualFriends.length} friends
+              </Text>
+            </View>
+          </View>
+        )}
 
-          <TouchableOpacity
-            style={[styles.mapControlBtn, is3DMode && styles.mapControlBtnActive]}
-            onPress={handleToggle3D}
-            activeOpacity={0.85}
-          >
-            <Text style={[styles.mapControlBtnText, is3DMode && { color: '#09090B' }]}>3D</Text>
-          </TouchableOpacity>
+        {!isPickingLocation && (
+          <View style={styles.floatingMapControls}>
+            <TouchableOpacity style={styles.mapControlBtn} onPress={handleCenterOnUser} activeOpacity={0.85}>
+              <Ionicons name="locate" size={18} color="#EAB308" />
+            </TouchableOpacity>
 
-          <TouchableOpacity
-            style={[styles.mapControlBtn, mapType === 'hybrid' && styles.mapControlBtnActive]}
-            onPress={() => setMapType(prev => (prev === 'standard' ? 'hybrid' : 'standard'))}
-            activeOpacity={0.85}
-          >
-            <Ionicons
-              name={mapType === 'hybrid' ? 'map' : 'layers'}
-              size={17}
-              color={mapType === 'hybrid' ? '#09090B' : theme.text}
-            />
-          </TouchableOpacity>
-        </View>
+            <TouchableOpacity
+              style={[styles.mapControlBtn, is3DMode && styles.mapControlBtnActive]}
+              onPress={handleToggle3D}
+              activeOpacity={0.85}
+            >
+              <Text style={[styles.mapControlBtnText, is3DMode && { color: '#09090B' }]}>3D</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.mapControlBtn, mapType === 'hybrid' && styles.mapControlBtnActive]}
+              onPress={() => setMapType(prev => (prev === 'standard' ? 'hybrid' : 'standard'))}
+              activeOpacity={0.85}
+            >
+              <Ionicons
+                name={mapType === 'hybrid' ? 'map' : 'layers'}
+                size={17}
+                color={mapType === 'hybrid' ? '#09090B' : theme.text}
+              />
+            </TouchableOpacity>
+          </View>
+        )}
       </View>
 
       {isPickingLocation && (
@@ -2569,7 +2816,9 @@ export default function RadarScreen() {
 
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
           <Text style={styles.sheetTitle}>Nearby Games & Meetups 🏟️</Text>
-          <Text style={styles.sheetSubtitle}>{filteredGames.length} active</Text>
+          <Text style={styles.sheetSubtitle}>
+            {nearbyMutualFriends.length > 0 ? `${nearbyMutualFriends.length} friends • ` : ''}{filteredGames.length} active
+          </Text>
         </View>
 
         <View style={styles.searchAndFilterRow}>
@@ -2687,7 +2936,7 @@ export default function RadarScreen() {
                 activeOpacity={0.8}
               >
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                  <View style={[styles.filterIconCircle, { backgroundColor: isLightMode ? '#FEF9C3' : '#332E0F' }]}>
+                  <View style={[styles.filterIconCircle, { backgroundColor: isLightMode ? '#FEF9C3' : '#2E280D' }]}>
                     <Ionicons name="apps" size={14} color="#EAB308" />
                   </View>
                   <Text style={[styles.filterOptionText, isAllSelected && styles.filterOptionTextActive]}>All Sports (All)</Text>
@@ -2906,7 +3155,7 @@ export default function RadarScreen() {
                         return (
                           <TouchableOpacity
                             key={`player_${index}`}
-                            style={[styles.playerChipSmallGrid, { borderColor: sportStyle.color + '66', backgroundColor: sportStyle.bg }, isMe && { borderColor: '#EAB308', backgroundColor: isLightMode ? '#FEF9C3' : '#332E0F' }]}
+                            style={[styles.playerChipSmallGrid, { borderColor: sportStyle.color + '66', backgroundColor: sportStyle.bg }, isMe && { borderColor: '#EAB308', backgroundColor: isLightMode ? '#FEF9C3' : '#2E280D' }]}
                             activeOpacity={0.7}
                             onPress={() => {
                               if (info.uid) {
@@ -3288,13 +3537,19 @@ export default function RadarScreen() {
         </View>
       </Modal>
 
-      <Modal visible={!!selectedUserModalId && !targetActiveModalList && !selectedPostModal && !commentsModalPost} animationType="slide" transparent={true} onRequestClose={() => setSelectedUserModalId(null)}>
+      {/* Home-Style Player Profile Modal */}
+      <Modal
+        visible={!!selectedUserModalId && !targetActiveModalList && !selectedPostModal && !commentsModalPost && !reportModalPost}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => setSelectedUserModalId(null)}
+      >
         <View style={styles.modalOverlayCenter}>
           <View style={styles.modalContentHomeStyle}>
             <View style={styles.modalHeader}>
               <View>
                 <Text style={styles.discoverCategory}>Player Profile</Text>
-                <Text style={styles.appTitle}>World <Text style={{color: '#EAB308'}}>Sports</Text></Text>
+                <Text style={styles.appTitle}>World <Text style={{ color: '#EAB308' }}>Sports</Text></Text>
               </View>
               <TouchableOpacity
                 onPress={() => {
@@ -3308,181 +3563,213 @@ export default function RadarScreen() {
               </TouchableOpacity>
             </View>
 
-            {targetProfileUser && (
-              <ScrollView
-                style={{ flex: 1 }}
-                contentContainerStyle={{ paddingBottom: 40 }}
-                showsVerticalScrollIndicator={false}
-                nestedScrollEnabled={true}
-              >
-                <View style={styles.headerProfile}>
-                  <TouchableOpacity
-                    style={styles.avatarLarge}
-                    onPress={() => {
-                      if (targetProfileUser.avatar && !isAnyBlockBetweenUs) {
-                        setZoomedAvatarUri(targetProfileUser.avatar);
-                      }
-                    }}
-                    activeOpacity={0.7}
-                  >
-                    {targetProfileUser.avatar && !isAnyBlockBetweenUs ? (
-                      <Image source={{ uri: targetProfileUser.avatar }} style={styles.avatarImage} />
-                    ) : (
-                      <Text style={styles.avatarLargeText}>{targetProfileUser.name || targetProfileUser.userName || targetProfileUser.displayName ? (targetProfileUser.name || targetProfileUser.userName || targetProfileUser.displayName)?.[0] : 'P'}</Text>
-                    )}
-                  </TouchableOpacity>
+            {targetProfileUser && (() => {
+              const profileDisplayName =
+                targetProfileUser.name ||
+                targetProfileUser.userName ||
+                targetProfileUser.displayName ||
+                'Player';
 
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 }}>
-                    <Text style={styles.profileName}>{targetProfileUser.name || targetProfileUser.userName || targetProfileUser.displayName}</Text>
-                    {targetProfileUser.isVip && <Ionicons name="checkmark-circle" size={18} color="#EAB308" />}
-                    {targetProfileUser.isPrivate && <Ionicons name="lock-closed" size={14} color="#EF4444" />}
+              return (
+                <ScrollView
+                  style={{ flex: 1 }}
+                  contentContainerStyle={{ paddingBottom: 40 }}
+                  showsVerticalScrollIndicator={false}
+                  nestedScrollEnabled={true}
+                >
+                  <View style={styles.headerProfile}>
+                    <TouchableOpacity
+                      style={styles.avatarLarge}
+                      onPress={() => {
+                        if (targetProfileUser.avatar && !isAnyBlockBetweenUs) {
+                          setZoomedAvatarUri(targetProfileUser.avatar);
+                        }
+                      }}
+                      activeOpacity={0.7}
+                    >
+                      {targetProfileUser.avatar && !isAnyBlockBetweenUs ? (
+                        <Image source={{ uri: targetProfileUser.avatar }} style={styles.avatarImage} />
+                      ) : (
+                        <Text style={styles.avatarLargeText}>
+                          {profileDisplayName ? profileDisplayName[0].toUpperCase() : 'P'}
+                        </Text>
+                      )}
+                    </TouchableOpacity>
+
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 }}>
+                      <Text style={styles.profileName}>{profileDisplayName}</Text>
+                      {targetProfileUser.isVip && <Ionicons name="checkmark-circle" size={18} color="#EAB308" />}
+                      {targetProfileUser.isPrivate && <Ionicons name="lock-closed" size={14} color="#EF4444" />}
+                    </View>
+
+                    {!isAnyBlockBetweenUs && (
+                      <>
+                        <View style={styles.sportsTagsRow}>
+                          {targetSportsList.map((sport: string, index: number) => (
+                            <View key={index} style={styles.sportTagBadge}>
+                              <Text style={styles.sportTagText}>{sport}</Text>
+                            </View>
+                          ))}
+                        </View>
+
+                        <Text style={styles.profileCity}>
+                          {formatUserLocationAndAge({ ...targetProfileUser, city: displayedProfileCity }, autoCity)}
+                        </Text>
+                      </>
+                    )}
                   </View>
 
                   {!isAnyBlockBetweenUs && (
-                    <>
-                      <View style={styles.sportsTagsRow}>
-                        {targetSportsList.map((sport: string, index: number) => (
-                          <View key={index} style={styles.sportTagBadge}>
-                            <Text style={styles.sportTagText}> {sport}</Text>
-                          </View>
-                        ))}
-                      </View>
+                    <View style={styles.statsRow}>
+                      <TouchableOpacity
+                        style={styles.statBox}
+                        onPress={() => setTargetActiveModalList('followers')}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={styles.statNumber}>{targetProfileUser.followers?.length || 0}</Text>
+                        <Text style={styles.statLabel}>Followers</Text>
+                      </TouchableOpacity>
 
-                      <Text style={styles.profileCity}>
-                        📍 {targetProfileUser.country || 'Israel'}, {normalizeCity(targetProfileUser.city)} |  Age: {targetProfileUser.age || 20}
-                      </Text>
-                    </>
+                      <TouchableOpacity
+                        style={styles.statBox}
+                        onPress={() => setTargetActiveModalList('following')}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={styles.statNumber}>{targetProfileUser.following?.length || 0}</Text>
+                        <Text style={styles.statLabel}>Following</Text>
+                      </TouchableOpacity>
+
+                      <View style={styles.statBox}>
+                        <Text style={styles.statNumber}>{targetUserPosts.length}</Text>
+                        <Text style={styles.statLabel}>Posts</Text>
+                      </View>
+                    </View>
                   )}
-                </View>
 
-                {!isAnyBlockBetweenUs && (
-                  <View style={styles.statsRow}>
-                    <TouchableOpacity style={styles.statBox} onPress={() => setTargetActiveModalList('followers')} activeOpacity={0.8}>
-                      <Text style={styles.statNumber}>{targetProfileUser.followers?.length || 0}</Text>
-                      <Text style={styles.statLabel}>Followers</Text>
-                    </TouchableOpacity>
-
-                    <TouchableOpacity style={styles.statBox} onPress={() => setTargetActiveModalList('following')} activeOpacity={0.8}>
-                      <Text style={styles.statNumber}>{targetProfileUser.following?.length || 0}</Text>
-                      <Text style={styles.statLabel}>Following</Text>
-                    </TouchableOpacity>
-
-                    <View style={styles.statBox}>
-                      <Text style={styles.statNumber}>{targetUserPosts.length}</Text>
-                      <Text style={styles.statLabel}>Posts</Text>
-                    </View>
-                  </View>
-                )}
-
-                {!isViewingMyOwnProfile && (
-                  <View style={{ marginBottom: 16, gap: 10 }}>
-                    {!isAnyBlockBetweenUs && currentUserId && (
-                      <TouchableOpacity
-                        style={[
-                          styles.profileFollowBtn,
-                          isApprovedFollower && styles.profileFollowingBtn,
-                          hasRequestedFollow && { backgroundColor: theme.surfaceAlt, borderWidth: 1, borderColor: theme.textSubtle }
-                        ]}
-                        onPress={handleToggleFollowTarget}
-                        activeOpacity={0.85}
-                      >
-                        <Text style={[
-                          styles.profileFollowBtnText,
-                          isApprovedFollower && styles.profileFollowingBtnText,
-                          hasRequestedFollow && { color: theme.text }
-                        ]}>
-                          {isApprovedFollower ? 'Following ✓' : hasRequestedFollow ? 'Requested ⏳' : 'Follow Player 🤝'}
-                        </Text>
-                      </TouchableOpacity>
-                    )}
-
-                    {!isTargetBlockingMe && currentUserId && (
-                      <TouchableOpacity
-                        style={[
-                          styles.blockProfileBtn,
-                          isTargetBlockedByMe && styles.unblockProfileBtn,
-                        ]}
-                        onPress={handleToggleBlockTargetUser}
-                        activeOpacity={0.85}
-                      >
-                        <Ionicons
-                          name={isTargetBlockedByMe ? 'person-add-outline' : 'ban-outline'}
-                          size={12}
-                          color={isTargetBlockedByMe ? theme.text : '#EF4444'}
-                        />
-                        <Text
+                  {!isViewingMyOwnProfile && (
+                    <View style={{ marginBottom: 16, gap: 10 }}>
+                      {!isAnyBlockBetweenUs && currentUserId && (
+                        <TouchableOpacity
                           style={[
-                            styles.blockProfileBtnText,
-                            isTargetBlockedByMe && styles.unblockProfileBtnText,
+                            styles.profileFollowBtn,
+                            isApprovedFollower && styles.profileFollowingBtn,
+                            hasRequestedFollow && {
+                              backgroundColor: theme.surfaceAlt,
+                              borderWidth: 1,
+                              borderColor: theme.textSubtle,
+                            },
                           ]}
+                          onPress={handleToggleFollowTarget}
+                          activeOpacity={0.85}
                         >
-                          {isTargetBlockedByMe ? 'Unblock' : 'Block'}
-                        </Text>
-                      </TouchableOpacity>
-                    )}
-                  </View>
-                )}
+                          <Text
+                            style={[
+                              styles.profileFollowBtnText,
+                              isApprovedFollower && styles.profileFollowingBtnText,
+                              hasRequestedFollow && { color: theme.text },
+                            ]}
+                          >
+                            {isApprovedFollower
+                              ? 'Following ✓'
+                              : hasRequestedFollow
+                              ? 'Requested ⏳'
+                              : 'Follow Player 🤝'}
+                          </Text>
+                        </TouchableOpacity>
+                      )}
 
-                {isAnyBlockBetweenUs ? (
-                  <View style={styles.privateAccountBox}>
-                    <Ionicons name="ban" size={40} color="#EF4444" style={{ marginBottom: 8 }} />
-                    <Text style={styles.privateAccountTitle}>
-                      {isTargetBlockedByMe ? 'You Blocked This User' : 'Content Unavailable'}
-                    </Text>
-                    <Text style={styles.privateAccountText}>
-                      {isTargetBlockedByMe
-                        ? 'Unblock this user to view their profile, posts, or send messages.'
-                        : 'You cannot view this profile or communicate with this user.'}
-                    </Text>
-                  </View>
-                ) : canViewPostsContent ? (
-                  <>
-                    <View style={styles.postsSectionHeader}>
-                      <Ionicons name="grid-outline" size={18} color="#EAB308" />
-                      <Text style={styles.sectionTitle}>Player Posts</Text>
+                      {!isTargetBlockingMe && currentUserId && (
+                        <TouchableOpacity
+                          style={[
+                            styles.blockProfileBtn,
+                            isTargetBlockedByMe && styles.unblockProfileBtn,
+                          ]}
+                          onPress={handleToggleBlockTargetUser}
+                          activeOpacity={0.85}
+                        >
+                          <Ionicons
+                            name={isTargetBlockedByMe ? 'person-add-outline' : 'ban-outline'}
+                            size={12}
+                            color={isTargetBlockedByMe ? theme.text : '#EF4444'}
+                          />
+                          <Text
+                            style={[
+                              styles.blockProfileBtnText,
+                              isTargetBlockedByMe && styles.unblockProfileBtnText,
+                            ]}
+                          >
+                            {isTargetBlockedByMe ? 'Unblock' : 'Block'}
+                          </Text>
+                        </TouchableOpacity>
+                      )}
                     </View>
+                  )}
 
-                    {targetUserPosts.length === 0 ? (
-                      <View style={styles.emptyPostsBox}>
-                        <Ionicons name="images-outline" size={32} color={theme.textSubtle} />
-                        <Text style={styles.emptyPostsText}>No posts shared yet by this user.</Text>
+                  {isAnyBlockBetweenUs ? (
+                    <View style={styles.privateAccountBox}>
+                      <Ionicons name="ban" size={40} color="#EF4444" style={{ marginBottom: 8 }} />
+                      <Text style={styles.privateAccountTitle}>
+                        {isTargetBlockedByMe ? 'You Blocked This User' : 'Content Unavailable'}
+                      </Text>
+                      <Text style={styles.privateAccountText}>
+                        {isTargetBlockedByMe
+                          ? 'Unblock this user to view their profile, posts, or send messages.'
+                          : 'You cannot view this profile or communicate with this user.'}
+                      </Text>
+                    </View>
+                  ) : canViewPostsContent ? (
+                    <>
+                      <View style={styles.postsSectionHeader}>
+                        <Ionicons name="grid-outline" size={18} color="#EAB308" />
+                        <Text style={styles.sectionTitle}>Player Posts</Text>
                       </View>
-                    ) : (
-                      <View style={styles.postsGrid}>
-                        {targetUserPosts.map(post => {
-                          const isVid = post.mediaType === 'video';
-                          return (
-                            <TouchableOpacity
-                              key={post.id}
-                              style={styles.postThumbnailBox}
-                              onPress={() => setSelectedPostModal(post)}
-                              activeOpacity={0.7}
-                            >
-                              {isVid ? (
-                                <View style={[styles.postThumbnailImage, { backgroundColor: '#000', position: 'relative' }]}>
-                                  {post.imageUrl ? <ProfileVideoThumbnail uri={post.imageUrl} style={styles.postThumbnailImage} /> : null}
-                                  <View style={styles.videoBadgeOverlay}>
-                                    <Ionicons name="play" size={14} color="#FAFAFA" />
+
+                      {targetUserPosts.length === 0 ? (
+                        <View style={styles.emptyPostsBox}>
+                          <Ionicons name="images-outline" size={32} color={theme.textSubtle} />
+                          <Text style={styles.emptyPostsText}>No posts shared yet by this user.</Text>
+                        </View>
+                      ) : (
+                        <View style={styles.postsGrid}>
+                          {targetUserPosts.map(post => {
+                            const isVid = post.mediaType === 'video';
+                            return (
+                              <TouchableOpacity
+                                key={post.id}
+                                style={styles.postThumbnailBox}
+                                onPress={() => setSelectedPostModal(post)}
+                                activeOpacity={0.7}
+                              >
+                                {isVid ? (
+                                  <View style={[styles.postThumbnailImage, { backgroundColor: '#000', position: 'relative' }]}>
+                                    {post.imageUrl ? (
+                                      <ProfileVideoThumbnail uri={post.imageUrl} style={styles.postThumbnailImage} />
+                                    ) : null}
+                                    <View style={styles.videoBadgeOverlay}>
+                                      <Ionicons name="play" size={14} color="#FAFAFA" />
+                                    </View>
                                   </View>
-                                </View>
-                              ) : (
-                                <Image source={{ uri: post.imageUrl }} style={styles.postThumbnailImage} />
-                              )}
-                            </TouchableOpacity>
-                          );
-                        })}
-                      </View>
-                    )}
-                  </>
-                ) : (
-                  <View style={styles.privateAccountBox}>
-                    <Ionicons name="lock-closed" size={40} color="#EAB308" style={{ marginBottom: 8 }} />
-                    <Text style={styles.privateAccountTitle}>This Account is Private 🔒</Text>
-                    <Text style={styles.privateAccountText}>Follow this account to see their photos and videos.</Text>
-                  </View>
-                )}
-              </ScrollView>
-            )}
+                                ) : (
+                                  <Image source={{ uri: post.imageUrl }} style={styles.postThumbnailImage} />
+                                )}
+                              </TouchableOpacity>
+                            );
+                          })}
+                        </View>
+                      )}
+                    </>
+                  ) : (
+                    <View style={styles.privateAccountBox}>
+                      <Ionicons name="lock-closed" size={40} color="#EAB308" style={{ marginBottom: 8 }} />
+                      <Text style={styles.privateAccountTitle}>This Account is Private 🔒</Text>
+                      <Text style={styles.privateAccountText}>
+                        Follow this account to see their photos and videos.
+                      </Text>
+                    </View>
+                  )}
+                </ScrollView>
+              );
+            })()}
           </View>
         </View>
       </Modal>
@@ -3525,7 +3812,6 @@ export default function RadarScreen() {
                     style={styles.listItem}
                     onPress={() => {
                       setTargetActiveModalList(null);
-                      setSelectedUserModalId(null);
                       if (timeoutRef.current) clearTimeout(timeoutRef.current);
                       timeoutRef.current = setTimeout(() => {
                         openUserProfileById(item.uid, itemName);
@@ -3545,7 +3831,7 @@ export default function RadarScreen() {
                         <Text style={styles.listName}>{itemName}</Text>
                         {item.isVip && <Ionicons name="checkmark-circle" size={14} color="#EAB308" />}
                       </View>
-                      <Text style={styles.listCity}>📍 {normalizeCity(item.city)} |  Age: {item.age || 'N/A'}</Text>
+                      <Text style={styles.listCity}>{formatUserLocationAndAge(item, autoCity)}</Text>
                     </View>
                     <Ionicons name="chevron-forward" size={18} color={theme.textSubtle} />
                   </TouchableOpacity>
@@ -3556,7 +3842,7 @@ export default function RadarScreen() {
         </View>
       </Modal>
 
-      <Modal visible={!!selectedPostModal} animationType="slide" transparent={true} onRequestClose={() => setSelectedPostModal(null)}>
+      <Modal visible={!!selectedPostModal && !reportModalPost} animationType="slide" transparent={true} onRequestClose={() => setSelectedPostModal(null)}>
         <View style={styles.modalOverlayCenter}>
           <View style={styles.modalContentHomeStyle}>
             <View style={styles.modalHeader}>
@@ -3567,21 +3853,22 @@ export default function RadarScreen() {
             </View>
 
             {selectedPostModal && (() => {
+              const livePost = allPosts.find(p => p.id === selectedPostModal.id) || selectedPostModal;
               const postOwner = allUsersList.find(u => {
                 const uN = (u.name || u.userName || u.displayName || '').trim().toLowerCase();
-                const pN = (selectedPostModal.userName || selectedPostModal.authorName || '').trim().toLowerCase();
-                return u.uid === selectedPostModal.userId || uN === pN;
+                const pN = (livePost.userName || livePost.authorName || '').trim().toLowerCase();
+                return u.uid === livePost.userId || uN === pN;
               });
-              const ownerName = postOwner?.name || postOwner?.userName || postOwner?.displayName || selectedPostModal.userName || selectedPostModal.authorName || 'Player';
-              const isVid = selectedPostModal.mediaType === 'video';
+              const ownerName = postOwner?.name || postOwner?.userName || postOwner?.displayName || livePost.userName || livePost.authorName || 'Player';
+              const isVid = livePost.mediaType === 'video';
 
               return (
                 <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 30 }} nestedScrollEnabled={true}>
                   <View style={styles.postCard}>
                     <View style={styles.postHeader}>
-                      <TouchableOpacity style={styles.postAvatarBox} onPress={() => { setSelectedPostModal(null); openUserProfileById(selectedPostModal.userId, ownerName); }} activeOpacity={0.85}>
-                        {postOwner?.avatar || selectedPostModal.avatarUrl ? (
-                          <Image source={{ uri: postOwner?.avatar || selectedPostModal.avatarUrl }} style={styles.avatarImg} />
+                      <TouchableOpacity style={styles.postAvatarBox} onPress={() => { setSelectedPostModal(null); openUserProfileById(livePost.userId, ownerName); }} activeOpacity={0.85}>
+                        {postOwner?.avatar || livePost.avatarUrl ? (
+                          <Image source={{ uri: postOwner?.avatar || livePost.avatarUrl }} style={styles.avatarImg} />
                         ) : (
                           <View style={styles.avatarPlaceholder}>
                             <Text style={styles.avatarPlaceholderText}>{ownerName[0]?.toUpperCase() || 'P'}</Text>
@@ -3590,7 +3877,7 @@ export default function RadarScreen() {
                       </TouchableOpacity>
 
                       <View style={styles.postUserInfo}>
-                        <TouchableOpacity onPress={() => { setSelectedPostModal(null); openUserProfileById(selectedPostModal.userId, ownerName); }} activeOpacity={0.85}>
+                        <TouchableOpacity onPress={() => { setSelectedPostModal(null); openUserProfileById(livePost.userId, ownerName); }} activeOpacity={0.85}>
                           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
                             <Text style={styles.postUserName}>{ownerName}</Text>
                             {postOwner?.isVip && <Ionicons name="checkmark-circle" size={14} color="#EAB308" />}
@@ -3598,47 +3885,117 @@ export default function RadarScreen() {
                         </TouchableOpacity>
                       </View>
 
-                      {selectedPostModal.sport && (
+                      {livePost.sport && (
                         <View style={styles.sportBadge}>
-                          <Text style={styles.sportBadgeText}>{selectedPostModal.sport}</Text>
+                          <Text style={styles.sportBadgeText}>{livePost.sport}</Text>
                         </View>
                       )}
-                      <Text style={styles.postTime}>{getTimeAgo(selectedPostModal.createdAt)}</Text>
+                      <Text style={styles.postTime}>{getTimeAgo(livePost.createdAt)}</Text>
                     </View>
 
-                    <Text style={styles.postText}>{selectedPostModal.caption || selectedPostModal.text}</Text>
+                    <Text style={styles.postText}>{livePost.caption || livePost.text}</Text>
 
-                    {selectedPostModal.imageUrl ? (
+                    {livePost.imageUrl ? (
                       <View style={styles.postImageBox}>
                         {isVid ? (
-                          <PostVideoPlayer key={`modal_radar_${selectedPostModal.id}`} uri={selectedPostModal.imageUrl} isStoryOpen={false} style={styles.postImageContent} />
+                          <PostVideoPlayer key={`modal_radar_${livePost.id}`} uri={livePost.imageUrl} isStoryOpen={false} style={styles.postImageContent} />
                         ) : (
-                          <Image source={{ uri: selectedPostModal.imageUrl }} style={styles.postImageContent} />
+                          <Image source={{ uri: livePost.imageUrl }} style={styles.postImageContent} />
                         )}
                       </View>
                     ) : null}
 
                     <View style={styles.postActionsRow}>
-                      <TouchableOpacity style={styles.actionBtn} onPress={() => toggleLike(selectedPostModal.id)} activeOpacity={0.7}>
+                      <TouchableOpacity style={styles.actionBtn} onPress={() => toggleLike(livePost.id)} activeOpacity={0.7}>
                         <Ionicons
-                          name={currentUserId && selectedPostModal.likesList?.includes(currentUserId) ? "heart" : "heart-outline"}
+                          name={currentUserId && livePost.likesList?.includes(currentUserId) ? "heart" : "heart-outline"}
                           size={20}
-                          color={currentUserId && selectedPostModal.likesList?.includes(currentUserId) ? "#EF4444" : theme.textMuted}
+                          color={currentUserId && livePost.likesList?.includes(currentUserId) ? "#EF4444" : theme.textMuted}
                         />
-                        <Text style={[styles.actionText, currentUserId && selectedPostModal.likesList?.includes(currentUserId) && { color: '#EF4444', fontWeight: 'bold' }]}>
-                          {selectedPostModal.likesList?.length || 0} Likes
+                        <Text style={[styles.actionText, currentUserId && livePost.likesList?.includes(currentUserId) && { color: '#EF4444', fontWeight: 'bold' }]}>
+                          {livePost.likesList?.length || 0} Likes
                         </Text>
                       </TouchableOpacity>
 
-                      <TouchableOpacity style={styles.actionBtn} onPress={() => { setSelectedPostModal(null); setCommentsModalPost(selectedPostModal); }} activeOpacity={0.7}>
+                      <TouchableOpacity style={styles.actionBtn} onPress={() => { setSelectedPostModal(null); setCommentsModalPost(livePost); }} activeOpacity={0.7}>
                         <Ionicons name="chatbubble-outline" size={18} color={theme.textMuted} />
-                        <Text style={styles.actionText}>{selectedPostModal.comments?.length || 0} Comments</Text>
+                        <Text style={styles.actionText}>{livePost.comments?.length || 0} Comments</Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={styles.actionBtn}
+                        onPress={() => handleReportPostPress(livePost)}
+                        activeOpacity={0.7}
+                      >
+                        <Ionicons name="flag-outline" size={17} color="#EF4444" />
+                        <Text style={[styles.actionText, { color: '#EF4444' }]}>Report</Text>
                       </TouchableOpacity>
                     </View>
                   </View>
                 </ScrollView>
               );
             })()}
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={!!reportModalPost} animationType="fade" transparent={true} onRequestClose={() => setReportModalPost(null)}>
+        <View style={styles.modalOverlayCenter}>
+          <View style={styles.modalContentCenter}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Report Post 🚨</Text>
+              <TouchableOpacity
+                onPress={() => {
+                  setReportModalPost(null);
+                  setReportReason('');
+                }}
+                activeOpacity={0.8}
+              >
+                <Ionicons name="close" size={22} color={theme.text} />
+              </TouchableOpacity>
+            </View>
+
+            <Text style={styles.label}>Select a reason:</Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
+              {['Spam', 'Inappropriate Content', 'Harassment', 'False Info'].map(preset => {
+                const isPicked = reportReason === preset;
+                return (
+                  <TouchableOpacity
+                    key={preset}
+                    style={[
+                      styles.sportChip,
+                      { marginRight: 0 },
+                      isPicked && { borderColor: '#EF4444', backgroundColor: isLightMode ? '#FEE2E2' : '#2A1215' }
+                    ]}
+                    onPress={() => setReportReason(preset)}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={[styles.sportChipText, isPicked && { color: '#EF4444' }]}>{preset}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <Text style={styles.label}>Additional details (optional):</Text>
+            <TextInput
+              style={[styles.input, { height: 72, textAlignVertical: 'top' }]}
+              placeholder="Describe why you are reporting this post..."
+              placeholderTextColor={theme.textSubtle}
+              multiline
+              value={reportReason}
+              onChangeText={setReportReason}
+            />
+
+            <TouchableOpacity
+              style={[styles.publishBtn, { backgroundColor: '#EF4444' }, submittingReport && { opacity: 0.6 }]}
+              onPress={() => handleSubmitPostReport()}
+              disabled={submittingReport}
+              activeOpacity={0.85}
+            >
+              <Text style={[styles.publishBtnText, { color: '#FAFAFA' }]}>
+                {submittingReport ? 'Submitting...' : 'Submit Report 🚨'}
+              </Text>
+            </TouchableOpacity>
           </View>
         </View>
       </Modal>
@@ -3653,64 +4010,67 @@ export default function RadarScreen() {
               </TouchableOpacity>
             </View>
 
-            {commentsModalPost && (
-              <View style={{ flex: 1, width: '100%' }}>
-                <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 15 }}>
-                  {commentsModalPost.comments?.length === 0 ? (
-                    <Text style={{ color: theme.textSubtle, textAlign: 'center', marginVertical: 30, fontSize: 13 }}>No comments yet. Be the first to comment!</Text>
-                  ) : (
-                    commentsModalPost.comments
-                      ?.filter(c => !isBlockedBidirectional(c.userId, c.user))
-                      .map(c => {
-                      const commentTimeAgo = getTimeAgo(c.createdAt);
-                      const commentUserObj = allUsersList.find(u => {
-                        const uN = (u.name || u.userName || u.displayName || '').trim().toLowerCase();
-                        return u.uid === c.userId || uN === (c.user || '').trim().toLowerCase();
-                      });
-                      const commentAuthorName = commentUserObj?.name || commentUserObj?.userName || commentUserObj?.displayName || c.user || 'User';
-                      return (
-                        <View key={c.id} style={styles.commentRow}>
-                          <TouchableOpacity onPress={() => { setCommentsModalPost(null); openUserProfileById(c.userId, commentAuthorName); }} activeOpacity={0.85}>
-                            {c.avatarUrl ? (
-                              <Image source={{ uri: c.avatarUrl }} style={styles.commentAvatar} />
-                            ) : (
-                              <View style={styles.commentAvatarPlaceholder}>
-                                <Text style={{ color: '#EAB308', fontSize: 10, fontWeight: 'bold' }}>{commentAuthorName[0]?.toUpperCase() || 'U'}</Text>
-                              </View>
-                            )}
-                          </TouchableOpacity>
-                          <View style={styles.commentBubbleBox}>
-                            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 2 }}>
-                              <TouchableOpacity onPress={() => { setCommentsModalPost(null); openUserProfileById(c.userId, commentAuthorName); }} activeOpacity={0.85}>
-                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                                  <Text style={styles.commentUser}>{commentAuthorName}</Text>
-                                  {commentUserObj?.isVip && <Ionicons name="checkmark-circle" size={12} color="#EAB308" />}
+            {commentsModalPost && (() => {
+              const liveCommentPost = allPosts.find(p => p.id === commentsModalPost.id) || commentsModalPost;
+              return (
+                <View style={{ flex: 1, width: '100%' }}>
+                  <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 15 }}>
+                    {liveCommentPost.comments?.length === 0 ? (
+                      <Text style={{ color: theme.textSubtle, textAlign: 'center', marginVertical: 30, fontSize: 13 }}>No comments yet. Be the first to comment!</Text>
+                    ) : (
+                      liveCommentPost.comments
+                        ?.filter(c => !isBlockedBidirectional(c.userId, c.user))
+                        .map(c => {
+                        const commentTimeAgo = getTimeAgo(c.createdAt);
+                        const commentUserObj = allUsersList.find(u => {
+                          const uN = (u.name || u.userName || u.displayName || '').trim().toLowerCase();
+                          return u.uid === c.userId || uN === (c.user || '').trim().toLowerCase();
+                        });
+                        const commentAuthorName = commentUserObj?.name || commentUserObj?.userName || commentUserObj?.displayName || c.user || 'User';
+                        return (
+                          <View key={c.id} style={styles.commentRow}>
+                            <TouchableOpacity onPress={() => { setCommentsModalPost(null); openUserProfileById(c.userId, commentAuthorName); }} activeOpacity={0.85}>
+                              {c.avatarUrl ? (
+                                <Image source={{ uri: c.avatarUrl }} style={styles.commentAvatar} />
+                              ) : (
+                                <View style={styles.commentAvatarPlaceholder}>
+                                  <Text style={{ color: '#EAB308', fontSize: 10, fontWeight: 'bold' }}>{commentAuthorName[0]?.toUpperCase() || 'U'}</Text>
                                 </View>
-                              </TouchableOpacity>
-                              <Text style={styles.commentTimeText}>{commentTimeAgo}</Text>
+                              )}
+                            </TouchableOpacity>
+                            <View style={styles.commentBubbleBox}>
+                              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 2 }}>
+                                <TouchableOpacity onPress={() => { setCommentsModalPost(null); openUserProfileById(c.userId, commentAuthorName); }} activeOpacity={0.85}>
+                                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                                    <Text style={styles.commentUser}>{commentAuthorName}</Text>
+                                    {commentUserObj?.isVip && <Ionicons name="checkmark-circle" size={12} color="#EAB308" />}
+                                  </View>
+                                </TouchableOpacity>
+                                <Text style={styles.commentTimeText}>{commentTimeAgo}</Text>
+                              </View>
+                              <Text style={styles.commentText}>{c.text}</Text>
                             </View>
-                            <Text style={styles.commentText}>{c.text}</Text>
                           </View>
-                        </View>
-                      );
-                    })
-                  )}
-                </ScrollView>
+                        );
+                      })
+                    )}
+                  </ScrollView>
 
-                <View style={styles.commentInputRow}>
-                  <TextInput
-                    style={styles.commentInput}
-                    placeholder="Write a comment..."
-                    placeholderTextColor={theme.textSubtle}
-                    value={modalCommentInput}
-                    onChangeText={setModalCommentInput}
-                  />
-                  <TouchableOpacity style={styles.commentSendBtn} onPress={() => handleAddCommentToPost(commentsModalPost.id, true)} activeOpacity={0.85}>
-                    <Ionicons name="send" size={14} color="#09090B" />
-                  </TouchableOpacity>
+                  <View style={styles.commentInputRow}>
+                    <TextInput
+                      style={styles.commentInput}
+                      placeholder="Write a comment..."
+                      placeholderTextColor={theme.textSubtle}
+                      value={modalCommentInput}
+                      onChangeText={setModalCommentInput}
+                    />
+                    <TouchableOpacity style={styles.commentSendBtn} onPress={() => handleAddCommentToPost(liveCommentPost.id, true)} activeOpacity={0.85}>
+                      <Ionicons name="send" size={14} color="#09090B" />
+                    </TouchableOpacity>
+                  </View>
                 </View>
-              </View>
-            )}
+              );
+            })()}
           </View>
         </View>
       </Modal>
@@ -3909,24 +4269,37 @@ const createStyles = (theme: ReturnType<typeof getRadarTheme>) => StyleSheet.cre
   mapWrapper: { width: Dimensions.get('window').width, height: Dimensions.get('window').height * 0.45, position: 'relative' },
   map: { width: '100%', height: '100%' },
 
+  mapTopFloatingRow: { position: 'absolute', left: 14, top: 14, right: 62, flexDirection: 'row', zIndex: 20 },
+  mapHudPill: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: theme.pillBg, borderWidth: 1, borderColor: theme.border, paddingHorizontal: 11, paddingVertical: 7, borderRadius: 14, shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.3, shadowRadius: 5, elevation: 5, maxWidth: '100%' },
+  mapHudText: { color: theme.text, fontSize: 11, fontWeight: '800' },
+  mapHudDot: { width: 4, height: 4, borderRadius: 2, backgroundColor: '#EAB308' },
+  mapHudSubText: { color: theme.textMuted, fontSize: 10, fontWeight: '700' },
+
   floatingMapControls: { position: 'absolute', right: 14, top: 14, gap: 8, zIndex: 20 },
   mapControlBtn: { width: 38, height: 38, borderRadius: 12, backgroundColor: theme.pillBg, borderWidth: 1, borderColor: theme.border, justifyContent: 'center', alignItems: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.35, shadowRadius: 4, elevation: 5 },
   mapControlBtnActive: { backgroundColor: '#EAB308', borderColor: '#EAB308' },
   mapControlBtnText: { color: theme.text, fontSize: 11, fontWeight: '900' },
 
+  liveBadgeTop: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 8, marginBottom: 3, borderWidth: 1 },
+  liveBadgeOnline: { backgroundColor: theme.pillBg, borderColor: '#22C55E' },
+  liveBadgeIdle: { backgroundColor: theme.pillBg, borderColor: theme.border },
+  liveDot: { width: 6, height: 6, borderRadius: 3 },
+  liveDotYellow: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#EAB308' },
+  liveBadgeText: { color: theme.text, fontSize: 8, fontWeight: '900', letterSpacing: 0.4 },
+
   myLocationMarker: { alignItems: 'center' },
-  myLocationPulseRing: { width: 46, height: 46, borderRadius: 23, backgroundColor: 'rgba(234, 179, 8, 0.22)', justifyContent: 'center', alignItems: 'center' },
-  myLocationAvatarBox: { width: 36, height: 36, borderRadius: 18, backgroundColor: theme.surfaceAlt, borderWidth: 2, borderColor: '#EAB308', justifyContent: 'center', alignItems: 'center', overflow: 'hidden', shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.8, shadowRadius: 2, elevation: 5 },
+  myLocationPulseRing: { width: 48, height: 48, borderRadius: 24, backgroundColor: 'rgba(234, 179, 8, 0.22)', justifyContent: 'center', alignItems: 'center' },
+  myLocationAvatarBox: { width: 38, height: 38, borderRadius: 19, backgroundColor: theme.surfaceAlt, borderWidth: 2, borderColor: '#EAB308', justifyContent: 'center', alignItems: 'center', overflow: 'hidden', shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.8, shadowRadius: 2, elevation: 5 },
   myLocationAvatarText: { color: '#EAB308', fontWeight: 'bold', fontSize: 14 },
   myLocationNameText: { color: theme.text, fontSize: 10, fontWeight: 'bold' },
 
   friendMarkerContainer: { alignItems: 'center' },
-  friendAvatarBox: { width: 38, height: 38, borderRadius: 19, backgroundColor: theme.surfaceAlt, borderWidth: 2, borderColor: '#3B82F6', justifyContent: 'center', alignItems: 'center', overflow: 'hidden', shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.8, shadowRadius: 2, elevation: 5 },
+  friendAvatarBox: { width: 40, height: 40, borderRadius: 20, backgroundColor: theme.surfaceAlt, borderWidth: 2, borderColor: '#3B82F6', justifyContent: 'center', alignItems: 'center', overflow: 'hidden', shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.8, shadowRadius: 2, elevation: 5 },
   friendAvatarText: { color: '#3B82F6', fontWeight: 'bold', fontSize: 14 },
   friendMarkerName: { color: theme.text, fontSize: 10, fontWeight: 'bold' },
-  markerNamePill: { flexDirection: 'row', alignItems: 'center', backgroundColor: theme.pillBg, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, marginTop: 2, gap: 2 },
+  markerNamePill: { flexDirection: 'row', alignItems: 'center', backgroundColor: theme.pillBg, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6, marginTop: 2, gap: 2, borderWidth: 1, borderColor: theme.border },
 
-  customMarkerContainer: { flexDirection: 'row', alignItems: 'center', borderRadius: 16, borderWidth: 1.5, paddingHorizontal: 6, paddingVertical: 4, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.8, shadowRadius: 2, elevation: 5 },
+  customMarkerContainer: { flexDirection: 'row', alignItems: 'center', borderRadius: 16, borderWidth: 1.5, paddingHorizontal: 6, paddingVertical: 4, shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.5, shadowRadius: 4, elevation: 6 },
   markerIconBox: { width: 22, height: 22, borderRadius: 11, justifyContent: 'center', alignItems: 'center', marginRight: 5 },
   markerTextBox: { maxWidth: 100 },
   markerTitleText: { color: theme.text, fontSize: 10, fontWeight: 'bold' },
@@ -4074,7 +4447,7 @@ const createStyles = (theme: ReturnType<typeof getRadarTheme>) => StyleSheet.cre
 
   studioMatchBox: { backgroundColor: theme.surfaceDeep, borderRadius: 12, padding: 8, borderWidth: 1, borderColor: theme.border },
   studioMatchTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
-  studioMatchNum: { color: '#EAB308', fontSize: 10, fontWeight: '900', backgroundColor: theme.isLight ? '#FEF9C3' : '#332E0F', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 5 },
+  studioMatchNum: { color: '#EAB308', fontSize: 10, fontWeight: '900', backgroundColor: theme.isLight ? '#FEF9C3' : '#2E280D', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 5 },
   studioMatchRound: { color: theme.textMuted, fontSize: 9, fontWeight: '700', maxWidth: '72%' },
   studioSidePill: { backgroundColor: theme.surface, borderWidth: 1, borderColor: theme.border, borderRadius: 8, padding: 7, alignItems: 'center' },
   studioSideText: { color: theme.text, fontSize: 12, fontWeight: '900', textAlign: 'center' },
@@ -4120,16 +4493,17 @@ const createStyles = (theme: ReturnType<typeof getRadarTheme>) => StyleSheet.cre
   closeHomeModalBtn: { width: 36, height: 36, borderRadius: 18, backgroundColor: theme.surface, borderWidth: 1, borderColor: theme.border, justifyContent: 'center', alignItems: 'center' },
 
   headerProfile: { alignItems: 'center', marginBottom: 16, paddingHorizontal: 20 },
-  avatarLarge: { width: 84, height: 84, borderRadius: 42, backgroundColor: theme.surfaceAlt, borderWidth: 2, borderColor: '#EAB308', justifyContent: 'center', alignItems: 'center', marginBottom: 10, overflow: 'hidden' },
+  avatarLarge: { width: 86, height: 86, borderRadius: 43, backgroundColor: theme.surfaceAlt, borderWidth: 2, borderColor: '#EAB308', justifyContent: 'center', alignItems: 'center', marginBottom: 8, overflow: 'hidden' },
   avatarImage: { width: '100%', height: '100%' },
   avatarLargeText: { color: '#EAB308', fontSize: 32, fontWeight: 'bold' },
   profileName: { color: theme.text, fontSize: 20, fontWeight: '900' },
-  sportsTagsRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 6, marginVertical: 8 },
+
+  sportsTagsRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 6, marginVertical: 10 },
   sportTagBadge: { backgroundColor: theme.surfaceAlt, borderWidth: 1, borderColor: '#EAB308', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10 },
   sportTagText: { color: '#EAB308', fontSize: 11, fontWeight: '700' },
-  profileCity: { color: theme.textMuted, fontSize: 13, marginTop: 4 },
+  profileCity: { color: theme.textMuted, fontSize: 12, marginTop: 2 },
 
-  statsRow: { flexDirection: 'row', justifyContent: 'space-around', backgroundColor: theme.surfaceAlt, borderRadius: 16, borderWidth: 1, borderColor: theme.border, padding: 14, marginBottom: 16 },
+  statsRow: { flexDirection: 'row', justifyContent: 'space-around', backgroundColor: theme.surface, borderRadius: 16, borderWidth: 1, borderColor: theme.border, padding: 14, marginBottom: 16 },
   statBox: { alignItems: 'center' },
   statNumber: { color: '#EAB308', fontSize: 18, fontWeight: '900' },
   statLabel: { color: theme.textMuted, fontSize: 12, marginTop: 2, fontWeight: '600' },
@@ -4171,9 +4545,9 @@ const createStyles = (theme: ReturnType<typeof getRadarTheme>) => StyleSheet.cre
   postText: { color: theme.textSecondary, fontSize: 14, marginBottom: 12, lineHeight: 20 },
   postImageBox: { height: 320, backgroundColor: theme.surfaceDeep, borderRadius: 14, overflow: 'hidden', marginBottom: 12, borderWidth: 1, borderColor: theme.border, position: 'relative' },
   postImageContent: { width: '100%', height: '100%' },
-  postActionsRow: { flexDirection: 'row', gap: 20, borderTopWidth: 1, borderTopColor: theme.border, paddingTop: 12 },
-  actionBtn: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  actionText: { color: theme.textMuted, fontSize: 13, fontWeight: '600' },
+  postActionsRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderTopWidth: 1, borderTopColor: theme.border, paddingTop: 12 },
+  actionBtn: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  actionText: { color: theme.textMuted, fontSize: 12, fontWeight: '600' },
 
   commentsModalContent: { backgroundColor: theme.surface, borderRadius: 28, padding: 20, borderWidth: 1, borderColor: theme.border, width: '100%', maxWidth: 400, height: '75%', shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.4, shadowRadius: 16, elevation: 10 },
   commentRow: { flexDirection: 'row', alignItems: 'flex-start', marginBottom: 10 },
