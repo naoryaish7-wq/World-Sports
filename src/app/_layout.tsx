@@ -2,12 +2,12 @@ import React, { useEffect } from 'react';
 import { Platform } from 'react-native';
 import { Slot } from 'expo-router';
 import { AuthProvider } from '../context/AuthContext';
+import { LanguageProvider } from '../context/LanguageContext';
 import Purchases from 'react-native-purchases';
 import Constants, { ExecutionEnvironment } from 'expo-constants';
 
 export default function RootLayout() {
   useEffect(() => {
-    // בדיקה האם אנחנו רצים בסביבת Expo Go או ב-Web
     const isExpoGo = Constants.executionEnvironment === ExecutionEnvironment.StoreClient;
 
     if (Platform.OS === 'web' || isExpoGo) {
@@ -15,7 +15,6 @@ export default function RootLayout() {
       return;
     }
 
-    // אתחול ספרית התשלומים של RevenueCat בעליית האפליקציה (במכשיר נייטיב אמיתי / Build)
     Purchases.setDebugLogsEnabled(true);
 
     if (Platform.OS === 'ios') {
@@ -27,7 +26,9 @@ export default function RootLayout() {
 
   return (
     <AuthProvider>
-      <Slot />
+      <LanguageProvider>
+        <Slot />
+      </LanguageProvider>
     </AuthProvider>
   );
 }

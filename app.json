@@ -2,14 +2,14 @@
   "expo": {
     "name": "World Sports",
     "slug": "WorldSport",
-    "version": "1.0.11",
+    "version": "1.0.12",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
     "scheme": "worldsports",
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.naor823.WorldSports",
-      "buildNumber": "16",
+      "buildNumber": "17",
       "deploymentTarget": "16.4",
       "icon": "./assets/notification-icon.png",
       "entitlements": {
@@ -35,7 +35,7 @@
         "foregroundImage": "./assets/icon.png",
         "backgroundColor": "#030703"
       },
-      "versionCode": 16,
+      "versionCode": 17,
       "permissions": [
         "ACCESS_FINE_LOCATION",
         "ACCESS_COARSE_LOCATION",

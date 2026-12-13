@@ -1,126 +1,426 @@
 import React, { useState } from 'react';
-import { StyleSheet, Text, View, ScrollView, TouchableOpacity, Alert, Linking } from 'react-native';
+import {
+  StyleSheet,
+  Text,
+  View,
+  ScrollView,
+  TouchableOpacity,
+  Alert,
+  Linking,
+  Modal,
+  I18nManager,
+  DevSettings,
+} from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useLanguage } from '../../context/LanguageContext';
+import { SUPPORTED_LANGUAGES, LanguageCode } from '../../i18n/languages';
 
-export default function SettingsScreen({ navigation, onLogout }: { navigation?: any; onLogout?: () => void }) {
-  const [accountType, setAccountType] = useState('Personal');
+export default function SettingsScreen({
+  navigation,
+  onLogout,
+}: {
+  navigation?: any;
+  onLogout?: () => void;
+}) {
+  const { t, tForLanguage, language, languageInfo, isRTL, setLanguage } = useLanguage();
+  const [languagesModalOpen, setLanguagesModalOpen] = useState(false);
+
+  const applyLanguageAndSync = async (code: LanguageCode) => {
+    const selectedLang = SUPPORTED_LANGUAGES.find(item => item.code === code);
+    const nextRTL = Boolean(selectedLang?.isRTL);
+
+    setLanguagesModalOpen(false);
+    await setLanguage(code);
+
+    if (I18nManager.isRTL !== nextRTL) {
+      I18nManager.allowRTL(nextRTL);
+      I18nManager.forceRTL(nextRTL);
+      try {
+        DevSettings.reload();
+        return;
+      } catch {
+        // במקרה ש-DevSettings.reload לא זמין בסביבה הנוכחית
+      }
+    }
+
+    const label = selectedLang
+      ? `${selectedLang.flag} ${selectedLang.nativeName} (${selectedLang.name})`
+      : code.toUpperCase();
+
+    Alert.alert(
+      tForLanguage(code, 'languageUpdatedTitle'),
+      tForLanguage(code, 'languageUpdatedMsg', { lang: label })
+    );
+  };
 
   const handleLogout = async () => {
-    Alert.alert('התנתקות', 'האם אתה בטוח שתרצה להתנתק מהחשבון?', [
-      { text: 'ביטול', style: 'cancel' },
-      { 
-        text: 'התנתק', 
-        style: 'destructive', 
+    Alert.alert(t('logout'), t('logoutConfirmMsg'), [
+      { text: t('cancel'), style: 'cancel' },
+      {
+        text: t('logout'),
+        style: 'destructive',
         onPress: async () => {
           await AsyncStorage.removeItem('@saved_user_email');
           if (onLogout) onLogout();
-        } 
-      }
+        },
+      },
     ]);
   };
 
   const renderSectionHeader = (title: string) => (
-    <Text style={styles.sectionHeader}>{title}</Text>
+    <Text
+      style={[
+        styles.sectionHeader,
+        {
+          textAlign: isRTL ? 'right' : 'left',
+          writingDirection: isRTL ? 'rtl' : 'ltr',
+        },
+      ]}
+    >
+      {title}
+    </Text>
   );
 
   const renderSettingItem = (
-    icon: keyof typeof Ionicons.glyphMap, 
-    title: string, 
-    value?: string, 
-    onPress?: () => void, 
+    icon: keyof typeof Ionicons.glyphMap,
+    title: string,
+    value?: string,
+    onPress?: () => void,
     isDestructive: boolean = false
   ) => (
-    <TouchableOpacity style={styles.settingItem} onPress={onPress} activeOpacity={0.7}>
-      <View style={styles.settingLeft}>
-        <Ionicons name={icon} size={20} color={isDestructive ? '#EF4444' : '#FAFAFA'} style={styles.settingIcon} />
-        <Text style={[styles.settingText, isDestructive && { color: '#EF4444' }]}>{title}</Text>
+    <TouchableOpacity
+      style={[styles.settingItem, { flexDirection: isRTL ? 'row-reverse' : 'row' }]}
+      onPress={onPress}
+      activeOpacity={0.7}
+    >
+      <View
+        style={[
+          styles.settingLeft,
+          {
+            flexDirection: isRTL ? 'row-reverse' : 'row',
+            marginRight: isRTL ? 0 : 10,
+            marginLeft: isRTL ? 10 : 0,
+          },
+        ]}
+      >
+        <Ionicons
+          name={icon}
+          size={20}
+          color={isDestructive ? '#EF4444' : '#FAFAFA'}
+          style={[
+            styles.settingIcon,
+            { marginRight: isRTL ? 0 : 14, marginLeft: isRTL ? 14 : 0 },
+          ]}
+        />
+        <Text
+          style={[
+            styles.settingText,
+            {
+              textAlign: isRTL ? 'right' : 'left',
+              writingDirection: isRTL ? 'rtl' : 'ltr',
+            },
+            isDestructive && { color: '#EF4444' },
+          ]}
+        >
+          {title}
+        </Text>
       </View>
-      <View style={styles.settingRight}>
+
+      <View style={[styles.settingRight, { flexDirection: isRTL ? 'row-reverse' : 'row' }]}>
         {value ? <Text style={styles.settingValue}>{value}</Text> : null}
-        <Ionicons name="chevron-forward" size={16} color="#71717A" />
+        <Ionicons
+          name={isRTL ? 'chevron-back' : 'chevron-forward'}
+          size={16}
+          color="#71717A"
+        />
       </View>
     </TouchableOpacity>
   );
 
   return (
     <View style={styles.container}>
-      {/* כותרת עליונה */}
-      <View style={styles.headerRow}>
-        <TouchableOpacity onPress={() => navigation?.goBack ? navigation.goBack() : null} style={styles.backButton}>
-          <Ionicons name="chevron-back" size={24} color="#FAFAFA" />
+      <View style={[styles.headerRow, { flexDirection: isRTL ? 'row-reverse' : 'row' }]}>
+        <TouchableOpacity
+          onPress={() => (navigation?.goBack ? navigation.goBack() : null)}
+          style={styles.backButton}
+        >
+          <Ionicons
+            name={isRTL ? 'chevron-forward' : 'chevron-back'}
+            size={24}
+            color="#FAFAFA"
+          />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Settings and activity</Text>
+        <Text style={styles.headerTitle}>{t('settingsAndActivity')}</Text>
         <View style={{ width: 24 }} />
       </View>
 
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
-        
-        {/* חיפוש בהגדרות */}
-        <TouchableOpacity style={styles.searchBar} activeOpacity={0.8}>
-          <Ionicons name="search" size={18} color="#71717A" style={{ marginRight: 8 }} />
-          <Text style={styles.searchText}>Search</Text>
+        <TouchableOpacity
+          style={[styles.searchBar, { flexDirection: isRTL ? 'row-reverse' : 'row' }]}
+          activeOpacity={0.8}
+        >
+          <Ionicons
+            name="search"
+            size={18}
+            color="#71717A"
+            style={{ marginRight: isRTL ? 0 : 8, marginLeft: isRTL ? 8 : 0 }}
+          />
+          <Text
+            style={[
+              styles.searchText,
+              {
+                textAlign: isRTL ? 'right' : 'left',
+                writingDirection: isRTL ? 'rtl' : 'ltr',
+              },
+            ]}
+          >
+            {t('search')}
+          </Text>
         </TouchableOpacity>
 
-        {/* Your account */}
-        {renderSectionHeader('Your account')}
-        {renderSettingItem('person-outline', 'Meta Account', 'Password, security, personal details', () => {
-          Alert.alert('Meta Account', 'ניהול פרטי חשבון אבטחה ופרופיל.');
+        {renderSectionHeader(t('yourAccount'))}
+        {renderSettingItem('person-outline', t('metaAccount'), t('accountDetailsSub'), () => {
+          Alert.alert(t('metaAccount'), t('accountDetailsDesc'));
         })}
 
-        {/* How you use your app */}
-        {renderSectionHeader('How you use World Sports')}
-        {renderSettingItem('bookmark-outline', 'Saved', '', () => Alert.alert('Saved', 'הפוסטים השמורים שלך.'))}
-        {renderSettingItem('time-outline', 'Your activity', '', () => Alert.alert('Your activity', 'ניהול זמן מסך ופעילות.'))}
-        {renderSettingItem('notifications-outline', 'Notifications', 'On', () => Alert.alert('Notifications', 'הגדרות התראות פוש.'))}
-        {renderSettingItem('moon-outline', 'Time management', '', () => Alert.alert('Time management', 'הגבלת שימוש יומית.'))}
+        {renderSectionHeader(t('howYouUseApp', { app: t('appName') }))}
+        {renderSettingItem('bookmark-outline', t('saved'), '', () =>
+          Alert.alert(t('saved'), t('savedDesc'))
+        )}
+        {renderSettingItem('time-outline', t('yourActivity'), '', () =>
+          Alert.alert(t('yourActivity'), t('yourActivityDesc'))
+        )}
+        {renderSettingItem('notifications-outline', t('notifications'), t('onStatus'), () =>
+          Alert.alert(t('notifications'), t('notificationsDesc'))
+        )}
+        {renderSettingItem('moon-outline', t('timeManagement'), '', () =>
+          Alert.alert(t('timeManagement'), t('timeManagementDesc'))
+        )}
 
-        {/* Who can see your content */}
-        {renderSectionHeader('Who can see your content')}
-        {renderSettingItem('lock-closed-outline', 'Account privacy', 'Public', () => Alert.alert('Privacy', 'שינוי סטטוס חשבון לציבורי או פרטי.'))}
-        {renderSettingItem('people-outline', 'Close Friends', '0', () => Alert.alert('Close Friends', 'ניהול רשימת חברים קרובים.'))}
-        {renderSettingItem('eye-off-outline', 'Hide story and live', '', () => Alert.alert('Hide', 'הסתרת סטטוסים ושידורים.'))}
+        {renderSectionHeader(t('whoCanSeeContent'))}
+        {renderSettingItem('lock-closed-outline', t('accountPrivacy'), t('publicStatus'), () =>
+          Alert.alert(t('privacy'), t('privacyDesc'))
+        )}
+        {renderSettingItem('people-outline', t('closeFriends'), '0', () =>
+          Alert.alert(t('closeFriends'), t('closeFriendsDesc'))
+        )}
+        {renderSettingItem('eye-off-outline', t('hideStoryAndLive'), '', () =>
+          Alert.alert(t('hide'), t('hideDesc'))
+        )}
 
-        {/* How others can interact with you */}
-        {renderSectionHeader('How others can interact with you')}
-        {renderSettingItem('chatbubble-outline', 'Messages and story replies', '', () => Alert.alert('Messages', 'הגדרות מי יכול לשלוח הודעות.'))}
-        {renderSettingItem('at-outline', 'Tags and mentions', '', () => Alert.alert('Tags', 'ניהול תיוגים בפסטים ובסטורי.'))}
-        {renderSettingItem('chatbubbles-outline', 'Comments', '', () => Alert.alert('Comments', 'סינון תגובות פוגעניות.'))}
+        {renderSectionHeader(t('howOthersInteract'))}
+        {renderSettingItem('chatbubble-outline', t('messagesAndReplies'), '', () =>
+          Alert.alert(t('tabMessages'), t('messagesPrivacyDesc'))
+        )}
+        {renderSettingItem('at-outline', t('tagsAndMentions'), '', () =>
+          Alert.alert(t('tags'), t('tagsDesc'))
+        )}
+        {renderSettingItem('chatbubbles-outline', t('commentsTitle'), '', () =>
+          Alert.alert(t('commentsTitle'), t('commentsFilterDesc'))
+        )}
 
-        {/* Your app and media */}
-        {renderSectionHeader('Your app and media')}
-        {renderSettingItem('phone-portrait-outline', 'Device permissions', '', () => Alert.alert('Permissions', 'גישה למצלמה, מיקום ונוטיפיקציות.'))}
-        {renderSettingItem('language-outline', 'Language and translations', 'English', () => Alert.alert('Language', 'שינוי שפת האפליקציה.'))}
-        {renderSettingItem('cellular-outline', 'Media quality', '', () => Alert.alert('Media Quality', 'איכות העלאת תמונות וסרטונים.'))}
+        {renderSectionHeader(t('yourAppAndMedia'))}
+        {renderSettingItem('phone-portrait-outline', t('devicePermissions'), '', () =>
+          Alert.alert(t('permissions'), t('permissionsDesc'))
+        )}
+        {renderSettingItem(
+          'language-outline',
+          t('languagesButton'),
+          `${languageInfo.flag} ${languageInfo.nativeName}`,
+          () => setLanguagesModalOpen(true)
+        )}
+        {renderSettingItem('cellular-outline', t('mediaQuality'), '', () =>
+          Alert.alert(t('mediaQuality'), t('mediaQualityDesc'))
+        )}
 
-        {/* More info and support */}
-        {renderSectionHeader('More info and support')}
-        {renderSettingItem('help-circle-outline', 'Help', '', () => Linking.openURL('https://support.google.com'))}
-        {renderSettingItem('shield-checkmark-outline', 'Privacy Center', '', () => Linking.openURL('https://privacy.google.com'))}
-        {renderSettingItem('information-circle-outline', 'About', '', () => Alert.alert('About World Sports', 'גרסה 1.0.0 - כל הזכויות שמורות.'))}
+        {renderSectionHeader(t('moreInfoAndSupport'))}
+        {renderSettingItem('help-circle-outline', t('help'), '', () =>
+          Linking.openURL('https://support.google.com')
+        )}
+        {renderSettingItem('shield-checkmark-outline', t('privacyCenter'), '', () =>
+          Linking.openURL('https://privacy.google.com')
+        )}
+        {renderSettingItem('information-circle-outline', t('about'), '', () =>
+          Alert.alert(t('aboutApp', { app: t('appName') }), t('aboutDesc'))
+        )}
 
-        {/* Login / Logout */}
-        {renderSectionHeader('Login')}
-        {renderSettingItem('log-out-outline', 'Log out', '', handleLogout, true)}
-
+        {renderSectionHeader(t('loginSection'))}
+        {renderSettingItem('log-out-outline', t('logout'), '', handleLogout, true)}
       </ScrollView>
+
+      <Modal
+        visible={languagesModalOpen}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setLanguagesModalOpen(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <View style={[styles.modalHeader, { flexDirection: isRTL ? 'row-reverse' : 'row' }]}>
+              <Text style={styles.modalTitle}>
+                {t('selectLanguage')} ({SUPPORTED_LANGUAGES.length})
+              </Text>
+              <TouchableOpacity onPress={() => setLanguagesModalOpen(false)} style={styles.closeBtn}>
+                <Ionicons name="close" size={22} color="#FAFAFA" />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.langList}>
+              {SUPPORTED_LANGUAGES.map(langItem => {
+                const active = langItem.code === language;
+                return (
+                  <TouchableOpacity
+                    key={langItem.code}
+                    style={[
+                      styles.langRow,
+                      { flexDirection: isRTL ? 'row-reverse' : 'row' },
+                      active && styles.langRowActive,
+                    ]}
+                    onPress={() => applyLanguageAndSync(langItem.code)}
+                    activeOpacity={0.75}
+                  >
+                    <View
+                      style={[
+                        styles.langLeft,
+                        { flexDirection: isRTL ? 'row-reverse' : 'row' },
+                      ]}
+                    >
+                      <Text style={styles.langFlag}>{langItem.flag}</Text>
+                      <View>
+                        <Text
+                          style={[
+                            styles.langNative,
+                            { textAlign: isRTL ? 'right' : 'left' },
+                          ]}
+                        >
+                          {langItem.nativeName}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.langEnglish,
+                            { textAlign: isRTL ? 'right' : 'left' },
+                          ]}
+                        >
+                          {langItem.name}
+                          {langItem.code === 'en' ? ` • ${t('defaultBadge')}` : ''}
+                        </Text>
+                      </View>
+                    </View>
+
+                    {active ? (
+                      <Ionicons name="checkmark-circle" size={22} color="#22C55E" />
+                    ) : (
+                      <Ionicons
+                        name={isRTL ? 'chevron-back' : 'chevron-forward'}
+                        size={18}
+                        color="#71717A"
+                      />
+                    )}
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#09090B' },
-  headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 16, paddingTop: 50, paddingBottom: 12, backgroundColor: '#121215', borderBottomWidth: 1, borderBottomColor: '#27272A' },
+  headerRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingTop: 50,
+    paddingBottom: 12,
+    backgroundColor: '#121215',
+    borderBottomWidth: 1,
+    borderBottomColor: '#27272A',
+  },
   backButton: { padding: 4 },
   headerTitle: { color: '#FAFAFA', fontSize: 16, fontWeight: 'bold' },
   scrollContent: { paddingHorizontal: 16, paddingBottom: 40 },
-  searchBar: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#18181B', borderRadius: 10, paddingHorizontal: 12, height: 40, marginVertical: 14, borderWidth: 1, borderColor: '#27272A' },
+  searchBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#18181B',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    height: 40,
+    marginVertical: 14,
+    borderWidth: 1,
+    borderColor: '#27272A',
+  },
   searchText: { color: '#71717A', fontSize: 14 },
-  sectionHeader: { color: '#71717A', fontSize: 13, fontWeight: '700', marginTop: 20, marginBottom: 8, textTransform: 'uppercase', letterSpacing: 0.5 },
-  settingItem: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 12, borderBottomWidth: 0.5, borderBottomColor: '#18181B' },
+  sectionHeader: {
+    color: '#71717A',
+    fontSize: 13,
+    fontWeight: '700',
+    marginTop: 20,
+    marginBottom: 8,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  settingItem: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 12,
+    borderBottomWidth: 0.5,
+    borderBottomColor: '#18181B',
+  },
   settingLeft: { flexDirection: 'row', alignItems: 'center', flex: 1, marginRight: 10 },
   settingIcon: { marginRight: 14, width: 22 },
   settingText: { color: '#FAFAFA', fontSize: 14, fontWeight: '500' },
   settingRight: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  settingValue: { color: '#71717A', fontSize: 12 }
+  settingValue: { color: '#71717A', fontSize: 12 },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.75)',
+    justifyContent: 'flex-end',
+  },
+  modalCard: {
+    backgroundColor: '#121215',
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    maxHeight: '85%',
+    paddingBottom: 28,
+    borderTopWidth: 1,
+    borderColor: '#27272A',
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 18,
+    paddingVertical: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: '#27272A',
+  },
+  modalTitle: { color: '#FAFAFA', fontSize: 16, fontWeight: '700' },
+  closeBtn: { padding: 4 },
+  langList: { paddingHorizontal: 14, paddingTop: 10 },
+  langRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    marginBottom: 6,
+    backgroundColor: '#18181B',
+  },
+  langRowActive: {
+    borderWidth: 1,
+    borderColor: '#22C55E',
+    backgroundColor: 'rgba(34, 197, 94, 0.1)',
+  },
+  langLeft: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  langFlag: { fontSize: 22 },
+  langNative: { color: '#FAFAFA', fontSize: 15, fontWeight: '600' },
+  langEnglish: { color: '#A1A1AA', fontSize: 12, marginTop: 1 },
 });

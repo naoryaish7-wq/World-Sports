@@ -274,13 +274,30 @@ const normalizeCity = (rawCity?: string): string => {
     .join(' ');
 };
 
-const formatUserLocationAndAge = (user?: UserProfile | null, fallbackCity: string = 'Current Location') => {
-  const cityText = normalizeCity(user?.city) !== 'Current Location' ? normalizeCity(user?.city) : fallbackCity;
-  const countryText = normalizeCity(user?.country) !== 'Current Location'
-    ? normalizeCity(user?.country)
-    : ((user?.country || '').trim() || 'Israel');
-  const ageText = user?.age ? `Age: ${user.age}` : 'Age: N/A';
-  return `📍 ${cityText}, ${countryText} | ${ageText}`;
+const normalizeCountry = (rawCountry?: string): string => {
+  const value = (rawCountry || '').trim();
+  if (!value) return 'Israel';
+  const lower = value.toLowerCase();
+  if (lower === 'israel' || value === 'ישראל') return 'Israel';
+  if (lower === 'usa' || lower === 'united states' || lower === 'us' || value === 'ארצות הברית' || value === 'ארה"ב') return 'United States';
+  if (lower === 'uk' || lower === 'united kingdom' || lower === 'england' || value === 'בריטניה' || value === 'אנגליה') return 'United Kingdom';
+  if (lower === 'spain' || value === 'ספרד') return 'Spain';
+  if (lower === 'france' || value === 'צרפת') return 'France';
+  if (lower === 'germany' || value === 'גרמניה') return 'Germany';
+  if (lower === 'brazil' || value === 'ברזיל') return 'Brazil';
+  if (lower === 'argentina' || value === 'ארגנטינה') return 'Argentina';
+  if (lower === 'portugal' || value === 'פורטוגל') return 'Portugal';
+  if (lower === 'netherlands' || lower === 'holland' || value === 'הולנד') return 'Netherlands';
+  if (lower === 'canada' || value === 'קנדה') return 'Canada';
+  return value.charAt(0).toUpperCase() + value.slice(1);
+};
+
+const formatUserLocationAndAge = (user?: UserProfile | null, fallbackCity: string = 'Netanya') => {
+  const country = normalizeCountry(user?.country);
+  const cityRaw = normalizeCity(user?.city);
+  const city = cityRaw !== 'Current Location' ? cityRaw : (normalizeCity(fallbackCity) !== 'Current Location' ? normalizeCity(fallbackCity) : 'Netanya');
+  const age = user?.age || 20;
+  return `📍 ${country}, ${city} | Age: ${age}`;
 };
 
 const generateInviteCode = () => {
@@ -570,16 +587,14 @@ export default function RadarScreen() {
 
   const [selectedUserModalId, setSelectedUserModalId] = useState<string | null>(null);
   const [targetProfileUser, setTargetProfileUser] = useState<UserProfile | null>(null);
-  const [targetLiveCity, setTargetLiveCity] = useState<string | null>(null);
   const [targetUserPosts, setTargetUserPosts] = useState<PostItem[]>([]);
   const [targetActiveModalList, setTargetActiveModalList] = useState<'followers' | 'following' | null>(null);
 
   const [selectedPostModal, setSelectedPostModal] = useState<PostItem | null>(null);
   const [commentsModalPost, setCommentsModalPost] = useState<PostItem | null>(null);
   const [modalCommentInput, setModalCommentInput] = useState('');
-  const [reportModalPost, setReportModalPost] = useState<PostItem | null>(null);
-  const [reportReason, setReportReason] = useState('');
-  const [submittingReport, setSubmittingReport] = useState(false);
+  const [pendingReportPost, setPendingReportPost] = useState<PostItem | null>(null);
+  const [submittingReportPostId, setSubmittingReportPostId] = useState<string | null>(null);
 
   const [zoomedAvatarUri, setZoomedAvatarUri] = useState<string | null>(null);
   const [teamAverageAge, setTeamAverageAge] = useState<number | string>('Calculating...');
@@ -1054,9 +1069,11 @@ export default function RadarScreen() {
   useEffect(() => {
     if (!selectedUserModalId) {
       setTargetProfileUser(null);
-      setTargetLiveCity(null);
       setTargetUserPosts([]);
       setTargetActiveModalList(null);
+      setSelectedPostModal(null);
+      setCommentsModalPost(null);
+      setPendingReportPost(null);
       return;
     }
 
@@ -1070,45 +1087,6 @@ export default function RadarScreen() {
 
     return () => unsubscribe();
   }, [selectedUserModalId]);
-
-  useEffect(() => {
-    let isCancelled = false;
-    const resolveTargetCityFromCoords = async () => {
-      if (!targetProfileUser) {
-        setTargetLiveCity(null);
-        return;
-      }
-
-      if (typeof targetProfileUser.latitude === 'number' && typeof targetProfileUser.longitude === 'number') {
-        try {
-          const geo = await Location.reverseGeocodeAsync({
-            latitude: targetProfileUser.latitude,
-            longitude: targetProfileUser.longitude,
-          });
-          if (!isCancelled && geo.length > 0) {
-            const rawLoc = geo[0].city || geo[0].subregion || geo[0].region || '';
-            const normalized = normalizeCity(rawLoc);
-            if (normalized && normalized !== 'Current Location') {
-              setTargetLiveCity(normalized);
-              return;
-            }
-          }
-        } catch (err) {
-          console.error('Error reverse geocoding target user city:', err);
-        }
-      }
-
-      if (!isCancelled) {
-        const fallbackCity = normalizeCity(targetProfileUser.city);
-        setTargetLiveCity(fallbackCity !== 'Current Location' ? fallbackCity : autoCity);
-      }
-    };
-
-    resolveTargetCityFromCoords();
-    return () => {
-      isCancelled = true;
-    };
-  }, [targetProfileUser, autoCity]);
 
   useEffect(() => {
     const unsubscribe = onSnapshot(
@@ -1130,18 +1108,46 @@ export default function RadarScreen() {
   }, []);
 
   useEffect(() => {
-    if (!targetProfileUser) return;
+    if (!targetProfileUser) {
+      setTargetUserPosts([]);
+      return;
+    }
+
     if (isBlockedBidirectional(targetProfileUser.uid, targetProfileUser.name || targetProfileUser.userName || targetProfileUser.displayName)) {
       setTargetUserPosts([]);
       return;
     }
-    const tName = (targetProfileUser.name || targetProfileUser.userName || targetProfileUser.displayName || '').trim().toLowerCase();
-    const filtered = allPosts.filter(p =>
-      p.userId === targetProfileUser.uid ||
-      (p.userName && p.userName.trim().toLowerCase() === tName) ||
-      (p.authorName && p.authorName.trim().toLowerCase() === tName)
-    );
-    setTargetUserPosts(filtered);
+
+    const normalize = (value?: string) => (value || '').trim().toLowerCase();
+    const targetUid = normalize(targetProfileUser.uid);
+    const targetName = normalize(targetProfileUser.name || targetProfileUser.userName || targetProfileUser.displayName);
+    const targetEmail = normalize((targetProfileUser as any).email);
+    const targetEmailId = targetEmail ? targetEmail.replace(/[^a-z0-9]/g, '_') : '';
+
+    const profilePosts = allPosts.filter((post: any) => {
+      const postUserId = normalize(post.userId);
+      const postEmail = normalize(post.userEmail);
+      const postName = normalize(post.userName || post.authorName);
+      const postEmailId = postEmail ? postEmail.replace(/[^a-z0-9]/g, '_') : '';
+
+      return (
+        (!!targetUid && postUserId === targetUid) ||
+        (!!targetEmail && postEmail === targetEmail) ||
+        (!!targetEmailId && (postUserId === targetEmailId || postEmailId === targetEmailId)) ||
+        (!!targetName && postName === targetName)
+      );
+    });
+
+    const getPostTime = (value: any) => {
+      if (!value) return 0;
+      if (typeof value.toMillis === 'function') return value.toMillis();
+      if (typeof value.toDate === 'function') return value.toDate().getTime();
+      const time = new Date(value).getTime();
+      return Number.isNaN(time) ? 0 : time;
+    };
+
+    profilePosts.sort((a, b) => getPostTime(b.createdAt) - getPostTime(a.createdAt));
+    setTargetUserPosts(profilePosts);
   }, [targetProfileUser, allPosts, isBlockedBidirectional]);
 
   useEffect(() => {
@@ -1374,13 +1380,35 @@ export default function RadarScreen() {
   };
 
   const openUserProfileById = useCallback((userId?: string, playerName?: string) => {
+    const cleanUserId = (userId || '').trim();
     const cleanPlayerName = (playerName || '').trim().toLowerCase();
     const myCurrentName = (userName || '').trim().toLowerCase();
 
-    if (
-      (userId && currentUserId && userId === currentUserId) ||
-      (cleanPlayerName && myCurrentName && cleanPlayerName === myCurrentName)
-    ) {
+    if (cleanUserId && currentUserId && cleanUserId === currentUserId) {
+      return;
+    }
+
+    let foundUser = cleanUserId
+      ? allUsersList.find(u => u.uid === cleanUserId)
+      : undefined;
+
+    if (!foundUser && cleanPlayerName) {
+      foundUser = allUsersList.find(u => {
+        const uN = (u.name || u.userName || u.displayName || '').trim().toLowerCase();
+        return uN === cleanPlayerName;
+      });
+    }
+
+    const resolvedTargetId = foundUser?.uid || cleanUserId;
+    if (!resolvedTargetId) {
+      return;
+    }
+
+    if (currentUserId && resolvedTargetId === currentUserId) {
+      return;
+    }
+
+    if (!cleanUserId && cleanPlayerName && myCurrentName && cleanPlayerName === myCurrentName) {
       return;
     }
 
@@ -1392,26 +1420,15 @@ export default function RadarScreen() {
     setSelectedGame(null);
     setStudioGameId(null);
     setDrawStudioModalVisible(false);
+    setTargetActiveModalList(null);
     setSelectedPostModal(null);
     setCommentsModalPost(null);
-    setReportModalPost(null);
-    setTargetActiveModalList(null);
+    setPendingReportPost(null);
 
-    let found: UserProfile | undefined = undefined;
-    if (userId) {
-      found = allUsersList.find(u => u.uid === userId);
+    if (foundUser) {
+      setTargetProfileUser(foundUser);
     }
-    if (!found && playerName) {
-      found = allUsersList.find(u => {
-        const uN = (u.name || u.userName || u.displayName || '').trim().toLowerCase();
-        return uN === cleanPlayerName;
-      });
-    }
-
-    const nextTargetId = found?.uid || userId || null;
-    if (nextTargetId) {
-      setSelectedUserModalId(nextTargetId);
-    }
+    setSelectedUserModalId(resolvedTargetId);
   }, [allUsersList, currentUserId, userName]);
 
   const handleToggleFollowTarget = async () => {
@@ -1450,7 +1467,7 @@ export default function RadarScreen() {
           pendingRequests: [...(targetProfileUser.pendingRequests || []), currentUserId]
         });
 
-        const reqMsg = `${activeFollowerName} requested to follow you. 🔒`;
+        const reqMsg = `${activeFollowerName} requested to follow you.`;
         await addDoc(collection(db, 'users', targetProfileUser.uid, 'notifications'), {
           senderUid: currentUserId,
           type: 'follow_request',
@@ -1460,7 +1477,7 @@ export default function RadarScreen() {
           status: 'pending'
         });
 
-        await sendPushNotificationToUser(targetProfileUser.uid, 'Follow Request 🔒', reqMsg, {
+        await sendPushNotificationToUser(targetProfileUser.uid, 'Follow Request', reqMsg, {
           type: 'follow_request',
           senderUid: currentUserId,
         });
@@ -1472,17 +1489,17 @@ export default function RadarScreen() {
           followers: [...(targetProfileUser.followers || []), currentUserId]
         });
 
-        const followMsg = `${activeFollowerName} started following you! 🤝`;
+        const followMsg = `${activeFollowerName} started following you.`;
         await addDoc(collection(db, 'users', targetProfileUser.uid, 'notifications'), {
           senderUid: currentUserId,
-          type: 'new_follower',
+          type: 'follow_request',
           message: followMsg,
           isRead: false,
           createdAt: serverTimestamp(),
-          status: 'unread'
+          status: 'accepted'
         });
 
-        await sendPushNotificationToUser(targetProfileUser.uid, 'New Follower 🤝', followMsg, {
+        await sendPushNotificationToUser(targetProfileUser.uid, 'New Follower', followMsg, {
           type: 'new_follower',
           senderUid: currentUserId,
         });
@@ -1529,7 +1546,7 @@ export default function RadarScreen() {
 
     Alert.alert(
       'Block User',
-      `Block ${targetDisplayName}? You won't see each other's content or interact with each other.`,
+      `Block ${targetDisplayName}? You won't see each other's content or communicate with each other.`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -1628,59 +1645,53 @@ export default function RadarScreen() {
     }
   };
 
-  const submitPostReportToFirestore = useCallback(async (targetPost: PostItem, finalReason: string) => {
-    const postRef = doc(db, 'posts', targetPost.id);
+  const handleOpenReportFromModal = useCallback((postToReport: PostItem) => {
+    if (timeoutRef.current) {
+      clearTimeout(timeoutRef.current);
+      timeoutRef.current = null;
+    }
+    setPendingReportPost(postToReport);
+  }, []);
+
+  const handleConfirmReportPost = useCallback(async () => {
+    const targetPost = pendingReportPost;
+    if (!targetPost?.id || submittingReportPostId === targetPost.id) return;
+
+    setSubmittingReportPostId(targetPost.id);
     const reportEntry = {
       reportedBy: currentUserId || userName || 'anonymous',
       reporterName: userName || 'Player',
-      reason: finalReason,
+      reason: 'inappropriate content',
       createdAt: new Date().toISOString(),
     };
 
-    await updateDoc(postRef, {
-      reports: arrayUnion(reportEntry),
-    }).catch(() => {});
-
-    await addDoc(collection(db, 'reports'), {
-      targetType: 'post',
-      postId: targetPost.id,
-      postOwnerId: targetPost.userId || '',
-      postOwnerName: targetPost.userName || targetPost.authorName || '',
-      postCaption: targetPost.caption || targetPost.text || '',
-      reportedByUid: currentUserId || '',
-      reportedByName: userName || 'Player',
-      reason: finalReason,
-      sourceScreen: 'RadarFeed',
-      createdAt: serverTimestamp(),
-    });
-  }, [currentUserId, userName]);
-
-  const handleReportPostPress = useCallback((post: PostItem) => {
-    setReportReason('');
-    setReportModalPost(post);
-  }, []);
-
-  const handleSubmitPostReport = async (reasonOverride?: string) => {
-    if (!reportModalPost) return;
-    const finalReason = (reasonOverride ?? reportReason).trim();
-    if (!finalReason) {
-      Alert.alert('Missing Reason', 'Please select or enter a reason for reporting this post.');
-      return;
-    }
-
-    setSubmittingReport(true);
     try {
-      await submitPostReportToFirestore(reportModalPost, finalReason);
-      setReportReason('');
-      setReportModalPost(null);
-      Alert.alert('Report Submitted 🚨', 'Thank you. Your report has been received for review.');
+      await updateDoc(doc(db, 'posts', targetPost.id), {
+        reports: arrayUnion(reportEntry),
+      }).catch(() => {});
+
+      await addDoc(collection(db, 'reports'), {
+        targetType: 'post',
+        postId: targetPost.id,
+        postOwnerId: targetPost.userId || '',
+        postOwnerName: targetPost.userName || targetPost.authorName || '',
+        postCaption: targetPost.caption || targetPost.text || '',
+        reportedByUid: currentUserId || '',
+        reportedByName: userName || 'Player',
+        reason: 'inappropriate content',
+        sourceScreen: 'Radar',
+        createdAt: serverTimestamp(),
+      });
+
+      setPendingReportPost(null);
+      Alert.alert('Thank You', 'The report has been submitted to administration. We will review it shortly.');
     } catch (e) {
       console.error('Error submitting post report:', e);
-      Alert.alert('Error', 'Could not submit report. Please try again.');
+      Alert.alert('Error', 'Could not submit report.');
     } finally {
-      setSubmittingReport(false);
+      setSubmittingReportPostId(null);
     }
-  };
+  }, [pendingReportPost, currentUserId, userName, submittingReportPostId]);
 
   const handleRunAutoDraw = async () => {
     if (!studioGame) return;
@@ -2523,7 +2534,7 @@ export default function RadarScreen() {
   const hasRequestedFollow = targetProfileUser?.pendingRequests?.includes(currentUserId || '');
   const isPrivateAccount = targetProfileUser?.isPrivate === true;
 
-  const canViewPostsContent = !isAnyBlockBetweenUs && (isViewingMyOwnProfile || !isPrivateAccount || isApprovedFollower);
+  const canViewFullProfile = !isAnyBlockBetweenUs && (isViewingMyOwnProfile || !isPrivateAccount || isApprovedFollower);
   const activeCustomSports = selectedSportFilters.filter(s => s !== 'All');
   const currentFilterSportStyle = activeCustomSports.length === 1
     ? getSportIconAndColor(activeCustomSports[0], isLightMode)
@@ -2533,8 +2544,6 @@ export default function RadarScreen() {
     : activeCustomSports.length === 1
       ? activeCustomSports[0]
       : `${activeCustomSports[0]} +${activeCustomSports.length - 1}`;
-
-  const displayedProfileCity = targetLiveCity || normalizeCity(targetProfileUser?.city) || autoCity;
 
   return (
     <View style={styles.container}>
@@ -3537,12 +3546,17 @@ export default function RadarScreen() {
         </View>
       </Modal>
 
-      {/* Home-Style Player Profile Modal */}
       <Modal
-        visible={!!selectedUserModalId && !targetActiveModalList && !selectedPostModal && !commentsModalPost && !reportModalPost}
+        visible={!!selectedUserModalId && !targetActiveModalList && !selectedPostModal && !commentsModalPost && !pendingReportPost}
         animationType="slide"
         transparent={true}
-        onRequestClose={() => setSelectedUserModalId(null)}
+        onRequestClose={() => {
+          setSelectedPostModal(null);
+          setCommentsModalPost(null);
+          setPendingReportPost(null);
+          setTargetActiveModalList(null);
+          setSelectedUserModalId(null);
+        }}
       >
         <View style={styles.modalOverlayCenter}>
           <View style={styles.modalContentHomeStyle}>
@@ -3553,6 +3567,9 @@ export default function RadarScreen() {
               </View>
               <TouchableOpacity
                 onPress={() => {
+                  setSelectedPostModal(null);
+                  setCommentsModalPost(null);
+                  setPendingReportPost(null);
                   setTargetActiveModalList(null);
                   setSelectedUserModalId(null);
                 }}
@@ -3603,19 +3620,19 @@ export default function RadarScreen() {
                     </View>
 
                     {!isAnyBlockBetweenUs && (
-                      <>
-                        <View style={styles.sportsTagsRow}>
-                          {targetSportsList.map((sport: string, index: number) => (
-                            <View key={index} style={styles.sportTagBadge}>
-                              <Text style={styles.sportTagText}>{sport}</Text>
-                            </View>
-                          ))}
-                        </View>
+                      <View style={styles.sportsTagsRow}>
+                        {targetSportsList.map((sport: string, index: number) => (
+                          <View key={index} style={styles.sportTagBadge}>
+                            <Text style={styles.sportTagText}>{sport}</Text>
+                          </View>
+                        ))}
+                      </View>
+                    )}
 
-                        <Text style={styles.profileCity}>
-                          {formatUserLocationAndAge({ ...targetProfileUser, city: displayedProfileCity }, autoCity)}
-                        </Text>
-                      </>
+                    {!isAnyBlockBetweenUs && (
+                      <Text style={styles.profileCity}>
+                        {formatUserLocationAndAge(targetProfileUser, autoCity)}
+                      </Text>
                     )}
                   </View>
 
@@ -3670,10 +3687,10 @@ export default function RadarScreen() {
                             ]}
                           >
                             {isApprovedFollower
-                              ? 'Following ✓'
+                              ? 'Following'
                               : hasRequestedFollow
-                              ? 'Requested ⏳'
-                              : 'Follow Player 🤝'}
+                              ? 'Requested'
+                              : 'Follow Player'}
                           </Text>
                         </TouchableOpacity>
                       )}
@@ -3713,11 +3730,11 @@ export default function RadarScreen() {
                       </Text>
                       <Text style={styles.privateAccountText}>
                         {isTargetBlockedByMe
-                          ? 'Unblock this user to view their profile, posts, or send messages.'
-                          : 'You cannot view this profile or communicate with this user.'}
+                          ? 'Unblock this user to view their profile or posts.'
+                          : 'You cannot view this profile.'}
                       </Text>
                     </View>
-                  ) : canViewPostsContent ? (
+                  ) : canViewFullProfile ? (
                     <>
                       <View style={styles.postsSectionHeader}>
                         <Ionicons name="grid-outline" size={18} color="#EAB308" />
@@ -3737,10 +3754,17 @@ export default function RadarScreen() {
                               <TouchableOpacity
                                 key={post.id}
                                 style={styles.postThumbnailBox}
-                                onPress={() => setSelectedPostModal(post)}
+                                onPress={() => {
+                                  setTargetActiveModalList(null);
+                                  setCommentsModalPost(null);
+                                  setPendingReportPost(null);
+                                  setSelectedPostModal(post);
+                                }}
                                 activeOpacity={0.7}
                               >
-                                {isVid ? (
+                                {post.imageUrl && !isVid ? (
+                                  <Image source={{ uri: post.imageUrl }} style={styles.postThumbnailImage} />
+                                ) : isVid ? (
                                   <View style={[styles.postThumbnailImage, { backgroundColor: '#000', position: 'relative' }]}>
                                     {post.imageUrl ? (
                                       <ProfileVideoThumbnail uri={post.imageUrl} style={styles.postThumbnailImage} />
@@ -3750,7 +3774,12 @@ export default function RadarScreen() {
                                     </View>
                                   </View>
                                 ) : (
-                                  <Image source={{ uri: post.imageUrl }} style={styles.postThumbnailImage} />
+                                  <View style={[styles.postThumbnailImage, styles.textPostThumbnail]}>
+                                    <Ionicons name="document-text-outline" size={22} color="#EAB308" />
+                                    <Text style={styles.postThumbnailText} numberOfLines={5}>
+                                      {post.text || post.caption || 'Text post'}
+                                    </Text>
+                                  </View>
                                 )}
                               </TouchableOpacity>
                             );
@@ -3761,7 +3790,7 @@ export default function RadarScreen() {
                   ) : (
                     <View style={styles.privateAccountBox}>
                       <Ionicons name="lock-closed" size={40} color="#EAB308" style={{ marginBottom: 8 }} />
-                      <Text style={styles.privateAccountTitle}>This Account is Private 🔒</Text>
+                      <Text style={styles.privateAccountTitle}>This Account is Private</Text>
                       <Text style={styles.privateAccountText}>
                         Follow this account to see their photos and videos.
                       </Text>
@@ -3794,7 +3823,7 @@ export default function RadarScreen() {
           <View style={styles.modalContentCenter}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>
-                {targetActiveModalList === 'followers' ? 'Followers 👥' : 'Following 🤝'}
+                {targetActiveModalList === 'followers' ? 'Followers' : 'Following'}
               </Text>
               <TouchableOpacity onPress={() => setTargetActiveModalList(null)} activeOpacity={0.8}>
                 <Ionicons name="close" size={24} color={theme.text} />
@@ -3810,13 +3839,7 @@ export default function RadarScreen() {
                   <TouchableOpacity
                     key={item.uid}
                     style={styles.listItem}
-                    onPress={() => {
-                      setTargetActiveModalList(null);
-                      if (timeoutRef.current) clearTimeout(timeoutRef.current);
-                      timeoutRef.current = setTimeout(() => {
-                        openUserProfileById(item.uid, itemName);
-                      }, 50);
-                    }}
+                    onPress={() => openUserProfileById(item.uid, itemName)}
                     activeOpacity={0.85}
                   >
                     <View style={styles.listAvatar}>
@@ -3842,12 +3865,12 @@ export default function RadarScreen() {
         </View>
       </Modal>
 
-      <Modal visible={!!selectedPostModal && !reportModalPost} animationType="slide" transparent={true} onRequestClose={() => setSelectedPostModal(null)}>
+      <Modal visible={!!selectedPostModal && !commentsModalPost} animationType="slide" transparent={true} onRequestClose={() => { setPendingReportPost(null); setSelectedPostModal(null); }}>
         <View style={styles.modalOverlayCenter}>
           <View style={styles.modalContentHomeStyle}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Post Details 📷</Text>
-              <TouchableOpacity onPress={() => setSelectedPostModal(null)} activeOpacity={0.8} style={styles.closeHomeModalBtn}>
+              <Text style={styles.modalTitle}>Post Details</Text>
+              <TouchableOpacity onPress={() => { setPendingReportPost(null); setSelectedPostModal(null); }} activeOpacity={0.8} style={styles.closeHomeModalBtn}>
                 <Ionicons name="close" size={22} color={theme.text} />
               </TouchableOpacity>
             </View>
@@ -3866,7 +3889,7 @@ export default function RadarScreen() {
                 <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 30 }} nestedScrollEnabled={true}>
                   <View style={styles.postCard}>
                     <View style={styles.postHeader}>
-                      <TouchableOpacity style={styles.postAvatarBox} onPress={() => { setSelectedPostModal(null); openUserProfileById(livePost.userId, ownerName); }} activeOpacity={0.85}>
+                      <TouchableOpacity style={styles.postAvatarBox} onPress={() => openUserProfileById(livePost.userId, ownerName)} activeOpacity={0.85}>
                         {postOwner?.avatar || livePost.avatarUrl ? (
                           <Image source={{ uri: postOwner?.avatar || livePost.avatarUrl }} style={styles.avatarImg} />
                         ) : (
@@ -3877,20 +3900,30 @@ export default function RadarScreen() {
                       </TouchableOpacity>
 
                       <View style={styles.postUserInfo}>
-                        <TouchableOpacity onPress={() => { setSelectedPostModal(null); openUserProfileById(livePost.userId, ownerName); }} activeOpacity={0.85}>
+                        <TouchableOpacity onPress={() => openUserProfileById(livePost.userId, ownerName)} activeOpacity={0.85}>
                           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
                             <Text style={styles.postUserName}>{ownerName}</Text>
                             {postOwner?.isVip && <Ionicons name="checkmark-circle" size={14} color="#EAB308" />}
                           </View>
                         </TouchableOpacity>
+                        <Text style={styles.postTime}>{getTimeAgo(livePost.createdAt)}</Text>
                       </View>
 
                       {livePost.sport && (
                         <View style={styles.sportBadge}>
+                          <Ionicons name={(getSportIconAndColor(livePost.sport, isLightMode).icon + '-outline') as any} size={11} color="#EAB308" />
                           <Text style={styles.sportBadgeText}>{livePost.sport}</Text>
                         </View>
                       )}
-                      <Text style={styles.postTime}>{getTimeAgo(livePost.createdAt)}</Text>
+
+                      <TouchableOpacity
+                        style={styles.headerFlagBtn}
+                        onPress={() => handleOpenReportFromModal(livePost)}
+                        hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                        activeOpacity={0.7}
+                      >
+                        <Ionicons name="flag-outline" size={15} color="#A1A1AA" />
+                      </TouchableOpacity>
                     </View>
 
                     <Text style={styles.postText}>{livePost.caption || livePost.text}</Text>
@@ -3909,93 +3942,56 @@ export default function RadarScreen() {
                       <TouchableOpacity style={styles.actionBtn} onPress={() => toggleLike(livePost.id)} activeOpacity={0.7}>
                         <Ionicons
                           name={currentUserId && livePost.likesList?.includes(currentUserId) ? "heart" : "heart-outline"}
-                          size={20}
-                          color={currentUserId && livePost.likesList?.includes(currentUserId) ? "#EF4444" : theme.textMuted}
+                          size={19}
+                          color={currentUserId && livePost.likesList?.includes(currentUserId) ? "#EF4444" : "#EF4444"}
                         />
                         <Text style={[styles.actionText, currentUserId && livePost.likesList?.includes(currentUserId) && { color: '#EF4444', fontWeight: 'bold' }]}>
                           {livePost.likesList?.length || 0} Likes
                         </Text>
                       </TouchableOpacity>
 
-                      <TouchableOpacity style={styles.actionBtn} onPress={() => { setSelectedPostModal(null); setCommentsModalPost(livePost); }} activeOpacity={0.7}>
-                        <Ionicons name="chatbubble-outline" size={18} color={theme.textMuted} />
+                      <TouchableOpacity style={styles.actionBtn} onPress={() => { setPendingReportPost(null); setSelectedPostModal(null); setCommentsModalPost(livePost); }} activeOpacity={0.7}>
+                        <Ionicons name="chatbubble-outline" size={17} color={theme.textMuted} />
                         <Text style={styles.actionText}>{livePost.comments?.length || 0} Comments</Text>
-                      </TouchableOpacity>
-
-                      <TouchableOpacity
-                        style={styles.actionBtn}
-                        onPress={() => handleReportPostPress(livePost)}
-                        activeOpacity={0.7}
-                      >
-                        <Ionicons name="flag-outline" size={17} color="#EF4444" />
-                        <Text style={[styles.actionText, { color: '#EF4444' }]}>Report</Text>
                       </TouchableOpacity>
                     </View>
                   </View>
                 </ScrollView>
               );
             })()}
-          </View>
-        </View>
-      </Modal>
 
-      <Modal visible={!!reportModalPost} animationType="fade" transparent={true} onRequestClose={() => setReportModalPost(null)}>
-        <View style={styles.modalOverlayCenter}>
-          <View style={styles.modalContentCenter}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Report Post 🚨</Text>
-              <TouchableOpacity
-                onPress={() => {
-                  setReportModalPost(null);
-                  setReportReason('');
-                }}
-                activeOpacity={0.8}
-              >
-                <Ionicons name="close" size={22} color={theme.text} />
-              </TouchableOpacity>
-            </View>
+            {!!pendingReportPost && (
+              <View style={styles.reportConfirmOverlay} pointerEvents="auto">
+                <View style={styles.reportConfirmCard}>
+                  <Text style={styles.reportConfirmTitle}>Report Post</Text>
+                  <Text style={styles.reportConfirmBody}>
+                    Are you sure you want to report this post for inappropriate content?
+                  </Text>
 
-            <Text style={styles.label}>Select a reason:</Text>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
-              {['Spam', 'Inappropriate Content', 'Harassment', 'False Info'].map(preset => {
-                const isPicked = reportReason === preset;
-                return (
-                  <TouchableOpacity
-                    key={preset}
-                    style={[
-                      styles.sportChip,
-                      { marginRight: 0 },
-                      isPicked && { borderColor: '#EF4444', backgroundColor: isLightMode ? '#FEE2E2' : '#2A1215' }
-                    ]}
-                    onPress={() => setReportReason(preset)}
-                    activeOpacity={0.8}
-                  >
-                    <Text style={[styles.sportChipText, isPicked && { color: '#EF4444' }]}>{preset}</Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
+                  <View style={styles.reportConfirmButtonsRow}>
+                    <TouchableOpacity
+                      style={styles.reportCancelBtn}
+                      onPress={() => setPendingReportPost(null)}
+                      activeOpacity={0.8}
+                      disabled={!!submittingReportPostId}
+                    >
+                      <Text style={styles.reportCancelBtnText}>Cancel</Text>
+                    </TouchableOpacity>
 
-            <Text style={styles.label}>Additional details (optional):</Text>
-            <TextInput
-              style={[styles.input, { height: 72, textAlignVertical: 'top' }]}
-              placeholder="Describe why you are reporting this post..."
-              placeholderTextColor={theme.textSubtle}
-              multiline
-              value={reportReason}
-              onChangeText={setReportReason}
-            />
-
-            <TouchableOpacity
-              style={[styles.publishBtn, { backgroundColor: '#EF4444' }, submittingReport && { opacity: 0.6 }]}
-              onPress={() => handleSubmitPostReport()}
-              disabled={submittingReport}
-              activeOpacity={0.85}
-            >
-              <Text style={[styles.publishBtnText, { color: '#FAFAFA' }]}>
-                {submittingReport ? 'Submitting...' : 'Submit Report 🚨'}
-              </Text>
-            </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.reportSubmitBtn, submittingReportPostId && { opacity: 0.6 }]}
+                      onPress={handleConfirmReportPost}
+                      activeOpacity={0.8}
+                      disabled={!!submittingReportPostId}
+                    >
+                      <Text style={styles.reportSubmitBtnText}>
+                        {submittingReportPostId ? 'Reporting...' : 'Report'}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              </View>
+            )}
           </View>
         </View>
       </Modal>
@@ -4004,7 +4000,7 @@ export default function RadarScreen() {
         <View style={styles.modalOverlayCenter}>
           <View style={styles.commentsModalContent}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Comments 💬</Text>
+              <Text style={styles.modalTitle}>Comments</Text>
               <TouchableOpacity onPress={() => setCommentsModalPost(null)} activeOpacity={0.8} style={styles.closeHomeModalBtn}>
                 <Ionicons name="close" size={22} color={theme.text} />
               </TouchableOpacity>
@@ -4488,20 +4484,20 @@ const createStyles = (theme: ReturnType<typeof getRadarTheme>) => StyleSheet.cre
   zoomedAvatarImage: { width: width * 0.9, height: width * 0.9, resizeMode: 'contain', borderRadius: 20 },
 
   modalOverlayCenter: { flex: 1, backgroundColor: theme.overlay, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 20 },
-  modalContentHomeStyle: { backgroundColor: theme.surfaceDeep, borderRadius: 28, padding: 20, borderWidth: 1, borderColor: theme.border, width: '100%', maxWidth: 420, height: '88%', shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.5, shadowRadius: 16, elevation: 12 },
+  modalContentHomeStyle: { position: 'relative', backgroundColor: theme.surfaceDeep, borderRadius: 28, padding: 20, borderWidth: 1, borderColor: theme.border, width: '100%', maxWidth: 420, height: '88%', overflow: 'hidden', shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.5, shadowRadius: 16, elevation: 12 },
   modalContentCenter: { backgroundColor: theme.surface, borderRadius: 28, padding: 20, borderWidth: 1, borderColor: theme.border, width: '100%', maxWidth: 400, maxHeight: '85%', shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.4, shadowRadius: 16, elevation: 10 },
   closeHomeModalBtn: { width: 36, height: 36, borderRadius: 18, backgroundColor: theme.surface, borderWidth: 1, borderColor: theme.border, justifyContent: 'center', alignItems: 'center' },
 
   headerProfile: { alignItems: 'center', marginBottom: 16, paddingHorizontal: 20 },
-  avatarLarge: { width: 86, height: 86, borderRadius: 43, backgroundColor: theme.surfaceAlt, borderWidth: 2, borderColor: '#EAB308', justifyContent: 'center', alignItems: 'center', marginBottom: 8, overflow: 'hidden' },
+  avatarLarge: { width: 84, height: 84, borderRadius: 42, backgroundColor: theme.surfaceAlt, borderWidth: 2, borderColor: '#EAB308', justifyContent: 'center', alignItems: 'center', marginBottom: 10, overflow: 'hidden' },
   avatarImage: { width: '100%', height: '100%' },
   avatarLargeText: { color: '#EAB308', fontSize: 32, fontWeight: 'bold' },
   profileName: { color: theme.text, fontSize: 20, fontWeight: '900' },
 
-  sportsTagsRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 6, marginVertical: 10 },
+  sportsTagsRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 6, marginVertical: 8 },
   sportTagBadge: { backgroundColor: theme.surfaceAlt, borderWidth: 1, borderColor: '#EAB308', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10 },
   sportTagText: { color: '#EAB308', fontSize: 11, fontWeight: '700' },
-  profileCity: { color: theme.textMuted, fontSize: 12, marginTop: 2 },
+  profileCity: { color: theme.textMuted, fontSize: 12, marginTop: 4, textAlign: 'center' },
 
   statsRow: { flexDirection: 'row', justifyContent: 'space-around', backgroundColor: theme.surface, borderRadius: 16, borderWidth: 1, borderColor: theme.border, padding: 14, marginBottom: 16 },
   statBox: { alignItems: 'center' },
@@ -4523,6 +4519,8 @@ const createStyles = (theme: ReturnType<typeof getRadarTheme>) => StyleSheet.cre
   postsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 2 },
   postThumbnailBox: { width: (width * 0.85) / 3 - 4, height: (width * 0.85) / 3 - 4, backgroundColor: theme.surface, borderRadius: 8, overflow: 'hidden' },
   postThumbnailImage: { width: '100%', height: '100%' },
+  textPostThumbnail: { backgroundColor: theme.surfaceAlt, justifyContent: 'center', alignItems: 'center', padding: 8 },
+  postThumbnailText: { color: theme.textSecondary, fontSize: 10, lineHeight: 14, textAlign: 'center', marginTop: 5 },
   videoBadgeOverlay: { position: 'absolute', top: 6, right: 6, backgroundColor: 'rgba(0,0,0,0.6)', borderRadius: 10, width: 22, height: 22, justifyContent: 'center', alignItems: 'center' },
   emptyPostsBox: { alignItems: 'center', justifyContent: 'center', paddingVertical: 30, backgroundColor: theme.surfaceAlt, borderRadius: 14, borderWidth: 1, borderColor: theme.border },
   emptyPostsText: { color: theme.textSubtle, fontSize: 12, marginTop: 6 },
@@ -4539,15 +4537,26 @@ const createStyles = (theme: ReturnType<typeof getRadarTheme>) => StyleSheet.cre
   avatarPlaceholderText: { color: '#EAB308', fontSize: 16, fontWeight: 'bold' },
   postUserInfo: { marginLeft: 10, flex: 1 },
   postUserName: { color: theme.text, fontSize: 14, fontWeight: '700' },
-  sportBadge: { backgroundColor: theme.surfaceAlt, borderWidth: 1, borderColor: theme.border, paddingHorizontal: 10, paddingVertical: 3, borderRadius: 8, marginRight: 8 },
-  sportBadgeText: { color: '#EAB308', fontSize: 10, fontWeight: '700' },
-  postTime: { color: theme.textSubtle, fontSize: 11 },
+  sportBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: theme.surfaceAlt, borderWidth: 1, borderColor: theme.border, paddingHorizontal: 9, paddingVertical: 4, borderRadius: 10, marginRight: 6 },
+  sportBadgeText: { color: '#EAB308', fontSize: 11, fontWeight: '600' },
+  headerFlagBtn: { width: 28, height: 28, borderRadius: 8, backgroundColor: theme.surfaceAlt, borderWidth: 1, borderColor: theme.border, justifyContent: 'center', alignItems: 'center' },
+  postTime: { color: theme.textSubtle, fontSize: 11, marginTop: 1 },
   postText: { color: theme.textSecondary, fontSize: 14, marginBottom: 12, lineHeight: 20 },
   postImageBox: { height: 320, backgroundColor: theme.surfaceDeep, borderRadius: 14, overflow: 'hidden', marginBottom: 12, borderWidth: 1, borderColor: theme.border, position: 'relative' },
   postImageContent: { width: '100%', height: '100%' },
-  postActionsRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderTopWidth: 1, borderTopColor: theme.border, paddingTop: 12 },
+  postActionsRow: { flexDirection: 'row', justifyContent: 'flex-start', alignItems: 'center', gap: 18, borderTopWidth: 1, borderTopColor: theme.border, paddingTop: 12 },
   actionBtn: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   actionText: { color: theme.textMuted, fontSize: 12, fontWeight: '600' },
+
+  reportConfirmOverlay: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(9, 9, 11, 0.34)', justifyContent: 'center', alignItems: 'center', paddingHorizontal: 26, zIndex: 60 },
+  reportConfirmCard: { width: '100%', maxWidth: 312, backgroundColor: theme.isLight ? 'rgba(255, 255, 255, 0.82)' : 'rgba(54, 56, 61, 0.72)', borderRadius: 24, paddingTop: 20, paddingBottom: 18, paddingHorizontal: 18, borderWidth: 1, borderColor: theme.isLight ? 'rgba(255, 255, 255, 0.6)' : 'rgba(255, 255, 255, 0.14)', shadowColor: '#000', shadowOffset: { width: 0, height: 10 }, shadowOpacity: 0.35, shadowRadius: 20, elevation: 12 },
+  reportConfirmTitle: { color: theme.isLight ? '#09090B' : 'rgba(255, 255, 255, 0.92)', fontSize: 18, fontWeight: '800', textAlign: 'left', marginBottom: 8 },
+  reportConfirmBody: { color: theme.isLight ? 'rgba(9, 9, 11, 0.68)' : 'rgba(255, 255, 255, 0.62)', fontSize: 14, lineHeight: 20, textAlign: 'left', marginBottom: 24, maxWidth: 245 },
+  reportConfirmButtonsRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  reportCancelBtn: { flex: 1, height: 40, borderRadius: 20, backgroundColor: theme.isLight ? 'rgba(0, 0, 0, 0.08)' : 'rgba(255, 255, 255, 0.16)', justifyContent: 'center', alignItems: 'center' },
+  reportCancelBtnText: { color: theme.isLight ? '#09090B' : 'rgba(255, 255, 255, 0.92)', fontSize: 14, fontWeight: '700' },
+  reportSubmitBtn: { flex: 1, height: 40, borderRadius: 20, backgroundColor: theme.isLight ? 'rgba(0, 0, 0, 0.08)' : 'rgba(255, 255, 255, 0.16)', justifyContent: 'center', alignItems: 'center' },
+  reportSubmitBtnText: { color: '#EF4444', fontSize: 14, fontWeight: '700' },
 
   commentsModalContent: { backgroundColor: theme.surface, borderRadius: 28, padding: 20, borderWidth: 1, borderColor: theme.border, width: '100%', maxWidth: 400, height: '75%', shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.4, shadowRadius: 16, elevation: 10 },
   commentRow: { flexDirection: 'row', alignItems: 'flex-start', marginBottom: 10 },

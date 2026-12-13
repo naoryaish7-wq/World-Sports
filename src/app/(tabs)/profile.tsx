@@ -1,10 +1,43 @@
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
-import { StyleSheet, Text, View, TouchableOpacity, ScrollView, Modal, Alert, TextInput, Image, Dimensions, TouchableWithoutFeedback, Platform, Switch, Linking, ActivityIndicator } from 'react-native';
+import {
+  StyleSheet,
+  Text,
+  View,
+  TouchableOpacity,
+  ScrollView,
+  Modal,
+  Alert,
+  TextInput,
+  Image,
+  Dimensions,
+  TouchableWithoutFeedback,
+  Platform,
+  Switch,
+  Linking,
+  ActivityIndicator,
+} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
-import { doc, collection, onSnapshot, updateDoc, setDoc, getDoc, arrayUnion, arrayRemove, query, where, getDocs, addDoc, serverTimestamp } from 'firebase/firestore';
+import {
+  doc,
+  collection,
+  onSnapshot,
+  updateDoc,
+  setDoc,
+  getDoc,
+  deleteDoc,
+  arrayUnion,
+  arrayRemove,
+  query,
+  where,
+  getDocs,
+  addDoc,
+  serverTimestamp,
+} from 'firebase/firestore';
 import { db } from '../../firebase';
 import { useAuth } from '../../context/AuthContext';
+import { useLanguage } from '../../context/LanguageContext';
+import { SUPPORTED_LANGUAGES, LanguageCode } from '../../i18n/languages';
 import { router } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
@@ -89,16 +122,16 @@ const DARK_THEME: ThemePalette = {
   bgSurface: '#121215',
   bgElevated: '#18181B',
   border: '#27272A',
-  borderSubtle: '#18181B',
+  borderSubtle: '#222227',
   textPrimary: '#FAFAFA',
-  textSecondary: '#D4D4D8',
+  textSecondary: '#E4E4E7',
   textMuted: '#A1A1AA',
   accent: '#EAB308',
   accentTextOnButton: '#09090B',
   danger: '#EF4444',
   dangerBg: '#271215',
   switchTrackOff: '#27272A',
-  switchThumbOff: '#71717A',
+  switchThumbOff: '#A1A1AA',
   modalOverlay: 'rgba(9,9,11,0.85)',
 };
 
@@ -162,6 +195,7 @@ type PostItem = {
   imageUrl: string;
   caption?: string;
   text?: string;
+  sport?: string;
   avatarUrl?: string;
   authorMeta?: string;
   mediaType?: 'image' | 'video';
@@ -172,36 +206,127 @@ type PostItem = {
   createdAt?: any;
 };
 
-const getTimeAgo = (timestamp: any) => {
-  if (!timestamp) return 'Just now';
+const isValidMediaUri = (uri?: string | null): uri is string => {
+  if (!uri || typeof uri !== 'string') return false;
+  const trimmed = uri.trim();
+  if (!trimmed) return false;
+  return (
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('file://') ||
+    trimmed.startsWith('content://') ||
+    trimmed.startsWith('ph://')
+  );
+};
+
+const getSportIconName = (sport?: string): any => {
+  const clean = (sport || '').toLowerCase();
+  if (clean.includes('basket')) return 'basketball-outline';
+  if (clean.includes('tennis')) return 'tennisball-outline';
+  return 'football-outline';
+};
+
+function BidiText({
+  text,
+  style,
+  isRTL,
+  numberOfLines,
+}: {
+  text: string;
+  style?: any;
+  isRTL: boolean;
+  numberOfLines?: number;
+}) {
+  const isPureLatinOrNum = /^[A-Za-z0-9\s.,!?:;/\-+@#$%^&*()_="'~|<>]+$/.test((text || '').trim());
+  return (
+    <Text
+      numberOfLines={numberOfLines}
+      style={[
+        style,
+        {
+          writingDirection: isPureLatinOrNum ? 'ltr' : isRTL ? 'rtl' : 'ltr',
+          textAlign: isRTL ? 'right' : 'left',
+        },
+      ]}
+    >
+      {text}
+    </Text>
+  );
+}
+
+function SafeImage({
+  uri,
+  style,
+  placeholderText = 'P',
+  placeholderStyle,
+  textStyle,
+  resizeMode = 'cover',
+}: {
+  uri?: string | null;
+  style: any;
+  placeholderText?: string;
+  placeholderStyle?: any;
+  textStyle?: any;
+  resizeMode?: 'cover' | 'contain' | 'stretch' | 'repeat' | 'center';
+}) {
+  const [hasError, setHasError] = useState(false);
+
+  useEffect(() => {
+    setHasError(false);
+  }, [uri]);
+
+  if (!isValidMediaUri(uri) || hasError) {
+    return (
+      <View style={[style, styles.avatarPlaceholder, placeholderStyle]}>
+        <Text style={[styles.avatarLetterTextSmall, textStyle]}>
+          {placeholderText ? placeholderText[0].toUpperCase() : 'P'}
+        </Text>
+      </View>
+    );
+  }
+
+  return (
+    <Image
+      source={{ uri }}
+      style={style}
+      resizeMode={resizeMode}
+      onError={() => setHasError(true)}
+    />
+  );
+}
+
+const getTimeAgo = (timestamp: any, justNowLabel = 'Just now') => {
+  if (!timestamp) return justNowLabel;
   try {
     const date = timestamp.toDate ? timestamp.toDate() : new Date(timestamp);
-    if (isNaN(date.getTime())) return 'Just now';
+    if (isNaN(date.getTime())) return justNowLabel;
     const seconds = Math.floor((new Date().getTime() - date.getTime()) / 1000);
-    
+
     let interval = seconds / 31536000;
-    if (interval > 1) return `${Math.floor(interval)}y ago`;
+    if (interval > 1) return `${Math.floor(interval)}y`;
     interval = seconds / 2592000;
-    if (interval > 1) return `${Math.floor(interval)}mo ago`;
+    if (interval > 1) return `${Math.floor(interval)}mo`;
     interval = seconds / 86400;
-    if (interval > 1) return `${Math.floor(interval)}d ago`;
+    if (interval > 1) return `${Math.floor(interval)}d`;
     interval = seconds / 3600;
-    if (interval > 1) return `${Math.floor(interval)}h ago`;
+    if (interval > 1) return `${Math.floor(interval)}h`;
     interval = seconds / 60;
-    if (interval > 1) return `${Math.floor(interval)}m ago`;
-    return 'Just now';
+    if (interval > 1) return `${Math.floor(interval)}m`;
+    return justNowLabel;
   } catch (e) {
-    return 'Just now';
+    return justNowLabel;
   }
 };
 
 function PostVideoPlayer({ uri, isStoryOpen }: { uri: string; isStoryOpen: boolean }) {
-  const player = useVideoPlayer(uri, player => {
-    player.loop = true;
-    player.staysActiveInBackground = false;
-    player.muted = false;
+  const player = useVideoPlayer(isValidMediaUri(uri) ? uri : null, p => {
+    p.loop = true;
+    p.staysActiveInBackground = false;
+    p.muted = false;
     if (!isStoryOpen) {
-      player.play();
+      try {
+        p.play();
+      } catch (e) {}
     }
   });
 
@@ -221,6 +346,20 @@ function PostVideoPlayer({ uri, isStoryOpen }: { uri: string; isStoryOpen: boole
     };
   }, [player]);
 
+  if (!isValidMediaUri(uri)) {
+    return (
+      <View
+        style={[
+          styles.postImageContent,
+          { justifyContent: 'center', alignItems: 'center', backgroundColor: '#121215' },
+        ]}
+      >
+        <Ionicons name="videocam-off-outline" size={28} color="#A1A1AA" />
+        <Text style={{ color: '#A1A1AA', fontSize: 12, marginTop: 6 }}>Video unavailable</Text>
+      </View>
+    );
+  }
+
   return (
     <VideoView
       style={styles.postImageContent}
@@ -232,10 +371,10 @@ function PostVideoPlayer({ uri, isStoryOpen }: { uri: string; isStoryOpen: boole
 }
 
 function ProfileVideoThumbnail({ uri }: { uri: string }) {
-  const player = useVideoPlayer(uri, player => {
-    player.loop = false;
-    player.staysActiveInBackground = false;
-    player.muted = true;
+  const player = useVideoPlayer(isValidMediaUri(uri) ? uri : null, p => {
+    p.loop = false;
+    p.staysActiveInBackground = false;
+    p.muted = true;
   });
 
   useEffect(() => {
@@ -253,6 +392,10 @@ function ProfileVideoThumbnail({ uri }: { uri: string }) {
     };
   }, [player]);
 
+  if (!isValidMediaUri(uri)) {
+    return <View style={[styles.postThumbnailImage, { backgroundColor: '#18181B' }]} />;
+  }
+
   return (
     <VideoView
       style={styles.postThumbnailImage}
@@ -268,6 +411,31 @@ const imageSize = (width * 0.85) / 3 - 4;
 
 export default function ProfileScreen() {
   const { firebaseUser, logout, deleteAccount } = useAuth();
+  const { t, language, languageInfo, isRTL, setLanguage } = useLanguage();
+
+  const tr = useCallback(
+    (key: string, fallback: string, params?: Record<string, string | number>) => {
+      const val = t(key, params);
+      return !val || val === key ? fallback : val;
+    },
+    [t]
+  );
+
+  const alignStyle = useMemo(
+    () => ({
+      textAlign: (isRTL ? 'right' : 'left') as 'right' | 'left',
+      writingDirection: (isRTL ? 'rtl' : 'ltr') as 'rtl' | 'ltr',
+    }),
+    [isRTL]
+  );
+
+  const rowDir = useMemo(
+    () => ({
+      flexDirection: (isRTL ? 'row-reverse' : 'row') as 'row-reverse' | 'row',
+    }),
+    [isRTL]
+  );
+
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [allUsers, setAllUsers] = useState<UserProfile[]>([]);
   const [userPosts, setUserPosts] = useState<PostItem[]>([]);
@@ -309,7 +477,7 @@ export default function ProfileScreen() {
       console.error('Error saving theme mode:', e);
     }
   };
-  
+
   const [, setTick] = useState(0);
   useEffect(() => {
     const timer = setInterval(() => {
@@ -317,10 +485,11 @@ export default function ProfileScreen() {
     }, 60000);
     return () => clearInterval(timer);
   }, []);
-  
+
   const [activeModalList, setActiveModalList] = useState<'followers' | 'following' | null>(null);
   const [targetActiveModalList, setTargetActiveModalList] = useState<'followers' | 'following' | null>(null);
   const [blockedUsersModalVisible, setBlockedUsersModalVisible] = useState(false);
+  const [languageModalVisible, setLanguageModalVisible] = useState(false);
 
   const [selectedUserModalId, setSelectedUserModalId] = useState<string | null>(null);
   const [targetProfileUser, setTargetProfileUser] = useState<UserProfile | null>(null);
@@ -350,6 +519,25 @@ export default function ProfileScreen() {
     isEditOpenRef.current = isEditModalVisible;
   }, [isEditModalVisible]);
 
+  const handleSelectAppLanguage = async (code: LanguageCode) => {
+    const chosen = SUPPORTED_LANGUAGES.find(item => item.code === code);
+    setLanguageModalVisible(false);
+
+    await setLanguage(code);
+
+    if (currentUser?.uid) {
+      updateDoc(doc(db, 'users', currentUser.uid), { language: code }).catch(() => {});
+    }
+
+    const langLabel = chosen
+      ? `${chosen.flag} ${chosen.nativeName} (${chosen.name})`
+      : code.toUpperCase();
+    Alert.alert(
+      tr('languageUpdatedTitle', 'Language Updated'),
+      tr('languageUpdatedMsg', 'The app language has been switched to {{lang}}.', { lang: langLabel })
+    );
+  };
+
   const currentUserId = currentUser?.uid || '';
   const blockedUsersList = Array.isArray(currentUser?.blockedUsers) ? currentUser.blockedUsers : [];
 
@@ -360,88 +548,115 @@ export default function ProfileScreen() {
     }
   }, [isEditModalVisible, currentUser?.uid, currentUser?.name, currentUser?.avatar, isSavingProfile]);
 
-  const isBlockedBidirectional = useCallback((otherUserId?: string, otherUserName?: string): boolean => {
-    const cleanName = (otherUserName || '').trim().toLowerCase();
-    const resolvedOther = allUsers.find(
-      u => (otherUserId && u.uid === otherUserId) || (cleanName && (u.name || '').trim().toLowerCase() === cleanName)
-    );
-    const resolvedUid = resolvedOther?.uid || otherUserId;
-    if (!resolvedUid || resolvedUid === currentUserId) return false;
+  const isPostOwnedByCurrentUser = useCallback(
+    (post?: PostItem | null): boolean => {
+      if (!post || !currentUser) return false;
+      if (post.userId && post.userId === currentUser.uid) return true;
+      if (post.userEmail && currentUser.email && post.userEmail === currentUser.email) return true;
 
-    const iBlockedThem = blockedUsersList.includes(resolvedUid);
-    const theyBlockedMe = Array.isArray(resolvedOther?.blockedUsers) && currentUserId
-      ? resolvedOther.blockedUsers.includes(currentUserId)
-      : false;
+      const postAuthor = (post.authorName || post.userName || '').trim().toLowerCase();
+      const myName = (currentUser.name || '').trim().toLowerCase();
+      if (postAuthor && myName && postAuthor === myName) return true;
 
-    return iBlockedThem || theyBlockedMe;
-  }, [allUsers, blockedUsersList, currentUserId]);
+      return false;
+    },
+    [currentUser]
+  );
 
-  const sendPushNotificationToUser = useCallback(async (
-    targetUid: string,
-    subTitle: string,
-    body: string,
-    extraData: Record<string, any> = {}
-  ) => {
-    if (!targetUid || targetUid === currentUserId) return;
+  const isBlockedBidirectional = useCallback(
+    (otherUserId?: string, otherUserName?: string): boolean => {
+      const cleanName = (otherUserName || '').trim().toLowerCase();
+      const resolvedOther = allUsers.find(
+        u =>
+          (otherUserId && u.uid === otherUserId) ||
+          (cleanName && (u.name || '').trim().toLowerCase() === cleanName)
+      );
+      const resolvedUid = resolvedOther?.uid || otherUserId;
+      if (!resolvedUid || resolvedUid === currentUserId) return false;
 
-    try {
-      const targetUser = allUsers.find(u => u.uid === targetUid);
-      const pushToken = targetUser?.expoPushToken || targetUser?.pushToken;
+      const iBlockedThem = blockedUsersList.includes(resolvedUid);
+      const theyBlockedMe =
+        Array.isArray(resolvedOther?.blockedUsers) && currentUserId
+          ? resolvedOther.blockedUsers.includes(currentUserId)
+          : false;
 
-      if (!pushToken || typeof pushToken !== 'string' || !pushToken.startsWith('ExponentPushToken')) {
-        return;
+      return iBlockedThem || theyBlockedMe;
+    },
+    [allUsers, blockedUsersList, currentUserId]
+  );
+
+  const sendPushNotificationToUser = useCallback(
+    async (
+      targetUid: string,
+      subTitle: string,
+      body: string,
+      extraData: Record<string, any> = {}
+    ) => {
+      if (!targetUid || targetUid === currentUserId) return;
+
+      try {
+        const targetUser = allUsers.find(u => u.uid === targetUid);
+        const pushToken = targetUser?.expoPushToken || targetUser?.pushToken;
+
+        if (!pushToken || typeof pushToken !== 'string' || !pushToken.startsWith('ExponentPushToken')) {
+          return;
+        }
+
+        const fullTitle = subTitle
+          ? `World Sports • ${subTitle.replace(/^World Sports\s*[•\-–:]?\s*/i, '').trim()}`
+          : 'World Sports';
+
+        await fetch('https://exp.host/--/api/v2/push/send', {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Accept-encoding': 'gzip, deflate',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            to: pushToken,
+            sound: 'default',
+            title: fullTitle,
+            body,
+            data: extraData,
+            channelId: 'default',
+          }),
+        });
+      } catch (error) {
+        console.error('Error sending push notification:', error);
       }
+    },
+    [allUsers, currentUserId]
+  );
 
-      const fullTitle = subTitle
-        ? `World Sports • ${subTitle.replace(/^World Sports\s*[•\-–:]?\s*/i, '').trim()}`
-        : 'World Sports';
+  const createInAppNotification = useCallback(
+    async (
+      targetUid: string,
+      type: 'new_follower' | 'follow_request' | 'post_like' | 'post_comment',
+      message: string,
+      subTitle: string,
+      extraData: Record<string, any> = {}
+    ) => {
+      if (!targetUid || targetUid === currentUserId) return;
 
-      await fetch('https://exp.host/--/api/v2/push/send', {
-        method: 'POST',
-        headers: {
-          Accept: 'application/json',
-          'Accept-encoding': 'gzip, deflate',
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          to: pushToken,
-          sound: 'default',
-          title: fullTitle,
-          body,
-          data: extraData,
-          channelId: 'default',
-        }),
+      await addDoc(collection(db, 'users', targetUid, 'notifications'), {
+        senderUid: currentUserId,
+        type,
+        message,
+        ...extraData,
+        createdAt: serverTimestamp(),
+        isRead: false,
+        status: type === 'follow_request' ? 'pending' : 'unread',
       });
-    } catch (error) {
-      console.error('Error sending push notification:', error);
-    }
-  }, [allUsers, currentUserId]);
 
-  const createInAppNotification = useCallback(async (
-    targetUid: string,
-    type: 'new_follower' | 'follow_request' | 'post_like' | 'post_comment',
-    message: string,
-    subTitle: string,
-    extraData: Record<string, any> = {}
-  ) => {
-    if (!targetUid || targetUid === currentUserId) return;
-
-    await addDoc(collection(db, 'users', targetUid, 'notifications'), {
-      senderUid: currentUserId,
-      type,
-      message,
-      ...extraData,
-      createdAt: serverTimestamp(),
-      isRead: false,
-      status: type === 'follow_request' ? 'pending' : 'unread',
-    });
-
-    await sendPushNotificationToUser(targetUid, subTitle, message, {
-      type,
-      senderUid: currentUserId,
-      ...extraData,
-    });
-  }, [currentUserId, sendPushNotificationToUser]);
+      await sendPushNotificationToUser(targetUid, subTitle, message, {
+        type,
+        senderUid: currentUserId,
+        ...extraData,
+      });
+    },
+    [currentUserId, sendPushNotificationToUser]
+  );
 
   const handleDoubleTap = (postId: string) => {
     const now = Date.now();
@@ -454,15 +669,73 @@ export default function ProfileScreen() {
     lastTapRef.current[postId] = now;
   };
 
+  const handleReportPost = async (postId: string) => {
+    Alert.alert(
+      'Report Post',
+      'Are you sure you want to report this post for inappropriate content?',
+      [
+        { text: tr('cancel', 'Cancel'), style: 'cancel' },
+        {
+          text: 'Report',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              if (currentUserId) {
+                await addDoc(collection(db, 'reports'), {
+                  postId: postId,
+                  reporterId: currentUserId,
+                  createdAt: serverTimestamp(),
+                  status: 'pending',
+                });
+              }
+              Alert.alert(
+                'Thank You',
+                'The report has been submitted to administration. We will review it shortly.'
+              );
+            } catch (e) {
+              console.error('Error reporting post:', e);
+              Alert.alert(tr('error', 'Error'), 'Could not submit report.');
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const handleDeletePost = async (postId: string) => {
+    Alert.alert('Delete Post', 'Are you sure you want to delete this post?', [
+      { text: tr('cancel', 'Cancel'), style: 'cancel' },
+      {
+        text: tr('delete', 'Delete'),
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await deleteDoc(doc(db, 'posts', postId));
+            setUserPosts(prev => prev.filter(p => p.id !== postId));
+            setTargetUserPosts(prev => prev.filter(p => p.id !== postId));
+            if (selectedPostModal?.id === postId) {
+              setSelectedPostModal(null);
+            }
+            if (commentsModalPost?.id === postId) {
+              setCommentsModalPost(null);
+            }
+          } catch (e) {
+            console.error('Error deleting post:', e);
+          }
+        },
+      },
+    ]);
+  };
+
   const fetchAndSaveAutomaticLocation = async (userId: string) => {
     try {
-      let { status } = await Location.requestForegroundPermissionsAsync();
+      const { status } = await Location.requestForegroundPermissionsAsync();
       if (status !== 'granted') return;
 
-      let location = await Location.getCurrentPositionAsync({
+      const location = await Location.getCurrentPositionAsync({
         accuracy: Platform.OS === 'android' ? Location.Accuracy.Balanced : Location.Accuracy.High,
       });
-      let address = await Location.reverseGeocodeAsync({
+      const address = await Location.reverseGeocodeAsync({
         latitude: location.coords.latitude,
         longitude: location.coords.longitude,
       });
@@ -477,7 +750,7 @@ export default function ProfileScreen() {
         if (currentCity === 'ירושלים') currentCity = 'Jerusalem';
         if (currentCity === 'באר שבע') currentCity = 'Beer Sheva';
         if (currentCity === 'ראשון לציון') currentCity = 'Rishon LeZion';
-        
+
         if (currentCountry === 'ישראל') currentCountry = 'Israel';
 
         const userRef = doc(db, 'users', userId);
@@ -499,45 +772,52 @@ export default function ProfileScreen() {
 
     const loadUserData = async () => {
       try {
-        const userId = firebaseUser.email ? firebaseUser.email.toLowerCase().replace(/[^a-z0-9]/g, '_') : firebaseUser.uid;
+        const userId = firebaseUser.email
+          ? firebaseUser.email.toLowerCase().replace(/[^a-z0-9]/g, '_')
+          : firebaseUser.uid;
         registerForPushNotificationsAsync(userId);
         const userRef = doc(db, 'users', userId);
-        
+
         const userSnap = await getDoc(userRef);
         if (isCancelled) return;
 
         if (!userSnap.exists()) {
-          await setDoc(userRef, {
-            uid: userId,
-            name: firebaseUser.email ? firebaseUser.email.split('@')[0] : 'Player',
-            city: 'Netanya',
-            country: 'Israel',
-            age: 20,
-            birthDate: '2004-01-01',
-            email: firebaseUser.email || '',
-            sports: ['Football'],
-            avatar: '',
-            followers: [],
-            following: [],
-            pendingRequests: [],
-            blockedUsers: [],
-            isVip: false,
-            isPromoted: false,
-            isPrivate: false,
-            themeMode: 'dark',
-            notifications_chat: true,
-            notifications_likes: true,
-            notifications_follows: true,
-            notifications_matchActivity: true,
-            notifications_adminActions: true,
-            notifications_storiesPosts: true,
-          }, { merge: true });
+          await setDoc(
+            userRef,
+            {
+              uid: userId,
+              name: firebaseUser.email ? firebaseUser.email.split('@')[0] : 'Player',
+              city: 'Netanya',
+              country: 'Israel',
+              age: 20,
+              birthDate: '2004-01-01',
+              email: firebaseUser.email || '',
+              sports: ['Football'],
+              avatar: '',
+              followers: [],
+              following: [],
+              pendingRequests: [],
+              blockedUsers: [],
+              isVip: false,
+              isPromoted: false,
+              isPrivate: false,
+              themeMode: 'dark',
+              language: language || 'en',
+              notifications_chat: true,
+              notifications_likes: true,
+              notifications_follows: true,
+              notifications_matchActivity: true,
+              notifications_adminActions: true,
+              notifications_storiesPosts: true,
+            },
+            { merge: true }
+          );
         }
 
         if (isCancelled) return;
         fetchAndSaveAutomaticLocation(userId);
 
-        unsubscribeUser = onSnapshot(userRef, (docSnap) => {
+        unsubscribeUser = onSnapshot(userRef, docSnap => {
           if (docSnap.exists()) {
             const data = docSnap.data() as any;
             setCurrentUser({
@@ -556,9 +836,12 @@ export default function ProfileScreen() {
             if (data.notifications_chat !== undefined) setNotificationsChat(data.notifications_chat);
             if (data.notifications_likes !== undefined) setNotificationsLikes(data.notifications_likes);
             if (data.notifications_follows !== undefined) setNotificationsFollows(data.notifications_follows);
-            if (data.notifications_matchActivity !== undefined) setNotificationsMatchActivity(data.notifications_matchActivity);
-            if (data.notifications_adminActions !== undefined) setNotificationsAdminActions(data.notifications_adminActions);
-            if (data.notifications_storiesPosts !== undefined) setNotificationsStoriesPosts(data.notifications_storiesPosts);
+            if (data.notifications_matchActivity !== undefined)
+              setNotificationsMatchActivity(data.notifications_matchActivity);
+            if (data.notifications_adminActions !== undefined)
+              setNotificationsAdminActions(data.notifications_adminActions);
+            if (data.notifications_storiesPosts !== undefined)
+              setNotificationsStoriesPosts(data.notifications_storiesPosts);
           }
         });
       } catch (e) {
@@ -575,7 +858,7 @@ export default function ProfileScreen() {
   }, [firebaseUser]);
 
   useEffect(() => {
-    const unsubscribeAll = onSnapshot(collection(db, 'users'), (snapshot) => {
+    const unsubscribeAll = onSnapshot(collection(db, 'users'), snapshot => {
       const usersList: UserProfile[] = snapshot.docs.map(docSnap => ({
         ...(docSnap.data() as UserProfile),
         uid: docSnap.id,
@@ -589,7 +872,7 @@ export default function ProfileScreen() {
     if (!currentUser) return;
 
     const postsRef = collection(db, 'posts');
-    const unsubscribe = onSnapshot(postsRef, (snapshot) => {
+    const unsubscribe = onSnapshot(postsRef, snapshot => {
       const allPosts: PostItem[] = snapshot.docs.map(docSnap => {
         const data = docSnap.data();
         const likesList = data.likesList || [];
@@ -599,26 +882,35 @@ export default function ProfileScreen() {
           likesList,
           likes: likesList.length,
           isLiked: currentUser ? likesList.includes(currentUser.uid) : false,
-          comments: data.comments || []
+          comments: data.comments || [],
         };
       });
 
-      const filtered = allPosts.filter(p => 
-        p.userId === currentUser.uid || 
-        p.userEmail === currentUser.email || 
-        p.userName === currentUser.name ||
-        p.authorName === currentUser.name
+      const filtered = allPosts.filter(
+        p =>
+          p.userId === currentUser.uid ||
+          p.userEmail === currentUser.email ||
+          p.userName === currentUser.name ||
+          p.authorName === currentUser.name
       );
 
       setUserPosts(filtered);
 
       if (selectedPostModal) {
         const updated = allPosts.find(p => p.id === selectedPostModal.id);
-        if (updated) setSelectedPostModal(updated);
+        if (updated) {
+          setSelectedPostModal(updated);
+        } else {
+          setSelectedPostModal(null);
+        }
       }
       if (commentsModalPost) {
         const updated = allPosts.find(p => p.id === commentsModalPost.id);
-        if (updated) setCommentsModalPost(updated);
+        if (updated) {
+          setCommentsModalPost(updated);
+        } else {
+          setCommentsModalPost(null);
+        }
       }
     });
 
@@ -635,12 +927,15 @@ export default function ProfileScreen() {
 
     const unsubscribe = onSnapshot(
       doc(db, 'users', selectedUserModalId),
-      (userSnap) => {
+      userSnap => {
         if (userSnap.exists()) {
-          setTargetProfileUser({ uid: userSnap.id, ...(userSnap.data() as Omit<UserProfile, 'uid'>) });
+          setTargetProfileUser({
+            uid: userSnap.id,
+            ...(userSnap.data() as Omit<UserProfile, 'uid'>),
+          });
         }
       },
-      (e) => {
+      e => {
         console.error('Error fetching target user:', e);
       }
     );
@@ -656,7 +951,7 @@ export default function ProfileScreen() {
     }
 
     const postsRef = collection(db, 'posts');
-    const unsubscribe = onSnapshot(postsRef, (snapshot) => {
+    const unsubscribe = onSnapshot(postsRef, snapshot => {
       const allPosts: PostItem[] = snapshot.docs.map(docSnap => {
         const data = docSnap.data();
         const likesList = data.likesList || [];
@@ -666,14 +961,15 @@ export default function ProfileScreen() {
           likesList,
           likes: likesList.length,
           isLiked: currentUser ? likesList.includes(currentUser.uid) : false,
-          comments: data.comments || []
+          comments: data.comments || [],
         };
       });
 
-      const filtered = allPosts.filter(p => 
-        p.userId === targetProfileUser.uid || 
-        p.userName === targetProfileUser.name ||
-        p.authorName === targetProfileUser.name
+      const filtered = allPosts.filter(
+        p =>
+          p.userId === targetProfileUser.uid ||
+          p.userName === targetProfileUser.name ||
+          p.authorName === targetProfileUser.name
       );
 
       setTargetUserPosts(filtered);
@@ -687,7 +983,10 @@ export default function ProfileScreen() {
     if (!currentUser) return;
     try {
       await updateDoc(doc(db, 'users', currentUser.uid), { isPrivate: value });
-      Alert.alert('Privacy Updated', value ? 'Your account is now set to private.' : 'Your account is now public.');
+      Alert.alert(
+        'Privacy Updated',
+        value ? 'Your account is now set to private.' : 'Your account is now public.'
+      );
     } catch (e) {
       console.error('Error updating privacy setting:', e);
     }
@@ -704,7 +1003,7 @@ export default function ProfileScreen() {
     if (!currentUser) return;
     try {
       await updateDoc(doc(db, 'users', currentUser.uid), {
-        [`notifications_${key}`]: value
+        [`notifications_${key}`]: value,
       });
     } catch (e) {
       console.error('Error updating notification preference:', e);
@@ -721,10 +1020,13 @@ export default function ProfileScreen() {
       if (supported) {
         await Linking.openURL(urlToOpen);
       } else {
-        Alert.alert('Manage Subscriptions', 'Please open your device settings (App Store / Google Play) to manage or cancel your active subscriptions.');
+        Alert.alert(
+          'Manage Subscriptions',
+          'Please open your device settings (App Store / Google Play) to manage or cancel your active subscriptions.'
+        );
       }
     } catch (error) {
-      Alert.alert('Error', 'Could not open subscription management page.');
+      Alert.alert(tr('error', 'Error'), 'Could not open subscription management page.');
     }
   };
 
@@ -739,24 +1041,25 @@ export default function ProfileScreen() {
         if (upgradeType === 'vip') {
           const newVipState = !currentUser.isVip;
           await updateDoc(userRef, { isVip: newVipState });
-          Alert.alert(newVipState ? 'Gold VIP Activated! (Mock) 🌟' : 'VIP Status Removed (Mock)');
+          Alert.alert(newVipState ? 'Gold VIP Activated! 🌟' : 'VIP Status Removed');
         } else if (upgradeType === 'boost') {
           const newBoostState = !currentUser.isPromoted;
           const promotionExpiry = newBoostState ? new Date(Date.now() + 24 * 60 * 60 * 1000) : null;
           await updateDoc(userRef, { isPromoted: newBoostState, promotedUntil: promotionExpiry });
-          Alert.alert(newBoostState ? 'Spotlight Activated! (Mock) 🚀' : 'Spotlight Boost Removed (Mock)');
+          Alert.alert(newBoostState ? 'Spotlight Activated! 🚀' : 'Spotlight Boost Removed');
         }
         return;
       }
 
       const offerings = await Purchases.getOfferings();
       if (offerings.current && offerings.current.availablePackages.length > 0) {
-        const packageToPurchase = offerings.current.availablePackages.find(
-          pkg => pkg.product.identifier === productIdentifier
-        ) || offerings.current.availablePackages[0];
+        const packageToPurchase =
+          offerings.current.availablePackages.find(
+            pkg => pkg.product.identifier === productIdentifier
+          ) || offerings.current.availablePackages[0];
 
         const { customerInfo } = await Purchases.purchasePackage(packageToPurchase);
-        
+
         if (customerInfo) {
           const userRef = doc(db, 'users', currentUser.uid);
 
@@ -766,7 +1069,10 @@ export default function ProfileScreen() {
           } else if (upgradeType === 'boost') {
             const promotionExpiry = new Date(Date.now() + 24 * 60 * 60 * 1000);
             await updateDoc(userRef, { isPromoted: true, promotedUntil: promotionExpiry });
-            Alert.alert('Spotlight Activated! 🚀', 'Your profile is now boosted to the top for 24 hours!');
+            Alert.alert(
+              'Spotlight Activated! 🚀',
+              'Your profile is now boosted to the top for 24 hours!'
+            );
           }
         }
       } else {
@@ -782,47 +1088,43 @@ export default function ProfileScreen() {
 
   const handleRemoveFollower = async (followerUid: string) => {
     if (!currentUser) return;
-    Alert.alert(
-      "Remove Follower",
-      "Are you sure you want to remove this user from your followers?",
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Remove",
-          style: "destructive",
-          onPress: async () => {
-            try {
-              const myRef = doc(db, 'users', currentUser.uid);
-              const followerRef = doc(db, 'users', followerUid);
+    Alert.alert('Remove Follower', 'Are you sure you want to remove this user from your followers?', [
+      { text: tr('cancel', 'Cancel'), style: 'cancel' },
+      {
+        text: 'Remove',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            const myRef = doc(db, 'users', currentUser.uid);
+            const followerRef = doc(db, 'users', followerUid);
 
-              await updateDoc(myRef, {
-                followers: arrayRemove(followerUid)
-              });
+            await updateDoc(myRef, {
+              followers: arrayRemove(followerUid),
+            });
 
-              await updateDoc(followerRef, {
-                following: arrayRemove(currentUser.uid)
-              });
+            await updateDoc(followerRef, {
+              following: arrayRemove(currentUser.uid),
+            });
 
-              Alert.alert("Success", "Follower removed successfully.");
-            } catch (error) {
-              console.error("Error removing follower:", error);
-              Alert.alert("Error", "Could not remove follower.");
-            }
+            Alert.alert('Success', 'Follower removed successfully.');
+          } catch (error) {
+            console.error('Error removing follower:', error);
+            Alert.alert(tr('error', 'Error'), 'Could not remove follower.');
           }
-        }
-      ]
-    );
+        },
+      },
+    ]);
   };
 
   const handleUnblockUser = async (targetUid: string, targetName?: string) => {
     if (!currentUser || !targetUid || targetUid === currentUser.uid) return;
     Alert.alert(
-      'Unblock User',
+      tr('unblock', 'Unblock'),
       `Unblock ${targetName || 'this user'}? They will become visible again across all screens.`,
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: tr('cancel', 'Cancel'), style: 'cancel' },
         {
-          text: 'Unblock',
+          text: tr('unblock', 'Unblock'),
           onPress: async () => {
             try {
               await updateDoc(doc(db, 'users', currentUser.uid), {
@@ -831,7 +1133,7 @@ export default function ProfileScreen() {
               Alert.alert('User Unblocked', 'This user is visible again across all screens.');
             } catch (e) {
               console.error('Error unblocking user:', e);
-              Alert.alert('Error', 'Could not unblock user.');
+              Alert.alert(tr('error', 'Error'), 'Could not unblock user.');
             }
           },
         },
@@ -840,7 +1142,12 @@ export default function ProfileScreen() {
   };
 
   const handleToggleBlockTargetUser = async () => {
-    if (!targetProfileUser || !currentUser || !targetProfileUser.uid || targetProfileUser.uid === currentUser.uid) {
+    if (
+      !targetProfileUser ||
+      !currentUser ||
+      !targetProfileUser.uid ||
+      targetProfileUser.uid === currentUser.uid
+    ) {
       return;
     }
 
@@ -854,12 +1161,12 @@ export default function ProfileScreen() {
     }
 
     Alert.alert(
-      'Block User',
+      tr('block', 'Block'),
       `Block ${targetDisplayName}? You won't see each other's content or communicate with each other.`,
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: tr('cancel', 'Cancel'), style: 'cancel' },
         {
-          text: 'Block',
+          text: tr('block', 'Block'),
           style: 'destructive',
           onPress: async () => {
             try {
@@ -879,7 +1186,7 @@ export default function ProfileScreen() {
               Alert.alert('User Blocked', 'This user has been blocked and hidden.');
             } catch (e) {
               console.error('Error blocking user:', e);
-              Alert.alert('Error', 'Could not block user.');
+              Alert.alert(tr('error', 'Error'), 'Could not block user.');
             }
           },
         },
@@ -887,8 +1194,8 @@ export default function ProfileScreen() {
     );
   };
 
-  const blockedAccountsList: UserProfile[] = blockedUsersList.map((blockedUid) => {
-    const found = allUsers.find((u) => u.uid === blockedUid);
+  const blockedAccountsList: UserProfile[] = blockedUsersList.map(blockedUid => {
+    const found = allUsers.find(u => u.uid === blockedUid);
     return (
       found || {
         uid: blockedUid,
@@ -958,10 +1265,10 @@ export default function ProfileScreen() {
   };
 
   const handleLogoutPress = () => {
-    Alert.alert("Log Out", "Are you sure you want to log out?", [
-      { text: "Cancel", style: "cancel" },
-      { 
-        text: "Log Out", 
+    Alert.alert(tr('logout', 'Log Out'), 'Are you sure you want to log out?', [
+      { text: tr('cancel', 'Cancel'), style: 'cancel' },
+      {
+        text: tr('logout', 'Log Out'),
         onPress: async () => {
           try {
             await logout();
@@ -969,35 +1276,45 @@ export default function ProfileScreen() {
           } catch (e) {
             console.error('Error logging out', e);
           }
-        }, 
-        style: "destructive" 
-      }
+        },
+        style: 'destructive',
+      },
     ]);
   };
 
   const handleDeleteAccountPress = () => {
-    Alert.alert("Delete Account", "This action is irreversible! All your data and posts will be permanently deleted.", [
-      { text: "Cancel", style: "cancel" },
-      { 
-        text: "Delete Permanently", 
-        style: "destructive",
-        onPress: async () => {
-          try {
-            await deleteAccount();
-            router.replace('/');
-          } catch (error: any) {
-            Alert.alert("Error", "You may need to re-authenticate before deleting your account.");
-          }
-        } 
-      }
-    ]);
+    Alert.alert(
+      'Delete Account',
+      'This action is irreversible! All your data and posts will be permanently deleted.',
+      [
+        { text: tr('cancel', 'Cancel'), style: 'cancel' },
+        {
+          text: 'Delete Permanently',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await deleteAccount();
+              router.replace('/');
+            } catch (error: any) {
+              Alert.alert(
+                tr('error', 'Error'),
+                'You may need to re-authenticate before deleting your account.'
+              );
+            }
+          },
+        },
+      ]
+    );
   };
 
   const pickImage = async () => {
     try {
       const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!permission.granted) {
-        Alert.alert('Permission Required', 'Please allow photo library access to choose an avatar.');
+        Alert.alert(
+          'Permission Required',
+          'Please allow photo library access to choose an avatar.'
+        );
         return;
       }
 
@@ -1017,7 +1334,7 @@ export default function ProfileScreen() {
       }
     } catch (error) {
       console.error('Error picking image:', error);
-      Alert.alert('Error', 'Could not open photo library.');
+      Alert.alert(tr('error', 'Error'), 'Could not open photo library.');
     }
   };
 
@@ -1026,7 +1343,7 @@ export default function ProfileScreen() {
 
     const newName = editName.trim();
     if (!newName) {
-      Alert.alert('Error', 'Username cannot be empty.');
+      Alert.alert(tr('error', 'Error'), 'Username cannot be empty.');
       return;
     }
 
@@ -1041,9 +1358,7 @@ export default function ProfileScreen() {
         avatar: finalAvatarUrl,
       });
 
-      setCurrentUser(prev =>
-        prev ? { ...prev, name: newName, avatar: finalAvatarUrl } : prev
-      );
+      setCurrentUser(prev => (prev ? { ...prev, name: newName, avatar: finalAvatarUrl } : prev));
       setEditAvatar(finalAvatarUrl);
 
       const postsQuery = query(collection(db, 'posts'), where('userId', '==', currentUser.uid));
@@ -1066,7 +1381,10 @@ export default function ProfileScreen() {
       }, 150);
     } catch (error: any) {
       console.error('Error updating profile:', error);
-      Alert.alert('Error', error?.message || 'Could not upload avatar or update profile.');
+      Alert.alert(
+        tr('error', 'Error'),
+        error?.message || 'Could not upload avatar or update profile.'
+      );
     } finally {
       setIsSavingProfile(false);
     }
@@ -1078,7 +1396,7 @@ export default function ProfileScreen() {
       Alert.alert('Unavailable', 'You cannot follow this user because a block is active.');
       return;
     }
-    
+
     const isApproved = targetProfileUser.followers?.includes(currentUser.uid);
     const hasRequested = targetProfileUser.pendingRequests?.includes(currentUser.uid);
     const isPrivateAccount = targetProfileUser.isPrivate === true;
@@ -1093,40 +1411,30 @@ export default function ProfileScreen() {
         await updateDoc(myRef, { following: arrayRemove(targetProfileUser.uid) });
         setTargetProfileUser({
           ...targetProfileUser,
-          followers: targetProfileUser.followers?.filter(id => id !== currentUser.uid)
+          followers: targetProfileUser.followers?.filter(id => id !== currentUser.uid),
         });
       } else if (hasRequested) {
         await updateDoc(targetRef, { pendingRequests: arrayRemove(currentUser.uid) });
         setTargetProfileUser({
           ...targetProfileUser,
-          pendingRequests: targetProfileUser.pendingRequests?.filter(id => id !== currentUser.uid)
+          pendingRequests: targetProfileUser.pendingRequests?.filter(id => id !== currentUser.uid),
         });
       } else if (isPrivateAccount) {
         await updateDoc(targetRef, { pendingRequests: arrayUnion(currentUser.uid) });
         const reqMsg = `${activeFollowerName} requested to follow you. 🔒`;
-        await createInAppNotification(
-          targetProfileUser.uid,
-          'follow_request',
-          reqMsg,
-          'Follow Request 🔒'
-        );
+        await createInAppNotification(targetProfileUser.uid, 'follow_request', reqMsg, 'Follow Request 🔒');
         setTargetProfileUser({
           ...targetProfileUser,
-          pendingRequests: [...(targetProfileUser.pendingRequests || []), currentUser.uid]
+          pendingRequests: [...(targetProfileUser.pendingRequests || []), currentUser.uid],
         });
       } else {
         await updateDoc(targetRef, { followers: arrayUnion(currentUser.uid) });
         await updateDoc(myRef, { following: arrayUnion(targetProfileUser.uid) });
         const followMsg = `${activeFollowerName} started following you! 🤝`;
-        await createInAppNotification(
-          targetProfileUser.uid,
-          'new_follower',
-          followMsg,
-          'New Follower 🤝'
-        );
+        await createInAppNotification(targetProfileUser.uid, 'new_follower', followMsg, 'New Follower 🤝');
         setTargetProfileUser({
           ...targetProfileUser,
-          followers: [...(targetProfileUser.followers || []), currentUser.uid]
+          followers: [...(targetProfileUser.followers || []), currentUser.uid],
         });
       }
     } catch (error) {
@@ -1156,10 +1464,20 @@ export default function ProfileScreen() {
       const newIsLiked = currentUser ? updatedLikes.includes(currentUser.uid) : false;
 
       if (selectedPostModal && selectedPostModal.id === postId) {
-        setSelectedPostModal({ ...selectedPostModal, likesList: updatedLikes, likes: newLikesCount, isLiked: newIsLiked });
+        setSelectedPostModal({
+          ...selectedPostModal,
+          likesList: updatedLikes,
+          likes: newLikesCount,
+          isLiked: newIsLiked,
+        });
       }
       if (commentsModalPost && commentsModalPost.id === postId) {
-        setCommentsModalPost({ ...commentsModalPost, likesList: updatedLikes, likes: newLikesCount, isLiked: newIsLiked });
+        setCommentsModalPost({
+          ...commentsModalPost,
+          likesList: updatedLikes,
+          likes: newLikesCount,
+          isLiked: newIsLiked,
+        });
       }
 
       if (!hasLiked && post.userId && post.userId !== currentUser.uid) {
@@ -1194,7 +1512,7 @@ export default function ProfileScreen() {
       user: commenterName,
       avatarUrl: currentUser.avatar || '',
       text: trimmedComment,
-      createdAt: serverTimestamp()
+      createdAt: serverTimestamp(),
     };
 
     try {
@@ -1222,191 +1540,472 @@ export default function ProfileScreen() {
     }
   };
 
-  const postOwner = allUsers.find(u => 
-    u.uid === selectedPostModal?.userId || 
-    u.name === selectedPostModal?.userName || 
-    u.name === selectedPostModal?.authorName
-  ) || currentUser;
+  const postOwner =
+    allUsers.find(
+      u =>
+        u.uid === selectedPostModal?.userId ||
+        u.name === selectedPostModal?.userName ||
+        u.name === selectedPostModal?.authorName
+    ) || currentUser;
 
   const userSportsList = currentUser?.sports || (currentUser?.sport ? [currentUser.sport] : ['Football']);
-  const targetSportsList = targetProfileUser?.sports || (targetProfileUser?.sport ? [targetProfileUser.sport] : ['Football']);
-  
+  const targetSportsList =
+    targetProfileUser?.sports || (targetProfileUser?.sport ? [targetProfileUser.sport] : ['Football']);
+
   const isViewingMyOwnProfile = !!currentUser?.uid && targetProfileUser?.uid === currentUser.uid;
-  const isTargetBlockedByMe = targetProfileUser?.uid ? blockedUsersList.includes(targetProfileUser.uid) : false;
-  const isTargetBlockingMe = Array.isArray(targetProfileUser?.blockedUsers) && currentUser?.uid
-    ? targetProfileUser.blockedUsers.includes(currentUser.uid)
+  const isTargetBlockedByMe = targetProfileUser?.uid
+    ? blockedUsersList.includes(targetProfileUser.uid)
     : false;
+  const isTargetBlockingMe =
+    Array.isArray(targetProfileUser?.blockedUsers) && currentUser?.uid
+      ? targetProfileUser.blockedUsers.includes(currentUser.uid)
+      : false;
   const isAnyBlockBetweenUs = !isViewingMyOwnProfile && (isTargetBlockedByMe || isTargetBlockingMe);
 
   const isApprovedFollower = targetProfileUser?.followers?.includes(currentUser?.uid || '');
   const hasRequestedFollow = targetProfileUser?.pendingRequests?.includes(currentUser?.uid || '');
   const isPrivateAccount = targetProfileUser?.isPrivate === true;
 
-  const canViewFullProfile = !isAnyBlockBetweenUs && (isViewingMyOwnProfile || !isPrivateAccount || isApprovedFollower);
+  const canViewFullProfile =
+    !isAnyBlockBetweenUs && (isViewingMyOwnProfile || !isPrivateAccount || isApprovedFollower);
 
   return (
     <View style={[styles.container, themedStyles.container]}>
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        
-        <View style={styles.headerRow}>
+        <View style={[styles.headerRow, rowDir]}>
           <View>
-            <Text style={styles.homeCategory}>My Profile</Text>
-            <Text style={[styles.appTitle, themedStyles.appTitle]}>World <Text style={{color: palette.accent}}>Sports</Text></Text>
+            <BidiText
+              text={tr('tabProfile', 'My Profile').toUpperCase()}
+              style={styles.homeCategory}
+              isRTL={isRTL}
+            />
+            <Text style={[styles.appTitle, themedStyles.appTitle, alignStyle]}>
+              World <Text style={{ color: palette.accent }}>Sports</Text>
+            </Text>
           </View>
 
-          <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-            <TouchableOpacity style={[styles.settingsBtn, themedStyles.settingsBtn]} onPress={() => setSettingsModalVisible(true)} activeOpacity={0.8}>
+          <View style={[rowDir, { gap: 8, alignItems: 'center' }]}>
+            <TouchableOpacity
+              style={[styles.settingsBtn, themedStyles.settingsBtn]}
+              onPress={() => setSettingsModalVisible(true)}
+              activeOpacity={0.8}
+            >
               <Ionicons name="settings-outline" size={16} color={palette.accent} />
             </TouchableOpacity>
 
-            <TouchableOpacity style={styles.editProfileBtn} onPress={() => setIsEditModalVisible(true)} activeOpacity={0.8}>
-              <Ionicons name="pencil" size={14} color={palette.accentTextOnButton} style={{ marginRight: 4 }} />
-              <Text style={styles.editProfileBtnText}>Edit</Text>
+            <TouchableOpacity
+              style={[styles.editProfileBtn, rowDir]}
+              onPress={() => setIsEditModalVisible(true)}
+              activeOpacity={0.8}
+            >
+              <Ionicons
+                name="pencil"
+                size={14}
+                color={palette.accentTextOnButton}
+                style={{ marginRight: isRTL ? 0 : 4, marginLeft: isRTL ? 4 : 0 }}
+              />
+              <Text style={styles.editProfileBtnText}>{tr('edit', 'Edit')}</Text>
             </TouchableOpacity>
           </View>
         </View>
 
         <View style={styles.headerProfile}>
-          <TouchableOpacity 
-            style={[styles.avatarLarge, themedStyles.avatarLarge]} 
+          <TouchableOpacity
+            style={[styles.avatarLarge, themedStyles.avatarLarge]}
             onPress={() => {
-              if (currentUser?.avatar) setZoomedAvatarUri(currentUser.avatar);
+              if (currentUser?.avatar && isValidMediaUri(currentUser.avatar)) {
+                setZoomedAvatarUri(currentUser.avatar);
+              }
             }}
             activeOpacity={0.7}
           >
-            {currentUser?.avatar ? (
-              <Image
-                key={currentUser.avatar}
-                source={{ uri: currentUser.avatar }}
-                style={styles.avatarImage}
-              />
-            ) : (
-              <Text style={styles.avatarLargeText}>{currentUser?.name ? currentUser.name[0] : 'P'}</Text>
-            )}
+            <SafeImage
+              uri={currentUser?.avatar}
+              style={styles.avatarImage}
+              placeholderText={currentUser?.name || 'P'}
+              placeholderStyle={themedStyles.avatarLarge}
+              textStyle={styles.avatarLargeText}
+            />
           </TouchableOpacity>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <Text style={[styles.profileName, themedStyles.profileName]}>{currentUser?.name || 'Loading...'}</Text>
-            {currentUser?.isVip && <Ionicons name="checkmark-circle" size={18} color={palette.accent} />}
-            {currentUser?.isPrivate && <Ionicons name="lock-closed" size={14} color={palette.danger} />}
+
+          <View style={[rowDir, { alignItems: 'center', gap: 6, marginTop: 4 }]}>
+            <BidiText
+              text={currentUser?.name || 'Loading...'}
+              style={[styles.profileName, themedStyles.profileName]}
+              isRTL={isRTL}
+            />
+            {currentUser?.isVip && (
+              <Ionicons name="checkmark-circle" size={18} color={palette.accent} />
+            )}
+            {currentUser?.isPrivate && (
+              <Ionicons name="lock-closed" size={14} color={palette.danger} />
+            )}
           </View>
-          
-          <View style={styles.sportsTagsRow}>
+
+          <View style={[styles.sportsTagsRow, rowDir]}>
             {userSportsList.map((sport, index) => (
-              <View key={index} style={[styles.sportTagBadge, themedStyles.sportTagBadge]}>
-                <Text style={styles.sportTagText}> {sport}</Text>
+              <View key={index} style={[styles.sportTagBadge, themedStyles.sportTagBadge, rowDir]}>
+                <Ionicons name={getSportIconName(sport)} size={12} color={palette.accent} />
+                <Text style={[styles.sportTagText, { writingDirection: 'ltr' }]}>{sport}</Text>
               </View>
             ))}
           </View>
 
-          <Text style={[styles.profileCity, themedStyles.profileCity]}>
-            📍 {currentUser?.country ? ` ${currentUser.country},` : ' Israel,'} {currentUser?.city || 'Netanya'} |  Age: {currentUser?.age || 20}
-          </Text>
+          <View
+            style={{
+              direction: 'ltr',
+              flexDirection: 'row',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              justifyContent: 'center',
+              gap: 4,
+              marginTop: 4,
+            }}
+          >
+            <Text style={[styles.profileCity, themedStyles.profileCity, { writingDirection: 'ltr' }]}>
+              📍 {currentUser?.country ? `${currentUser.country}, ` : 'Israel, '}
+              {currentUser?.city || 'Netanya'} | {tr('ageLabel', 'Age')}: {currentUser?.age || 20}
+            </Text>
+          </View>
         </View>
 
-        <TouchableOpacity 
-          style={[styles.unifiedUpgradeCard, themedStyles.unifiedUpgradeCard]} 
+        <TouchableOpacity
+          style={[styles.unifiedUpgradeCard, themedStyles.unifiedUpgradeCard, rowDir]}
           onPress={() => setVipModalVisible(true)}
           activeOpacity={0.9}
         >
-          <View style={styles.vipBannerLeft}>
+          <View style={[styles.vipBannerLeft, rowDir]}>
             <View style={[styles.vipIconCircle, themedStyles.vipIconCircle]}>
               <Ionicons name="star" size={16} color={palette.accent} />
             </View>
-            <View>
-              <Text style={[styles.vipBannerTitle, themedStyles.vipBannerTitle]}>Subscription & Upgrades Hub 🌟</Text>
-              <Text style={[styles.vipBannerSubtitle, themedStyles.vipBannerSubtitle]}>Manage VIP & Spotlight Boost</Text>
+            <View style={{ flex: 1 }}>
+              <BidiText
+                text={tr('subscriptionHubTitle', 'Subscription & Upgrades Hub')}
+                style={[styles.vipBannerTitle, themedStyles.vipBannerTitle]}
+                isRTL={isRTL}
+              />
+              <BidiText
+                text={tr('subscriptionHubSub', 'Manage VIP & Spotlight Boost')}
+                style={[styles.vipBannerSubtitle, themedStyles.vipBannerSubtitle]}
+                isRTL={isRTL}
+              />
             </View>
           </View>
-          <Ionicons name="chevron-forward" size={18} color={palette.accent} />
+          <Ionicons
+            name={isRTL ? 'chevron-back' : 'chevron-forward'}
+            size={18}
+            color={palette.accent}
+          />
         </TouchableOpacity>
 
-        <View style={[styles.statsRow, themedStyles.statsRow]}>
-          <TouchableOpacity style={styles.statBox} onPress={() => setActiveModalList('followers')} activeOpacity={0.8}>
-            <Text style={styles.statNumber}>{followersList.length}</Text>
-            <Text style={[styles.statLabel, themedStyles.statLabel]}>Followers</Text>
+        <View style={[styles.statsRow, themedStyles.statsRow, rowDir]}>
+          <TouchableOpacity
+            style={styles.statBox}
+            onPress={() => setActiveModalList('followers')}
+            activeOpacity={0.8}
+          >
+            <Text style={[styles.statNumber, { color: palette.accent, writingDirection: 'ltr' }]}>
+              {followersList.length}
+            </Text>
+            <BidiText
+              text={tr('followers', 'Followers')}
+              style={[styles.statLabel, themedStyles.statLabel]}
+              isRTL={isRTL}
+            />
           </TouchableOpacity>
 
-          <TouchableOpacity style={styles.statBox} onPress={() => setActiveModalList('following')} activeOpacity={0.8}>
-            <Text style={styles.statNumber}>{followingList.length}</Text>
-            <Text style={[styles.statLabel, themedStyles.statLabel]}>Following</Text>
+          <TouchableOpacity
+            style={styles.statBox}
+            onPress={() => setActiveModalList('following')}
+            activeOpacity={0.8}
+          >
+            <Text style={[styles.statNumber, { color: palette.accent, writingDirection: 'ltr' }]}>
+              {followingList.length}
+            </Text>
+            <BidiText
+              text={tr('following', 'Following')}
+              style={[styles.statLabel, themedStyles.statLabel]}
+              isRTL={isRTL}
+            />
           </TouchableOpacity>
 
           <View style={styles.statBox}>
-            <Text style={styles.statNumber}>{userPosts.length}</Text>
-            <Text style={[styles.statLabel, themedStyles.statLabel]}>Posts</Text>
+            <Text style={[styles.statNumber, { color: palette.accent, writingDirection: 'ltr' }]}>
+              {userPosts.length}
+            </Text>
+            <BidiText
+              text={tr('posts', 'Posts')}
+              style={[styles.statLabel, themedStyles.statLabel]}
+              isRTL={isRTL}
+            />
           </View>
         </View>
 
-        <View style={[styles.postsSectionHeader, themedStyles.postsSectionHeader]}>
+        <View style={[styles.postsSectionHeader, themedStyles.postsSectionHeader, rowDir]}>
           <Ionicons name="grid-outline" size={18} color={palette.accent} />
-          <Text style={[styles.sectionTitle, themedStyles.sectionTitle]}>My Posts</Text>
+          <BidiText
+            text={tr('posts', 'My Posts')}
+            style={[styles.sectionTitle, themedStyles.sectionTitle]}
+            isRTL={isRTL}
+          />
         </View>
 
         {userPosts.length === 0 ? (
           <View style={[styles.emptyPostsBox, themedStyles.emptyPostsBox]}>
             <Ionicons name="images-outline" size={32} color={palette.textMuted} />
-            <Text style={[styles.emptyPostsText, themedStyles.emptyPostsText]}>No posts shared yet.</Text>
+            <BidiText
+              text={tr('noPostsYet', 'No posts shared yet.')}
+              style={[styles.emptyPostsText, themedStyles.emptyPostsText]}
+              isRTL={isRTL}
+            />
           </View>
         ) : (
-          <View style={styles.postsGrid}>
+          <View style={[styles.postsGrid, rowDir]}>
             {userPosts.map(post => {
               const isVid = post.mediaType === 'video';
               return (
-                <TouchableOpacity key={post.id} style={[styles.postThumbnailBox, themedStyles.postThumbnailBox]} onPress={() => setSelectedPostModal(post)} activeOpacity={0.9}>
-                  {isVid ? (
-                    <View style={[styles.postThumbnailImage, { backgroundColor: '#000' }]}>
+                <TouchableOpacity
+                  key={post.id}
+                  style={[styles.postThumbnailBox, themedStyles.postThumbnailBox]}
+                  onPress={() => setSelectedPostModal(post)}
+                  activeOpacity={0.7}
+                >
+                  {post.imageUrl && !isVid ? (
+                    <SafeImage
+                      uri={post.imageUrl}
+                      style={styles.postThumbnailImage}
+                      placeholderText="IMG"
+                      placeholderStyle={themedStyles.postThumbnailBox}
+                      textStyle={{ fontSize: 11, color: palette.textMuted }}
+                    />
+                  ) : isVid ? (
+                    <View
+                      style={[
+                        styles.postThumbnailImage,
+                        { backgroundColor: '#000', position: 'relative' },
+                      ]}
+                    >
                       {post.imageUrl ? <ProfileVideoThumbnail uri={post.imageUrl} /> : null}
                       <View style={styles.videoBadgeOverlay}>
                         <Ionicons name="play" size={14} color="#FAFAFA" />
                       </View>
                     </View>
                   ) : (
-                    <Image source={{ uri: post.imageUrl }} style={styles.postThumbnailImage} />
+                    <View
+                      style={[
+                        styles.postThumbnailImage,
+                        styles.textPostThumbnail,
+                        themedStyles.avatarPlaceholder,
+                      ]}
+                    >
+                      <Ionicons name="document-text-outline" size={22} color={palette.accent} />
+                      <BidiText
+                        text={post.text || post.caption || 'Text post'}
+                        style={[styles.postThumbnailText, themedStyles.postText]}
+                        isRTL={isRTL}
+                        numberOfLines={5}
+                      />
+                    </View>
                   )}
                 </TouchableOpacity>
               );
             })}
           </View>
         )}
-
       </ScrollView>
 
+      {/* Language Selector Modal (All 17 Supported Languages, English Default) */}
+      <Modal
+        visible={languageModalVisible}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => setLanguageModalVisible(false)}
+      >
+        <View style={[styles.modalOverlayCenter, themedStyles.modalOverlayCenter]}>
+          <View style={[styles.modalContentCenter, themedStyles.modalContentCenter]}>
+            <View style={[styles.modalHeader, rowDir]}>
+              <BidiText
+                text={`${tr('selectLanguage', 'Select Language')} (${SUPPORTED_LANGUAGES.length})`}
+                style={[styles.modalTitle, themedStyles.modalTitle, { flex: 1 }]}
+                isRTL={isRTL}
+              />
+              <TouchableOpacity
+                onPress={() => setLanguageModalVisible(false)}
+                activeOpacity={0.8}
+                style={[styles.closeHomeModalBtn, themedStyles.closeHomeModalBtn]}
+              >
+                <Ionicons name="close" size={22} color={palette.textPrimary} />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 420 }}>
+              {SUPPORTED_LANGUAGES.map(langItem => {
+                const isSelected = langItem.code === language;
+                return (
+                  <TouchableOpacity
+                    key={langItem.code}
+                    style={[
+                      styles.langOptionRow,
+                      rowDir,
+                      {
+                        backgroundColor: palette.bgPrimary,
+                        borderColor: isSelected ? palette.accent : palette.border,
+                      },
+                    ]}
+                    onPress={() => handleSelectAppLanguage(langItem.code)}
+                    activeOpacity={0.8}
+                  >
+                    <View style={[rowDir, { alignItems: 'center', gap: 10, flex: 1 }]}>
+                      <Text style={{ fontSize: 20 }}>{langItem.flag}</Text>
+                      <View style={{ flex: 1 }}>
+                        <Text
+                          style={[
+                            styles.listName,
+                            themedStyles.listName,
+                            { writingDirection: 'ltr', textAlign: isRTL ? 'right' : 'left' },
+                          ]}
+                        >
+                          {langItem.nativeName}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.listCity,
+                            themedStyles.listCity,
+                            { writingDirection: 'ltr', textAlign: isRTL ? 'right' : 'left' },
+                          ]}
+                        >
+                          {langItem.name}
+                          {langItem.code === 'en' ? ` • ${tr('defaultBadge', 'Default')}` : ''}
+                        </Text>
+                      </View>
+                    </View>
+
+                    {isSelected ? (
+                      <Ionicons name="checkmark-circle" size={20} color={palette.accent} />
+                    ) : (
+                      <Ionicons
+                        name={isRTL ? 'chevron-back' : 'chevron-forward'}
+                        size={16}
+                        color={palette.textMuted}
+                      />
+                    )}
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
       {/* Settings Modal */}
-      <Modal visible={settingsModalVisible && !blockedUsersModalVisible} animationType="slide" transparent={true} onRequestClose={() => setSettingsModalVisible(false)}>
+      <Modal
+        visible={settingsModalVisible && !blockedUsersModalVisible && !languageModalVisible}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => setSettingsModalVisible(false)}
+      >
         <View style={[styles.modalOverlayCenter, themedStyles.modalOverlayCenter]}>
           <View style={[styles.settingsModalContent, themedStyles.settingsModalContent]}>
-            
-            <View style={styles.modalHeader}>
-              <View>
-                <Text style={styles.homeCategory}>PREFERENCES</Text>
-                <Text style={[styles.modalTitle, themedStyles.modalTitle]}>Settings and activity</Text>
+            <View style={[styles.modalHeader, rowDir]}>
+              <View style={{ flex: 1 }}>
+                <BidiText
+                  text={tr('preferencesLabel', 'PREFERENCES')}
+                  style={styles.homeCategory}
+                  isRTL={isRTL}
+                />
+                <BidiText
+                  text={tr('settingsAndActivity', 'Settings and activity')}
+                  style={[styles.modalTitle, themedStyles.modalTitle]}
+                  isRTL={isRTL}
+                />
               </View>
-              <TouchableOpacity onPress={() => setSettingsModalVisible(false)} activeOpacity={0.8} style={[styles.closeHomeModalBtn, themedStyles.closeHomeModalBtn]}>
+              <TouchableOpacity
+                onPress={() => setSettingsModalVisible(false)}
+                activeOpacity={0.8}
+                style={[styles.closeHomeModalBtn, themedStyles.closeHomeModalBtn]}
+              >
                 <Ionicons name="close" size={22} color={palette.textPrimary} />
               </TouchableOpacity>
             </View>
 
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 30 }}>
-              
-              <Text style={styles.igSectionHeader}>Appearance & Display</Text>
+              <BidiText
+                text={tr('languageSection', 'App Language')}
+                style={[styles.igSectionHeader, themedStyles.igSectionHeader]}
+                isRTL={isRTL}
+              />
 
-              <View style={[styles.igSettingItemToggle, themedStyles.igSettingItemToggle]}>
-                <View style={styles.igSettingLeft}>
+              <TouchableOpacity
+                style={[styles.igSettingItem, themedStyles.igSettingItem, rowDir]}
+                onPress={() => setLanguageModalVisible(true)}
+                activeOpacity={0.7}
+              >
+                <View style={[styles.igSettingLeft, rowDir]}>
+                  <Ionicons
+                    name="language-outline"
+                    size={20}
+                    color={palette.accent}
+                    style={[
+                      styles.igSettingIcon,
+                      { marginRight: isRTL ? 0 : 14, marginLeft: isRTL ? 14 : 0 },
+                    ]}
+                  />
+                  <BidiText
+                    text={tr('selectLanguage', 'Select Language')}
+                    style={[styles.igSettingText, { color: palette.accent, flex: 1 }]}
+                    isRTL={isRTL}
+                    numberOfLines={2}
+                  />
+                </View>
+                <View style={[styles.igSettingRight, rowDir]}>
+                  <Text
+                    style={[styles.igSettingValue, themedStyles.igSettingValue, { writingDirection: 'ltr' }]}
+                    numberOfLines={1}
+                  >
+                    {languageInfo.flag} {languageInfo.nativeName}
+                  </Text>
+                  <Ionicons
+                    name={isRTL ? 'chevron-back' : 'chevron-forward'}
+                    size={16}
+                    color={palette.textSecondary}
+                  />
+                </View>
+              </TouchableOpacity>
+
+              <BidiText
+                text={tr('appearanceSection', 'Appearance & Display')}
+                style={[styles.igSectionHeader, themedStyles.igSectionHeader]}
+                isRTL={isRTL}
+              />
+
+              <View style={[styles.igSettingItemToggle, themedStyles.igSettingItemToggle, rowDir]}>
+                <View style={[styles.igSettingLeft, rowDir]}>
                   <Ionicons
                     name={themeMode === 'dark' ? 'moon-outline' : 'sunny-outline'}
                     size={20}
                     color={palette.accent}
-                    style={styles.igSettingIcon}
+                    style={[
+                      styles.igSettingIcon,
+                      { marginRight: isRTL ? 0 : 14, marginLeft: isRTL ? 14 : 0 },
+                    ]}
                   />
-                  <Text style={[styles.igSettingText, themedStyles.igSettingText]}>
-                    {themeMode === 'dark' ? 'Dark Mode' : 'Light Mode'}
-                  </Text>
+                  <BidiText
+                    text={
+                      themeMode === 'dark'
+                        ? tr('darkMode', 'Dark Mode')
+                        : tr('lightMode', 'Light Mode')
+                    }
+                    style={[styles.igSettingText, themedStyles.igSettingText, { flex: 1 }]}
+                    isRTL={isRTL}
+                    numberOfLines={2}
+                  />
                 </View>
-                <View style={styles.themeSelectorRow}>
+                <View style={[styles.themeSelectorRow, rowDir]}>
                   <TouchableOpacity
                     style={[
                       styles.themeOptionBtn,
                       themedStyles.themeOptionBtn,
+                      rowDir,
                       themeMode === 'light' && styles.themeOptionBtnActive,
                     ]}
                     onPress={() => handleSelectThemeMode('light')}
@@ -1415,12 +2014,20 @@ export default function ProfileScreen() {
                     <Ionicons
                       name="sunny"
                       size={14}
-                      color={themeMode === 'light' ? palette.accentTextOnButton : palette.textMuted}
+                      color={
+                        themeMode === 'light' ? palette.accentTextOnButton : palette.textSecondary
+                      }
                     />
                     <Text
                       style={[
                         styles.themeOptionText,
-                        { color: themeMode === 'light' ? palette.accentTextOnButton : palette.textMuted },
+                        {
+                          writingDirection: 'ltr',
+                          color:
+                            themeMode === 'light'
+                              ? palette.accentTextOnButton
+                              : palette.textSecondary,
+                        },
                       ]}
                     >
                       Light
@@ -1431,6 +2038,7 @@ export default function ProfileScreen() {
                     style={[
                       styles.themeOptionBtn,
                       themedStyles.themeOptionBtn,
+                      rowDir,
                       themeMode === 'dark' && styles.themeOptionBtnActive,
                     ]}
                     onPress={() => handleSelectThemeMode('dark')}
@@ -1439,12 +2047,20 @@ export default function ProfileScreen() {
                     <Ionicons
                       name="moon"
                       size={14}
-                      color={themeMode === 'dark' ? palette.accentTextOnButton : palette.textMuted}
+                      color={
+                        themeMode === 'dark' ? palette.accentTextOnButton : palette.textSecondary
+                      }
                     />
                     <Text
                       style={[
                         styles.themeOptionText,
-                        { color: themeMode === 'dark' ? palette.accentTextOnButton : palette.textMuted },
+                        {
+                          writingDirection: 'ltr',
+                          color:
+                            themeMode === 'dark'
+                              ? palette.accentTextOnButton
+                              : palette.textSecondary,
+                        },
                       ]}
                     >
                       Dark
@@ -1453,140 +2069,328 @@ export default function ProfileScreen() {
                 </View>
               </View>
 
-              <Text style={styles.igSectionHeader}>Your account</Text>
-              
-              <TouchableOpacity style={[styles.igSettingItem, themedStyles.igSettingItem]} onPress={() => { setSettingsModalVisible(false); setIsEditModalVisible(true); }} activeOpacity={0.7}>
-                <View style={styles.igSettingLeft}>
-                  <Ionicons name="person-outline" size={20} color={palette.textPrimary} style={styles.igSettingIcon} />
-                  <Text style={[styles.igSettingText, themedStyles.igSettingText]}>Edit Personal Profile</Text>
+              <BidiText
+                text={tr('yourAccount', 'Your account')}
+                style={[styles.igSectionHeader, themedStyles.igSectionHeader]}
+                isRTL={isRTL}
+              />
+
+              <TouchableOpacity
+                style={[styles.igSettingItem, themedStyles.igSettingItem, rowDir]}
+                onPress={() => {
+                  setSettingsModalVisible(false);
+                  setIsEditModalVisible(true);
+                }}
+                activeOpacity={0.7}
+              >
+                <View style={[styles.igSettingLeft, rowDir]}>
+                  <Ionicons
+                    name="person-outline"
+                    size={20}
+                    color={palette.textPrimary}
+                    style={[
+                      styles.igSettingIcon,
+                      { marginRight: isRTL ? 0 : 14, marginLeft: isRTL ? 14 : 0 },
+                    ]}
+                  />
+                  <BidiText
+                    text={tr('editPersonalProfile', 'Edit Personal Profile')}
+                    style={[styles.igSettingText, themedStyles.igSettingText, { flex: 1 }]}
+                    isRTL={isRTL}
+                    numberOfLines={2}
+                  />
                 </View>
-                <View style={styles.igSettingRight}>
-                  <Text style={[styles.igSettingValue, themedStyles.igSettingValue]}>Name, photo</Text>
-                  <Ionicons name="chevron-forward" size={16} color={palette.textMuted} />
+                <View style={[styles.igSettingRight, rowDir]}>
+                  <BidiText
+                    text={tr('editProfileHint', 'Name, photo')}
+                    style={[styles.igSettingValue, themedStyles.igSettingValue]}
+                    isRTL={isRTL}
+                  />
+                  <Ionicons
+                    name={isRTL ? 'chevron-back' : 'chevron-forward'}
+                    size={16}
+                    color={palette.textSecondary}
+                  />
                 </View>
               </TouchableOpacity>
 
-              <TouchableOpacity style={[styles.igSettingItem, themedStyles.igSettingItem]} onPress={() => { setSettingsModalVisible(false); setVipModalVisible(true); }} activeOpacity={0.7}>
-                <View style={styles.igSettingLeft}>
-                  <Ionicons name="star-outline" size={20} color={palette.accent} style={styles.igSettingIcon} />
-                  <Text style={[styles.igSettingText, { color: palette.accent }]}>Gold VIP & Spotlight Subscriptions</Text>
+              <TouchableOpacity
+                style={[styles.igSettingItem, themedStyles.igSettingItem, rowDir]}
+                onPress={() => {
+                  setSettingsModalVisible(false);
+                  setVipModalVisible(true);
+                }}
+                activeOpacity={0.7}
+              >
+                <View style={[styles.igSettingLeft, rowDir]}>
+                  <Ionicons
+                    name="star-outline"
+                    size={20}
+                    color={palette.accent}
+                    style={[
+                      styles.igSettingIcon,
+                      { marginRight: isRTL ? 0 : 14, marginLeft: isRTL ? 14 : 0 },
+                    ]}
+                  />
+                  <BidiText
+                    text={tr('vipAndSpotlightSub', 'Gold VIP & Spotlight Subscriptions')}
+                    style={[styles.igSettingText, { color: palette.accent, flex: 1 }]}
+                    isRTL={isRTL}
+                    numberOfLines={2}
+                  />
                 </View>
-                <View style={styles.igSettingRight}>
-                  <Text style={[styles.igSettingValue, themedStyles.igSettingValue]}>{currentUser?.isVip ? 'Active 🌟' : 'Upgrade'}</Text>
-                  <Ionicons name="chevron-forward" size={16} color={palette.textMuted} />
+                <View style={[styles.igSettingRight, rowDir]}>
+                  <BidiText
+                    text={currentUser?.isVip ? tr('activeBadge', 'Active') : tr('upgradeBadge', 'Upgrade')}
+                    style={[styles.igSettingValue, themedStyles.igSettingValue]}
+                    isRTL={isRTL}
+                  />
+                  <Ionicons
+                    name={isRTL ? 'chevron-back' : 'chevron-forward'}
+                    size={16}
+                    color={palette.textSecondary}
+                  />
                 </View>
               </TouchableOpacity>
 
-              <Text style={styles.igSectionHeader}>Who can see your content</Text>
+              <BidiText
+                text={tr('whoCanSeeContent', 'Who can see your content')}
+                style={[styles.igSectionHeader, themedStyles.igSectionHeader]}
+                isRTL={isRTL}
+              />
 
-              <View style={[styles.igSettingItemToggle, themedStyles.igSettingItemToggle]}>
-                <View style={styles.igSettingLeft}>
-                  <Ionicons name="lock-closed-outline" size={20} color="#22C55E" style={styles.igSettingIcon} />
-                  <Text style={[styles.igSettingText, themedStyles.igSettingText]}>Private Account</Text>
+              <View style={[styles.igSettingItemToggle, themedStyles.igSettingItemToggle, rowDir]}>
+                <View style={[styles.igSettingLeft, rowDir]}>
+                  <Ionicons
+                    name="lock-closed-outline"
+                    size={20}
+                    color="#22C55E"
+                    style={[
+                      styles.igSettingIcon,
+                      { marginRight: isRTL ? 0 : 14, marginLeft: isRTL ? 14 : 0 },
+                    ]}
+                  />
+                  <BidiText
+                    text={tr('privateAccountSetting', 'Private Account')}
+                    style={[styles.igSettingText, themedStyles.igSettingText, { flex: 1 }]}
+                    isRTL={isRTL}
+                    numberOfLines={2}
+                  />
                 </View>
-                <Switch 
-                  value={privateAccount} 
+                <Switch
+                  value={privateAccount}
                   onValueChange={handleTogglePrivacy}
                   trackColor={{ false: palette.switchTrackOff, true: palette.accent }}
                   thumbColor={privateAccount ? '#FAFAFA' : palette.switchThumbOff}
                 />
               </View>
 
-              <TouchableOpacity style={[styles.igSettingItem, themedStyles.igSettingItem]} onPress={() => setBlockedUsersModalVisible(true)} activeOpacity={0.7}>
-                <View style={styles.igSettingLeft}>
-                  <Ionicons name="ban-outline" size={20} color={palette.danger} style={styles.igSettingIcon} />
-                  <Text style={[styles.igSettingText, themedStyles.igSettingText]}>Blocked Users</Text>
+              <TouchableOpacity
+                style={[styles.igSettingItem, themedStyles.igSettingItem, rowDir]}
+                onPress={() => setBlockedUsersModalVisible(true)}
+                activeOpacity={0.7}
+              >
+                <View style={[styles.igSettingLeft, rowDir]}>
+                  <Ionicons
+                    name="ban-outline"
+                    size={20}
+                    color={palette.danger}
+                    style={[
+                      styles.igSettingIcon,
+                      { marginRight: isRTL ? 0 : 14, marginLeft: isRTL ? 14 : 0 },
+                    ]}
+                  />
+                  <BidiText
+                    text={tr('blockedUsersTitle', 'Blocked Users')}
+                    style={[styles.igSettingText, themedStyles.igSettingText, { flex: 1 }]}
+                    isRTL={isRTL}
+                    numberOfLines={2}
+                  />
                 </View>
-                <View style={styles.igSettingRight}>
-                  <Text style={[styles.igSettingValue, themedStyles.igSettingValue]}>{blockedAccountsList.length}</Text>
-                  <Ionicons name="chevron-forward" size={16} color={palette.textMuted} />
+                <View style={[styles.igSettingRight, rowDir]}>
+                  <Text
+                    style={[styles.igSettingValue, themedStyles.igSettingValue, { writingDirection: 'ltr' }]}
+                  >
+                    {blockedAccountsList.length}
+                  </Text>
+                  <Ionicons
+                    name={isRTL ? 'chevron-back' : 'chevron-forward'}
+                    size={16}
+                    color={palette.textSecondary}
+                  />
                 </View>
               </TouchableOpacity>
 
-              <Text style={styles.igSectionHeader}>Notification Preferences</Text>
+              <BidiText
+                text={tr('notificationsSection', 'Notification Preferences')}
+                style={[styles.igSectionHeader, themedStyles.igSectionHeader]}
+                isRTL={isRTL}
+              />
 
-              <View style={[styles.igSettingItemToggle, themedStyles.igSettingItemToggle]}>
-                <View style={styles.igSettingLeft}>
-                  <Ionicons name="chatbubble-outline" size={20} color="#3B82F6" style={styles.igSettingIcon} />
-                  <Text style={[styles.igSettingText, themedStyles.igSettingText]}>Chat Messages</Text>
+              <View style={[styles.igSettingItemToggle, themedStyles.igSettingItemToggle, rowDir]}>
+                <View style={[styles.igSettingLeft, rowDir]}>
+                  <Ionicons
+                    name="chatbubble-outline"
+                    size={20}
+                    color="#3B82F6"
+                    style={[
+                      styles.igSettingIcon,
+                      { marginRight: isRTL ? 0 : 14, marginLeft: isRTL ? 14 : 0 },
+                    ]}
+                  />
+                  <BidiText
+                    text={tr('notifChat', 'Chat Messages')}
+                    style={[styles.igSettingText, themedStyles.igSettingText, { flex: 1 }]}
+                    isRTL={isRTL}
+                    numberOfLines={2}
+                  />
                 </View>
-                <Switch 
-                  value={notificationsChat} 
-                  onValueChange={(val) => handleUpdateNotificationPref('chat', val)}
+                <Switch
+                  value={notificationsChat}
+                  onValueChange={val => handleUpdateNotificationPref('chat', val)}
                   trackColor={{ false: palette.switchTrackOff, true: palette.accent }}
                   thumbColor={notificationsChat ? '#FAFAFA' : palette.switchThumbOff}
                 />
               </View>
 
-              <View style={[styles.igSettingItemToggle, themedStyles.igSettingItemToggle]}>
-                <View style={styles.igSettingLeft}>
-                  <Ionicons name="football-outline" size={20} color={palette.accent} style={styles.igSettingIcon} />
-                  <Text style={[styles.igSettingText, themedStyles.igSettingText]}>Match Join / Leave Activity</Text>
+              <View style={[styles.igSettingItemToggle, themedStyles.igSettingItemToggle, rowDir]}>
+                <View style={[styles.igSettingLeft, rowDir]}>
+                  <Ionicons
+                    name="football-outline"
+                    size={20}
+                    color={palette.accent}
+                    style={[
+                      styles.igSettingIcon,
+                      { marginRight: isRTL ? 0 : 14, marginLeft: isRTL ? 14 : 0 },
+                    ]}
+                  />
+                  <BidiText
+                    text={tr('notifMatchActivity', 'Match Join / Leave Activity')}
+                    style={[styles.igSettingText, themedStyles.igSettingText, { flex: 1 }]}
+                    isRTL={isRTL}
+                    numberOfLines={2}
+                  />
                 </View>
-                <Switch 
-                  value={notificationsMatchActivity} 
-                  onValueChange={(val) => handleUpdateNotificationPref('matchActivity', val)}
+                <Switch
+                  value={notificationsMatchActivity}
+                  onValueChange={val => handleUpdateNotificationPref('matchActivity', val)}
                   trackColor={{ false: palette.switchTrackOff, true: palette.accent }}
                   thumbColor={notificationsMatchActivity ? '#FAFAFA' : palette.switchThumbOff}
                 />
               </View>
 
-              <View style={[styles.igSettingItemToggle, themedStyles.igSettingItemToggle]}>
-                <View style={styles.igSettingLeft}>
-                  <Ionicons name="shield-outline" size={20} color={palette.danger} style={styles.igSettingIcon} />
-                  <Text style={[styles.igSettingText, themedStyles.igSettingText]}>Admin Match Deletions</Text>
+              <View style={[styles.igSettingItemToggle, themedStyles.igSettingItemToggle, rowDir]}>
+                <View style={[styles.igSettingLeft, rowDir]}>
+                  <Ionicons
+                    name="shield-outline"
+                    size={20}
+                    color={palette.danger}
+                    style={[
+                      styles.igSettingIcon,
+                      { marginRight: isRTL ? 0 : 14, marginLeft: isRTL ? 14 : 0 },
+                    ]}
+                  />
+                  <BidiText
+                    text={tr('notifAdminActions', 'Admin Match Deletions')}
+                    style={[styles.igSettingText, themedStyles.igSettingText, { flex: 1 }]}
+                    isRTL={isRTL}
+                    numberOfLines={2}
+                  />
                 </View>
-                <Switch 
-                  value={notificationsAdminActions} 
-                  onValueChange={(val) => handleUpdateNotificationPref('adminActions', val)}
+                <Switch
+                  value={notificationsAdminActions}
+                  onValueChange={val => handleUpdateNotificationPref('adminActions', val)}
                   trackColor={{ false: palette.switchTrackOff, true: palette.accent }}
                   thumbColor={notificationsAdminActions ? '#FAFAFA' : palette.switchThumbOff}
                 />
               </View>
 
-              <View style={[styles.igSettingItemToggle, themedStyles.igSettingItemToggle]}>
-                <View style={styles.igSettingLeft}>
-                  <Ionicons name="radio-outline" size={20} color="#A855F7" style={styles.igSettingIcon} />
-                  <Text style={[styles.igSettingText, themedStyles.igSettingText]}>New Stories & Posts from Following</Text>
+              <View style={[styles.igSettingItemToggle, themedStyles.igSettingItemToggle, rowDir]}>
+                <View style={[styles.igSettingLeft, rowDir]}>
+                  <Ionicons
+                    name="radio-outline"
+                    size={20}
+                    color="#A855F7"
+                    style={[
+                      styles.igSettingIcon,
+                      { marginRight: isRTL ? 0 : 14, marginLeft: isRTL ? 14 : 0 },
+                    ]}
+                  />
+                  <BidiText
+                    text={tr('notifStoriesPosts', 'New Stories & Posts from Following')}
+                    style={[styles.igSettingText, themedStyles.igSettingText, { flex: 1 }]}
+                    isRTL={isRTL}
+                    numberOfLines={2}
+                  />
                 </View>
-                <Switch 
-                  value={notificationsStoriesPosts} 
-                  onValueChange={(val) => handleUpdateNotificationPref('storiesPosts', val)}
+                <Switch
+                  value={notificationsStoriesPosts}
+                  onValueChange={val => handleUpdateNotificationPref('storiesPosts', val)}
                   trackColor={{ false: palette.switchTrackOff, true: palette.accent }}
                   thumbColor={notificationsStoriesPosts ? '#FAFAFA' : palette.switchThumbOff}
                 />
               </View>
 
-              <View style={[styles.igSettingItemToggle, themedStyles.igSettingItemToggle]}>
-                <View style={styles.igSettingLeft}>
-                  <Ionicons name="heart-outline" size={20} color={palette.danger} style={styles.igSettingIcon} />
-                  <Text style={[styles.igSettingText, themedStyles.igSettingText]}>Likes & Comments</Text>
+              <View style={[styles.igSettingItemToggle, themedStyles.igSettingItemToggle, rowDir]}>
+                <View style={[styles.igSettingLeft, rowDir]}>
+                  <Ionicons
+                    name="heart-outline"
+                    size={20}
+                    color={palette.danger}
+                    style={[
+                      styles.igSettingIcon,
+                      { marginRight: isRTL ? 0 : 14, marginLeft: isRTL ? 14 : 0 },
+                    ]}
+                  />
+                  <BidiText
+                    text={tr('notifLikes', 'Likes & Comments')}
+                    style={[styles.igSettingText, themedStyles.igSettingText, { flex: 1 }]}
+                    isRTL={isRTL}
+                    numberOfLines={2}
+                  />
                 </View>
-                <Switch 
-                  value={notificationsLikes} 
-                  onValueChange={(val) => handleUpdateNotificationPref('likes', val)}
+                <Switch
+                  value={notificationsLikes}
+                  onValueChange={val => handleUpdateNotificationPref('likes', val)}
                   trackColor={{ false: palette.switchTrackOff, true: palette.accent }}
                   thumbColor={notificationsLikes ? '#FAFAFA' : palette.switchThumbOff}
                 />
               </View>
 
-              <View style={[styles.igSettingItemToggle, themedStyles.igSettingItemToggle]}>
-                <View style={styles.igSettingLeft}>
-                  <Ionicons name="person-add-outline" size={20} color="#22C55E" style={styles.igSettingIcon} />
-                  <Text style={[styles.igSettingText, themedStyles.igSettingText]}>New Followers</Text>
+              <View style={[styles.igSettingItemToggle, themedStyles.igSettingItemToggle, rowDir]}>
+                <View style={[styles.igSettingLeft, rowDir]}>
+                  <Ionicons
+                    name="person-add-outline"
+                    size={20}
+                    color="#22C55E"
+                    style={[
+                      styles.igSettingIcon,
+                      { marginRight: isRTL ? 0 : 14, marginLeft: isRTL ? 14 : 0 },
+                    ]}
+                  />
+                  <BidiText
+                    text={tr('notifFollows', 'New Followers')}
+                    style={[styles.igSettingText, themedStyles.igSettingText, { flex: 1 }]}
+                    isRTL={isRTL}
+                    numberOfLines={2}
+                  />
                 </View>
-                <Switch 
-                  value={notificationsFollows} 
-                  onValueChange={(val) => handleUpdateNotificationPref('follows', val)}
+                <Switch
+                  value={notificationsFollows}
+                  onValueChange={val => handleUpdateNotificationPref('follows', val)}
                   trackColor={{ false: palette.switchTrackOff, true: palette.accent }}
                   thumbColor={notificationsFollows ? '#FAFAFA' : palette.switchThumbOff}
                 />
               </View>
 
-              <Text style={styles.igSectionHeader}>More info and support</Text>
+              <BidiText
+                text={tr('moreInfoAndSupport', 'More info and support')}
+                style={[styles.igSectionHeader, themedStyles.igSectionHeader]}
+                isRTL={isRTL}
+              />
 
-              <TouchableOpacity 
-                style={[styles.igSettingItem, themedStyles.igSettingItem]} 
+              <TouchableOpacity
+                style={[styles.igSettingItem, themedStyles.igSettingItem, rowDir]}
                 onPress={async () => {
                   const url = 'https://naoryaish7-wq.github.io/World-Sports/';
                   try {
@@ -1594,60 +2398,166 @@ export default function ProfileScreen() {
                     if (supported) {
                       await Linking.openURL(url);
                     } else {
-                      Alert.alert('Error', 'Could not open the website link.');
+                      Alert.alert(tr('error', 'Error'), 'Could not open the website link.');
                     }
                   } catch (error) {
-                    Alert.alert('Error', 'Could not open the website link.');
+                    Alert.alert(tr('error', 'Error'), 'Could not open the website link.');
                   }
-                }} 
+                }}
                 activeOpacity={0.7}
               >
-                <View style={styles.igSettingLeft}>
-                  <Ionicons name="help-circle-outline" size={20} color={palette.textPrimary} style={styles.igSettingIcon} />
-                  <Text style={[styles.igSettingText, themedStyles.igSettingText]}>Help & Support </Text>
+                <View style={[styles.igSettingLeft, rowDir]}>
+                  <Ionicons
+                    name="help-circle-outline"
+                    size={20}
+                    color={palette.textPrimary}
+                    style={[
+                      styles.igSettingIcon,
+                      { marginRight: isRTL ? 0 : 14, marginLeft: isRTL ? 14 : 0 },
+                    ]}
+                  />
+                  <BidiText
+                    text={tr('help', 'Help & Support')}
+                    style={[styles.igSettingText, themedStyles.igSettingText, { flex: 1 }]}
+                    isRTL={isRTL}
+                    numberOfLines={2}
+                  />
                 </View>
-                <Ionicons name="chevron-forward" size={16} color={palette.textMuted} />
+                <Ionicons
+                  name={isRTL ? 'chevron-back' : 'chevron-forward'}
+                  size={16}
+                  color={palette.textSecondary}
+                />
               </TouchableOpacity>
 
-              <TouchableOpacity style={[styles.igSettingItem, themedStyles.igSettingItem]} onPress={() => Alert.alert('About App', 'World Sports Hub v2.4.1\nAll rights reserved.')} activeOpacity={0.7}>
-                <View style={styles.igSettingLeft}>
-                  <Ionicons name="information-circle-outline" size={20} color={palette.textPrimary} style={styles.igSettingIcon} />
-                  <Text style={[styles.igSettingText, themedStyles.igSettingText]}>About App</Text>
+              <TouchableOpacity
+                style={[styles.igSettingItem, themedStyles.igSettingItem, rowDir]}
+                onPress={() =>
+                  Alert.alert('About App', 'World Sports Hub v2.4.1\nAll rights reserved.')
+                }
+                activeOpacity={0.7}
+              >
+                <View style={[styles.igSettingLeft, rowDir]}>
+                  <Ionicons
+                    name="information-circle-outline"
+                    size={20}
+                    color={palette.textPrimary}
+                    style={[
+                      styles.igSettingIcon,
+                      { marginRight: isRTL ? 0 : 14, marginLeft: isRTL ? 14 : 0 },
+                    ]}
+                  />
+                  <BidiText
+                    text={tr('about', 'About App')}
+                    style={[styles.igSettingText, themedStyles.igSettingText, { flex: 1 }]}
+                    isRTL={isRTL}
+                    numberOfLines={2}
+                  />
                 </View>
-                <View style={styles.igSettingRight}>
-                  <Text style={[styles.igSettingValue, themedStyles.igSettingValue]}>v2.4.1</Text>
-                  <Ionicons name="chevron-forward" size={16} color={palette.textMuted} />
+                <View style={[styles.igSettingRight, rowDir]}>
+                  <Text
+                    style={[styles.igSettingValue, themedStyles.igSettingValue, { writingDirection: 'ltr' }]}
+                  >
+                    v2.4.1
+                  </Text>
+                  <Ionicons
+                    name={isRTL ? 'chevron-back' : 'chevron-forward'}
+                    size={16}
+                    color={palette.textSecondary}
+                  />
                 </View>
               </TouchableOpacity>
 
-              <Text style={styles.igSectionHeader}>Login & Actions</Text>
+              <BidiText
+                text={tr('loginAndActions', 'Login & Actions')}
+                style={[styles.igSectionHeader, themedStyles.igSectionHeader]}
+                isRTL={isRTL}
+              />
 
-              <TouchableOpacity style={[styles.igSettingItem, themedStyles.igSettingItem]} onPress={() => { setSettingsModalVisible(false); handleLogoutPress(); }} activeOpacity={0.7}>
-                <View style={styles.igSettingLeft}>
-                  <Ionicons name="log-out-outline" size={20} color={palette.accent} style={styles.igSettingIcon} />
-                  <Text style={[styles.igSettingText, { color: palette.accent, fontWeight: 'bold' }]}>Log out</Text>
+              <TouchableOpacity
+                style={[styles.igSettingItem, themedStyles.igSettingItem, rowDir]}
+                onPress={() => {
+                  setSettingsModalVisible(false);
+                  handleLogoutPress();
+                }}
+                activeOpacity={0.7}
+              >
+                <View style={[styles.igSettingLeft, rowDir]}>
+                  <Ionicons
+                    name="log-out-outline"
+                    size={20}
+                    color={palette.accent}
+                    style={[
+                      styles.igSettingIcon,
+                      { marginRight: isRTL ? 0 : 14, marginLeft: isRTL ? 14 : 0 },
+                    ]}
+                  />
+                  <BidiText
+                    text={tr('logout', 'Log out')}
+                    style={[
+                      styles.igSettingText,
+                      { color: palette.accent, fontWeight: 'bold', flex: 1 },
+                    ]}
+                    isRTL={isRTL}
+                    numberOfLines={2}
+                  />
                 </View>
               </TouchableOpacity>
 
-              <TouchableOpacity style={[styles.igSettingItem, themedStyles.igSettingItem]} onPress={() => { setSettingsModalVisible(false); handleDeleteAccountPress(); }} activeOpacity={0.7}>
-                <View style={styles.igSettingLeft}>
-                  <Ionicons name="trash-outline" size={20} color={palette.danger} style={styles.igSettingIcon} />
-                  <Text style={[styles.igSettingText, { color: palette.danger, fontWeight: 'bold' }]}>Delete Account Permanently</Text>
+              <TouchableOpacity
+                style={[styles.igSettingItem, themedStyles.igSettingItem, rowDir]}
+                onPress={() => {
+                  setSettingsModalVisible(false);
+                  handleDeleteAccountPress();
+                }}
+                activeOpacity={0.7}
+              >
+                <View style={[styles.igSettingLeft, rowDir]}>
+                  <Ionicons
+                    name="trash-outline"
+                    size={20}
+                    color={palette.danger}
+                    style={[
+                      styles.igSettingIcon,
+                      { marginRight: isRTL ? 0 : 14, marginLeft: isRTL ? 14 : 0 },
+                    ]}
+                  />
+                  <BidiText
+                    text={tr('deleteAccountTitle', 'Delete Account Permanently')}
+                    style={[
+                      styles.igSettingText,
+                      { color: palette.danger, fontWeight: 'bold', flex: 1 },
+                    ]}
+                    isRTL={isRTL}
+                    numberOfLines={2}
+                  />
                 </View>
               </TouchableOpacity>
-
             </ScrollView>
           </View>
         </View>
       </Modal>
 
       {/* Blocked Users Modal */}
-      <Modal visible={blockedUsersModalVisible} animationType="slide" transparent={true} onRequestClose={() => setBlockedUsersModalVisible(false)}>
+      <Modal
+        visible={blockedUsersModalVisible}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => setBlockedUsersModalVisible(false)}
+      >
         <View style={[styles.modalOverlayCenter, themedStyles.modalOverlayCenter]}>
           <View style={[styles.modalContentCenter, themedStyles.modalContentCenter]}>
-            <View style={styles.modalHeader}>
-              <Text style={[styles.modalTitle, themedStyles.modalTitle]}>Blocked Users 🚫</Text>
-              <TouchableOpacity onPress={() => setBlockedUsersModalVisible(false)} activeOpacity={0.8} style={[styles.closeHomeModalBtn, themedStyles.closeHomeModalBtn]}>
+            <View style={[styles.modalHeader, rowDir]}>
+              <BidiText
+                text={tr('blockedUsersTitle', 'Blocked Users')}
+                style={[styles.modalTitle, themedStyles.modalTitle, { flex: 1 }]}
+                isRTL={isRTL}
+              />
+              <TouchableOpacity
+                onPress={() => setBlockedUsersModalVisible(false)}
+                activeOpacity={0.8}
+                style={[styles.closeHomeModalBtn, themedStyles.closeHomeModalBtn]}
+              >
                 <Ionicons name="close" size={22} color={palette.textPrimary} />
               </TouchableOpacity>
             </View>
@@ -1656,27 +2566,51 @@ export default function ProfileScreen() {
               {blockedAccountsList.length === 0 ? (
                 <View style={[styles.emptyPostsBox, themedStyles.emptyPostsBox]}>
                   <Ionicons name="checkmark-circle-outline" size={32} color={palette.textMuted} />
-                  <Text style={[styles.emptyPostsText, themedStyles.emptyPostsText]}>You haven't blocked any users.</Text>
+                  <BidiText
+                    text={tr('noBlockedUsers', "You haven't blocked any users.")}
+                    style={[styles.emptyPostsText, themedStyles.emptyPostsText]}
+                    isRTL={isRTL}
+                  />
                 </View>
               ) : (
-                blockedAccountsList.map((blockedUser) => (
-                  <View key={blockedUser.uid} style={[styles.listItem, themedStyles.listItem]}>
-                    <View style={[styles.listAvatar, themedStyles.listAvatar]}>
-                      {blockedUser.avatar ? (
-                        <Image source={{ uri: blockedUser.avatar }} style={{ width: 38, height: 38, borderRadius: 19 }} />
-                      ) : (
-                        <Text style={{ color: palette.accent, fontWeight: 'bold' }}>
-                          {blockedUser.name ? blockedUser.name[0].toUpperCase() : 'P'}
-                        </Text>
-                      )}
+                blockedAccountsList.map(blockedUser => (
+                  <View key={blockedUser.uid} style={[styles.listItem, themedStyles.listItem, rowDir]}>
+                    <View
+                      style={[
+                        styles.listAvatar,
+                        themedStyles.listAvatar,
+                        { marginRight: isRTL ? 0 : 12, marginLeft: isRTL ? 12 : 0 },
+                      ]}
+                    >
+                      <SafeImage
+                        uri={blockedUser.avatar}
+                        style={{ width: 38, height: 38, borderRadius: 19 }}
+                        placeholderText={blockedUser.name || 'P'}
+                        placeholderStyle={themedStyles.listAvatar}
+                      />
                     </View>
-                    <View style={{ flex: 1, marginRight: 8 }}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                        <Text style={[styles.listName, themedStyles.listName]} numberOfLines={1}>{blockedUser.name}</Text>
-                        {blockedUser.isVip && <Ionicons name="checkmark-circle" size={14} color={palette.accent} />}
+                    <View style={{ flex: 1 }}>
+                      <View style={[rowDir, { alignItems: 'center', gap: 4 }]}>
+                        <BidiText
+                          text={blockedUser.name}
+                          style={[styles.listName, themedStyles.listName]}
+                          isRTL={isRTL}
+                          numberOfLines={1}
+                        />
+                        {blockedUser.isVip && (
+                          <Ionicons name="checkmark-circle" size={14} color={palette.accent} />
+                        )}
                       </View>
-                      <Text style={[styles.listCity, themedStyles.listCity]} numberOfLines={1}>
-                        📍 {blockedUser.country ? ` ${blockedUser.country},` : ' Israel,'} {blockedUser.city || 'Netanya'}
+                      <Text
+                        style={[
+                          styles.listCity,
+                          themedStyles.listCity,
+                          { writingDirection: 'ltr', textAlign: isRTL ? 'right' : 'left' },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        📍 {blockedUser.country ? `${blockedUser.country}, ` : 'Israel, '}
+                        {blockedUser.city || 'Netanya'}
                       </Text>
                     </View>
 
@@ -1685,7 +2619,9 @@ export default function ProfileScreen() {
                       onPress={() => handleUnblockUser(blockedUser.uid, blockedUser.name)}
                       activeOpacity={0.8}
                     >
-                      <Text style={[styles.unblockListBtnText, themedStyles.unblockListBtnText]}>Unblock</Text>
+                      <Text style={[styles.unblockListBtnText, themedStyles.unblockListBtnText]}>
+                        {tr('unblock', 'Unblock')}
+                      </Text>
                     </TouchableOpacity>
                   </View>
                 ))
@@ -1696,73 +2632,169 @@ export default function ProfileScreen() {
       </Modal>
 
       {/* VIP Modal */}
-      <Modal visible={vipModalVisible} animationType="slide" transparent={true} onRequestClose={() => setVipModalVisible(false)}>
+      <Modal
+        visible={vipModalVisible}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => setVipModalVisible(false)}
+      >
         <View style={[styles.modalOverlayCenter, themedStyles.modalOverlayCenter]}>
           <View style={[styles.modalContentCenter, themedStyles.modalContentCenter]}>
-            <View style={styles.modalHeader}>
-              <Text style={[styles.modalTitle, themedStyles.modalTitle]}>Subscriptions Hub 🚀</Text>
-              <TouchableOpacity onPress={() => setVipModalVisible(false)} activeOpacity={0.8} style={[styles.closeHomeModalBtn, themedStyles.closeHomeModalBtn]}>
+            <View style={[styles.modalHeader, rowDir]}>
+              <BidiText
+                text={tr('subscriptionsHubTitle', 'Subscriptions Hub')}
+                style={[styles.modalTitle, themedStyles.modalTitle, { flex: 1 }]}
+                isRTL={isRTL}
+              />
+              <TouchableOpacity
+                onPress={() => setVipModalVisible(false)}
+                activeOpacity={0.8}
+                style={[styles.closeHomeModalBtn, themedStyles.closeHomeModalBtn]}
+              >
                 <Ionicons name="close" size={22} color={palette.textPrimary} />
               </TouchableOpacity>
             </View>
 
             <ScrollView showsVerticalScrollIndicator={false}>
               <View style={[styles.hubSectionCard, themedStyles.hubSectionCard]}>
-                <View style={styles.hubSectionHeaderRow}>
+                <View style={[styles.hubSectionHeaderRow, rowDir]}>
                   <Ionicons name="star" size={22} color={palette.accent} />
-                  <Text style={[styles.hubSectionTitle, themedStyles.hubSectionTitle]}>Gold VIP Membership</Text>
+                  <BidiText
+                    text={tr('goldVipTitle', 'Gold VIP Membership')}
+                    style={[styles.hubSectionTitle, themedStyles.hubSectionTitle]}
+                    isRTL={isRTL}
+                  />
                 </View>
-                <Text style={[styles.hubSectionDesc, themedStyles.hubSectionDesc]}>Get verified gold badge, high visibility, priority in feeds & unlimited direct access ($5/mo).</Text>
-                
-                <TouchableOpacity 
-                  style={[styles.hubActionBtn, currentUser?.isVip && [styles.hubActionBtnCancel, themedStyles.hubActionBtnCancel]]} 
+                <BidiText
+                  text={tr(
+                    'goldVipDesc',
+                    'Get verified gold badge, high visibility, priority in feeds & unlimited direct access ($5/mo).'
+                  )}
+                  style={[styles.hubSectionDesc, themedStyles.hubSectionDesc]}
+                  isRTL={isRTL}
+                />
+
+                <TouchableOpacity
+                  style={[
+                    styles.hubActionBtn,
+                    currentUser?.isVip && [styles.hubActionBtnCancel, themedStyles.hubActionBtnCancel],
+                  ]}
                   onPress={() => handlePurchaseProduct('world_sports_vip_monthly', 'vip')}
                   activeOpacity={0.85}
                 >
-                  <Text style={[styles.hubActionBtnText, { color: palette.accentTextOnButton }, currentUser?.isVip && { color: palette.danger }]}>
-                    {currentUser?.isVip ? 'Disable VIP (Mock) ❌' : 'Subscribe to VIP 🌟'}
+                  <Text
+                    style={[
+                      styles.hubActionBtnText,
+                      { color: palette.accentTextOnButton },
+                      currentUser?.isVip && { color: palette.danger },
+                    ]}
+                  >
+                    {currentUser?.isVip
+                      ? tr('disableVip', 'Disable VIP')
+                      : tr('subscribeVip', 'Subscribe to VIP')}
                   </Text>
                 </TouchableOpacity>
               </View>
 
               <View style={[styles.hubSectionCard, themedStyles.hubSectionCard]}>
-                <View style={styles.hubSectionHeaderRow}>
+                <View style={[styles.hubSectionHeaderRow, rowDir]}>
                   <Ionicons name="rocket" size={22} color="#3B82F6" />
-                  <Text style={[styles.hubSectionTitle, themedStyles.hubSectionTitle]}>Spotlight Profile Boost</Text>
+                  <BidiText
+                    text={tr('spotlightTitle', 'Spotlight Profile Boost')}
+                    style={[styles.hubSectionTitle, themedStyles.hubSectionTitle]}
+                    isRTL={isRTL}
+                  />
                 </View>
-                <Text style={[styles.hubSectionDesc, themedStyles.hubSectionDesc]}>Pin your profile to the very top of the Discover feed for 24 hours to gain maximum player reach ($2.99).</Text>
-                
-                <TouchableOpacity 
-                  style={[styles.hubActionBtnBlue, currentUser?.isPromoted && [styles.hubActionBtnCancel, themedStyles.hubActionBtnCancel]]} 
+                <BidiText
+                  text={tr(
+                    'spotlightDesc',
+                    'Pin your profile to the very top of the Discover feed for 24 hours to gain maximum player reach ($2.99).'
+                  )}
+                  style={[styles.hubSectionDesc, themedStyles.hubSectionDesc]}
+                  isRTL={isRTL}
+                />
+
+                <TouchableOpacity
+                  style={[
+                    styles.hubActionBtnBlue,
+                    currentUser?.isPromoted && [
+                      styles.hubActionBtnCancel,
+                      themedStyles.hubActionBtnCancel,
+                    ],
+                  ]}
                   onPress={() => handlePurchaseProduct('world_sports_spotlight_boost', 'boost')}
                   activeOpacity={0.85}
                 >
-                  <Text style={[styles.hubActionBtnText, { color: palette.accentTextOnButton }, currentUser?.isPromoted && { color: palette.danger }]}>
-                    {currentUser?.isPromoted ? 'Remove Boost (Mock) ❌' : 'Activate Spotlight Boost 🚀'}
+                  <Text
+                    style={[
+                      styles.hubActionBtnText,
+                      { color: palette.accentTextOnButton },
+                      currentUser?.isPromoted && { color: palette.danger },
+                    ]}
+                  >
+                    {currentUser?.isPromoted
+                      ? tr('removeBoost', 'Remove Boost')
+                      : tr('activateBoost', 'Activate Spotlight Boost')}
                   </Text>
                 </TouchableOpacity>
               </View>
 
-              <TouchableOpacity style={[styles.manageStoreSubBtn, themedStyles.manageStoreSubBtn]} onPress={handleManageSubscriptions} activeOpacity={0.85}>
-                <Ionicons name="settings-outline" size={16} color={palette.textPrimary} style={{ marginRight: 6 }} />
-                <Text style={[styles.manageStoreSubText, themedStyles.manageStoreSubText]}>Manage / Cancel Store Subscriptions </Text>
+              <TouchableOpacity
+                style={[styles.manageStoreSubBtn, themedStyles.manageStoreSubBtn, rowDir]}
+                onPress={handleManageSubscriptions}
+                activeOpacity={0.85}
+              >
+                <Ionicons
+                  name="settings-outline"
+                  size={16}
+                  color={palette.textPrimary}
+                  style={{ marginRight: isRTL ? 0 : 6, marginLeft: isRTL ? 6 : 0 }}
+                />
+                <BidiText
+                  text={tr('manageStoreSubs', 'Manage / Cancel Store Subscriptions')}
+                  style={[styles.manageStoreSubText, themedStyles.manageStoreSubText]}
+                  isRTL={isRTL}
+                />
               </TouchableOpacity>
 
-              <Text style={[styles.billingNotice, themedStyles.billingNotice]}>
-                🔒 All purchases and subscriptions are securely processed through your device's app store (Apple App Store / Google Play Billing) and can be managed or canceled anytime via your device settings.
-              </Text>
+              <BidiText
+                text={tr(
+                  'billingNotice',
+                  "All purchases and subscriptions are securely processed through your device's app store (Apple App Store / Google Play Billing) and can be managed or canceled anytime via your device settings."
+                )}
+                style={[styles.billingNotice, themedStyles.billingNotice]}
+                isRTL={isRTL}
+              />
             </ScrollView>
           </View>
         </View>
       </Modal>
 
       {/* Edit Profile Modal */}
-      <Modal visible={isEditModalVisible} animationType="slide" transparent={true} onRequestClose={() => { if (!isSavingProfile) setIsEditModalVisible(false); }}>
+      <Modal
+        visible={isEditModalVisible}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => {
+          if (!isSavingProfile) setIsEditModalVisible(false);
+        }}
+      >
         <View style={[styles.modalOverlayCenter, themedStyles.modalOverlayCenter]}>
           <View style={[styles.modalContentCenter, themedStyles.modalContentCenter]}>
-            <View style={styles.modalHeader}>
-              <Text style={[styles.modalTitle, themedStyles.modalTitle]}>Edit Profile ✏️</Text>
-              <TouchableOpacity onPress={() => { if (!isSavingProfile) setIsEditModalVisible(false); }} disabled={isSavingProfile} activeOpacity={0.8} style={[styles.closeHomeModalBtn, themedStyles.closeHomeModalBtn]}>
+            <View style={[styles.modalHeader, rowDir]}>
+              <BidiText
+                text={tr('editPersonalProfile', 'Edit Profile')}
+                style={[styles.modalTitle, themedStyles.modalTitle, { flex: 1 }]}
+                isRTL={isRTL}
+              />
+              <TouchableOpacity
+                onPress={() => {
+                  if (!isSavingProfile) setIsEditModalVisible(false);
+                }}
+                disabled={isSavingProfile}
+                activeOpacity={0.8}
+                style={[styles.closeHomeModalBtn, themedStyles.closeHomeModalBtn]}
+              >
                 <Ionicons name="close" size={22} color={palette.textPrimary} />
               </TouchableOpacity>
             </View>
@@ -1770,32 +2802,64 @@ export default function ProfileScreen() {
             <ScrollView showsVerticalScrollIndicator={false}>
               <View style={styles.editAvatarContainer}>
                 <View style={[styles.avatarEditPreview, themedStyles.avatarEditPreview]}>
-                  {editAvatar ? (
-                    <Image source={{ uri: editAvatar }} style={styles.avatarImage} />
-                  ) : (
-                    <Text style={styles.avatarLargeText}>{editName ? editName[0] : 'P'}</Text>
-                  )}
+                  <SafeImage
+                    uri={editAvatar}
+                    style={styles.avatarImage}
+                    placeholderText={editName || 'P'}
+                    placeholderStyle={themedStyles.avatarEditPreview}
+                    textStyle={styles.avatarLargeText}
+                  />
                 </View>
-                <View style={{ flexDirection: 'row', gap: 10 }}>
-                  <TouchableOpacity style={[styles.imagePickBtn, themedStyles.imagePickBtn]} onPress={pickImage} disabled={isSavingProfile} activeOpacity={0.8}>
-                    <Text style={styles.imagePickText}>Change Photo</Text>
+                <View style={[rowDir, { gap: 10 }]}>
+                  <TouchableOpacity
+                    style={[styles.imagePickBtn, themedStyles.imagePickBtn]}
+                    onPress={pickImage}
+                    disabled={isSavingProfile}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={styles.imagePickText}>{tr('changePhoto', 'Change Photo')}</Text>
                   </TouchableOpacity>
                   {editAvatar ? (
-                    <TouchableOpacity style={[styles.imageRemoveBtn, themedStyles.imageRemoveBtn]} onPress={() => setEditAvatar('')} disabled={isSavingProfile} activeOpacity={0.8}>
-                      <Text style={[styles.imageRemoveText, { color: palette.danger }]}>Remove</Text>
+                    <TouchableOpacity
+                      style={[styles.imageRemoveBtn, themedStyles.imageRemoveBtn]}
+                      onPress={() => setEditAvatar('')}
+                      disabled={isSavingProfile}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={[styles.imageRemoveText, { color: palette.danger }]}>
+                        {tr('remove', 'Remove')}
+                      </Text>
                     </TouchableOpacity>
                   ) : null}
                 </View>
               </View>
 
-              <Text style={[styles.label, themedStyles.label]}>Username / Full Name</Text>
-              <TextInput style={[styles.input, themedStyles.input]} value={editName} onChangeText={setEditName} placeholder="Username" placeholderTextColor={palette.textMuted} editable={!isSavingProfile} />
+              <BidiText
+                text={tr('usernameLabel', 'Username / Full Name')}
+                style={[styles.label, themedStyles.label]}
+                isRTL={isRTL}
+              />
+              <TextInput
+                style={[styles.input, themedStyles.input, alignStyle]}
+                value={editName}
+                onChangeText={setEditName}
+                placeholder="Username"
+                placeholderTextColor={palette.textMuted}
+                editable={!isSavingProfile}
+              />
 
-              <TouchableOpacity style={[styles.saveBtn, isSavingProfile && { opacity: 0.7 }]} onPress={handleSaveProfile} disabled={isSavingProfile} activeOpacity={0.85}>
+              <TouchableOpacity
+                style={[styles.saveBtn, isSavingProfile && { opacity: 0.7 }]}
+                onPress={handleSaveProfile}
+                disabled={isSavingProfile}
+                activeOpacity={0.85}
+              >
                 {isSavingProfile ? (
                   <ActivityIndicator size="small" color={palette.accentTextOnButton} />
                 ) : (
-                  <Text style={[styles.saveBtnText, { color: palette.accentTextOnButton }]}>Save Changes 🚀</Text>
+                  <Text style={[styles.saveBtnText, { color: palette.accentTextOnButton }]}>
+                    {tr('save', 'Save Changes')}
+                  </Text>
                 )}
               </TouchableOpacity>
             </ScrollView>
@@ -1804,52 +2868,91 @@ export default function ProfileScreen() {
       </Modal>
 
       {/* Followers / Following Modal */}
-      <Modal visible={!!activeModalList} animationType="slide" transparent={true} onRequestClose={() => setActiveModalList(null)}>
+      <Modal
+        visible={!!activeModalList}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => setActiveModalList(null)}
+      >
         <View style={[styles.modalOverlayCenter, themedStyles.modalOverlayCenter]}>
           <View style={[styles.modalContentCenter, themedStyles.modalContentCenter]}>
-            <View style={styles.modalHeader}>
-              <Text style={[styles.modalTitle, themedStyles.modalTitle]}>
-                {activeModalList === 'followers' ? 'Followers 👥' : 'Following 🤝'}
-              </Text>
-              <TouchableOpacity onPress={() => setActiveModalList(null)} activeOpacity={0.8} style={[styles.closeHomeModalBtn, themedStyles.closeHomeModalBtn]}>
+            <View style={[styles.modalHeader, rowDir]}>
+              <BidiText
+                text={
+                  activeModalList === 'followers'
+                    ? tr('followers', 'Followers')
+                    : tr('following', 'Following')
+                }
+                style={[styles.modalTitle, themedStyles.modalTitle, { flex: 1 }]}
+                isRTL={isRTL}
+              />
+              <TouchableOpacity
+                onPress={() => setActiveModalList(null)}
+                activeOpacity={0.8}
+                style={[styles.closeHomeModalBtn, themedStyles.closeHomeModalBtn]}
+              >
                 <Ionicons name="close" size={22} color={palette.textPrimary} />
               </TouchableOpacity>
             </View>
 
             <ScrollView style={{ maxHeight: 350 }} showsVerticalScrollIndicator={false}>
-              {(activeModalList === 'followers' ? followersList : followingList).map((item) => (
-                <View key={item.uid} style={[styles.listItem, themedStyles.listItem]}>
-                  <TouchableOpacity 
-                    style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }} 
+              {(activeModalList === 'followers' ? followersList : followingList).map(item => (
+                <View key={item.uid} style={[styles.listItem, themedStyles.listItem, rowDir]}>
+                  <TouchableOpacity
+                    style={[rowDir, { alignItems: 'center', flex: 1 }]}
                     onPress={() => {
-                      setActiveModalList(null); 
-                      openUserProfileById(item.uid, item.name); 
+                      setActiveModalList(null);
+                      openUserProfileById(item.uid, item.name);
                     }}
                     activeOpacity={0.85}
                   >
-                    <View style={[styles.listAvatar, themedStyles.listAvatar]}>
-                      {item.avatar ? (
-                        <Image source={{ uri: item.avatar }} style={{ width: 36, height: 36, borderRadius: 18 }} />
-                      ) : (
-                        <Text style={{color: palette.accent, fontWeight: 'bold'}}>{item.name ? item.name[0] : 'P'}</Text>
-                      )}
+                    <View
+                      style={[
+                        styles.listAvatar,
+                        themedStyles.listAvatar,
+                        { marginRight: isRTL ? 0 : 12, marginLeft: isRTL ? 12 : 0 },
+                      ]}
+                    >
+                      <SafeImage
+                        uri={item.avatar}
+                        style={{ width: 36, height: 36, borderRadius: 18 }}
+                        placeholderText={item.name || 'P'}
+                        placeholderStyle={themedStyles.listAvatar}
+                      />
                     </View>
-                    <View style={{flex: 1}}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                        <Text style={[styles.listName, themedStyles.listName]}>{item.name}</Text>
-                        {item.isVip && <Ionicons name="checkmark-circle" size={14} color={palette.accent} />}
+                    <View style={{ flex: 1 }}>
+                      <View style={[rowDir, { alignItems: 'center', gap: 4 }]}>
+                        <BidiText
+                          text={item.name}
+                          style={[styles.listName, themedStyles.listName]}
+                          isRTL={isRTL}
+                        />
+                        {item.isVip && (
+                          <Ionicons name="checkmark-circle" size={14} color={palette.accent} />
+                        )}
                       </View>
-                      <Text style={[styles.listCity, themedStyles.listCity]}>📍 {item.country ? ` ${item.country},` : ' Israel,'} {item.city || 'Netanya'} |  Age: {item.age || 'N/A'}</Text>
+                      <Text
+                        style={[
+                          styles.listCity,
+                          themedStyles.listCity,
+                          { writingDirection: 'ltr', textAlign: isRTL ? 'right' : 'left' },
+                        ]}
+                      >
+                        📍 {item.country ? `${item.country}, ` : 'Israel, '}
+                        {item.city || 'Netanya'} | {tr('ageLabel', 'Age')}: {item.age || 'N/A'}
+                      </Text>
                     </View>
                   </TouchableOpacity>
 
                   {activeModalList === 'followers' && (
-                    <TouchableOpacity 
+                    <TouchableOpacity
                       style={[styles.removeFollowerBtn, themedStyles.removeFollowerBtn]}
                       onPress={() => handleRemoveFollower(item.uid)}
                       activeOpacity={0.8}
                     >
-                      <Text style={[styles.removeFollowerBtnText, { color: palette.danger }]}>Remove</Text>
+                      <Text style={[styles.removeFollowerBtnText, { color: palette.danger }]}>
+                        {tr('remove', 'Remove')}
+                      </Text>
                     </TouchableOpacity>
                   )}
                 </View>
@@ -1860,23 +2963,41 @@ export default function ProfileScreen() {
       </Modal>
 
       {/* Target User Followers / Following Modal */}
-      <Modal visible={!!targetActiveModalList} animationType="slide" transparent={true} onRequestClose={() => setTargetActiveModalList(null)}>
+      <Modal
+        visible={!!targetActiveModalList}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => setTargetActiveModalList(null)}
+      >
         <View style={[styles.modalOverlayCenter, themedStyles.modalOverlayCenter]}>
           <View style={[styles.modalContentCenter, themedStyles.modalContentCenter]}>
-            <View style={styles.modalHeader}>
-              <Text style={[styles.modalTitle, themedStyles.modalTitle]}>
-                {targetActiveModalList === 'followers' ? 'Followers 👥' : 'Following 🤝'}
-              </Text>
-              <TouchableOpacity onPress={() => setTargetActiveModalList(null)} activeOpacity={0.8} style={[styles.closeHomeModalBtn, themedStyles.closeHomeModalBtn]}>
+            <View style={[styles.modalHeader, rowDir]}>
+              <BidiText
+                text={
+                  targetActiveModalList === 'followers'
+                    ? tr('followers', 'Followers')
+                    : tr('following', 'Following')
+                }
+                style={[styles.modalTitle, themedStyles.modalTitle, { flex: 1 }]}
+                isRTL={isRTL}
+              />
+              <TouchableOpacity
+                onPress={() => setTargetActiveModalList(null)}
+                activeOpacity={0.8}
+                style={[styles.closeHomeModalBtn, themedStyles.closeHomeModalBtn]}
+              >
                 <Ionicons name="close" size={22} color={palette.textPrimary} />
               </TouchableOpacity>
             </View>
 
             <ScrollView style={{ maxHeight: 350 }} showsVerticalScrollIndicator={false}>
-              {(targetActiveModalList === 'followers' ? targetFollowersList : targetFollowingList).map((item) => (
-                <TouchableOpacity 
-                  key={item.uid} 
-                  style={[styles.listItem, themedStyles.listItem]} 
+              {(targetActiveModalList === 'followers'
+                ? targetFollowersList
+                : targetFollowingList
+              ).map(item => (
+                <TouchableOpacity
+                  key={item.uid}
+                  style={[styles.listItem, themedStyles.listItem, rowDir]}
                   onPress={() => {
                     const nextUserId = item.uid;
                     const nextUserName = item.name;
@@ -1888,21 +3009,47 @@ export default function ProfileScreen() {
                   }}
                   activeOpacity={0.85}
                 >
-                  <View style={[styles.listAvatar, themedStyles.listAvatar]}>
-                    {item.avatar ? (
-                      <Image source={{ uri: item.avatar }} style={{ width: 36, height: 36, borderRadius: 18 }} />
-                    ) : (
-                      <Text style={{color: palette.accent, fontWeight: 'bold'}}>{item.name ? item.name[0] : 'P'}</Text>
-                    )}
+                  <View
+                    style={[
+                      styles.listAvatar,
+                      themedStyles.listAvatar,
+                      { marginRight: isRTL ? 0 : 12, marginLeft: isRTL ? 12 : 0 },
+                    ]}
+                  >
+                    <SafeImage
+                      uri={item.avatar}
+                      style={{ width: 36, height: 36, borderRadius: 18 }}
+                      placeholderText={item.name || 'P'}
+                      placeholderStyle={themedStyles.listAvatar}
+                    />
                   </View>
-                  <View style={{flex: 1}}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                      <Text style={[styles.listName, themedStyles.listName]}>{item.name}</Text>
-                      {item.isVip && <Ionicons name="checkmark-circle" size={14} color={palette.accent} />}
+                  <View style={{ flex: 1 }}>
+                    <View style={[rowDir, { alignItems: 'center', gap: 4 }]}>
+                      <BidiText
+                        text={item.name}
+                        style={[styles.listName, themedStyles.listName]}
+                        isRTL={isRTL}
+                      />
+                      {item.isVip && (
+                        <Ionicons name="checkmark-circle" size={14} color={palette.accent} />
+                      )}
                     </View>
-                    <Text style={[styles.listCity, themedStyles.listCity]}>📍 {item.country ? ` ${item.country},` : ' Israel,'} {item.city || 'Netanya'} |  Age: {item.age || 'N/A'}</Text>
+                    <Text
+                      style={[
+                        styles.listCity,
+                        themedStyles.listCity,
+                        { writingDirection: 'ltr', textAlign: isRTL ? 'right' : 'left' },
+                      ]}
+                    >
+                      📍 {item.country ? `${item.country}, ` : 'Israel, '}
+                      {item.city || 'Netanya'} | {tr('ageLabel', 'Age')}: {item.age || 'N/A'}
+                    </Text>
                   </View>
-                  <Ionicons name="chevron-forward" size={18} color={palette.textMuted} />
+                  <Ionicons
+                    name={isRTL ? 'chevron-back' : 'chevron-forward'}
+                    size={18}
+                    color={palette.textSecondary}
+                  />
                 </TouchableOpacity>
               ))}
             </ScrollView>
@@ -1911,15 +3058,35 @@ export default function ProfileScreen() {
       </Modal>
 
       {/* Target User Profile Modal */}
-      <Modal visible={!!selectedUserModalId && !targetActiveModalList && !selectedPostModal && !commentsModalPost} animationType="slide" transparent={true} onRequestClose={() => setSelectedUserModalId(null)}>
+      <Modal
+        visible={
+          !!selectedUserModalId &&
+          !targetActiveModalList &&
+          !selectedPostModal &&
+          !commentsModalPost
+        }
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => setSelectedUserModalId(null)}
+      >
         <View style={[styles.modalOverlayCenter, themedStyles.modalOverlayCenter]}>
           <View style={[styles.modalContentHomeStyle, themedStyles.modalContentHomeStyle]}>
-            <View style={styles.modalHeader}>
+            <View style={[styles.modalHeader, rowDir]}>
               <View>
-                <Text style={styles.homeCategory}>Player Profile</Text>
-                <Text style={[styles.appTitle, themedStyles.appTitle]}>World <Text style={{color: palette.accent}}>Sports</Text></Text>
+                <BidiText
+                  text={tr('playerProfile', 'Player Profile')}
+                  style={styles.homeCategory}
+                  isRTL={isRTL}
+                />
+                <Text style={[styles.appTitle, themedStyles.appTitle, alignStyle]}>
+                  World <Text style={{ color: palette.accent }}>Sports</Text>
+                </Text>
               </View>
-              <TouchableOpacity onPress={() => setSelectedUserModalId(null)} activeOpacity={0.8} style={[styles.closeHomeModalBtn, themedStyles.closeHomeModalBtn]}>
+              <TouchableOpacity
+                onPress={() => setSelectedUserModalId(null)}
+                activeOpacity={0.8}
+                style={[styles.closeHomeModalBtn, themedStyles.closeHomeModalBtn]}
+              >
                 <Ionicons name="close" size={22} color={palette.textPrimary} />
               </TouchableOpacity>
             </View>
@@ -1927,46 +3094,93 @@ export default function ProfileScreen() {
             {targetProfileUser && (
               <ScrollView showsVerticalScrollIndicator={false} nestedScrollEnabled={true}>
                 <View style={styles.headerProfile}>
-                  <TouchableOpacity 
+                  <TouchableOpacity
                     style={[styles.avatarLarge, themedStyles.avatarLarge]}
                     onPress={() => {
-                      if (targetProfileUser.avatar && !isAnyBlockBetweenUs) setZoomedAvatarUri(targetProfileUser.avatar);
+                      if (
+                        targetProfileUser.avatar &&
+                        !isAnyBlockBetweenUs &&
+                        isValidMediaUri(targetProfileUser.avatar)
+                      ) {
+                        setZoomedAvatarUri(targetProfileUser.avatar);
+                      }
                     }}
                     activeOpacity={0.7}
                   >
-                    {targetProfileUser.avatar && !isAnyBlockBetweenUs ? (
-                      <Image source={{ uri: targetProfileUser.avatar }} style={styles.avatarImage} />
-                    ) : (
-                      <Text style={styles.avatarLargeText}>{targetProfileUser.name ? targetProfileUser.name[0] : 'P'}</Text>
-                    )}
+                    <SafeImage
+                      uri={!isAnyBlockBetweenUs ? targetProfileUser.avatar : undefined}
+                      style={styles.avatarImage}
+                      placeholderText={targetProfileUser.name || 'P'}
+                      placeholderStyle={themedStyles.avatarLarge}
+                      textStyle={styles.avatarLargeText}
+                    />
                   </TouchableOpacity>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                    <Text style={[styles.profileName, themedStyles.profileName]}>{targetProfileUser.name}</Text>
-                    {targetProfileUser.isVip && <Ionicons name="checkmark-circle" size={18} color={palette.accent} />}
-                    {targetProfileUser.isPrivate && <Ionicons name="lock-closed" size={14} color={palette.danger} />}
+
+                  <View style={[rowDir, { alignItems: 'center', gap: 6, marginTop: 4 }]}>
+                    <BidiText
+                      text={targetProfileUser.name}
+                      style={[styles.profileName, themedStyles.profileName]}
+                      isRTL={isRTL}
+                    />
+                    {targetProfileUser.isVip && (
+                      <Ionicons name="checkmark-circle" size={18} color={palette.accent} />
+                    )}
+                    {targetProfileUser.isPrivate && (
+                      <Ionicons name="lock-closed" size={14} color={palette.danger} />
+                    )}
                   </View>
-                  
+
                   {!isAnyBlockBetweenUs && (
                     <>
-                      <View style={styles.sportsTagsRow}>
+                      <View style={[styles.sportsTagsRow, rowDir]}>
                         {targetSportsList.map((sport: string, index: number) => (
-                          <View key={index} style={[styles.sportTagBadge, themedStyles.sportTagBadge]}>
-                            <Text style={styles.sportTagText}> {sport}</Text>
+                          <View
+                            key={index}
+                            style={[styles.sportTagBadge, themedStyles.sportTagBadge, rowDir]}
+                          >
+                            <Ionicons
+                              name={getSportIconName(sport)}
+                              size={12}
+                              color={palette.accent}
+                            />
+                            <Text style={[styles.sportTagText, { writingDirection: 'ltr' }]}>
+                              {sport}
+                            </Text>
                           </View>
                         ))}
                       </View>
 
-                      <Text style={[styles.profileCity, themedStyles.profileCity]}>
-                        📍 {targetProfileUser.country ? ` ${targetProfileUser.country},` : ' Israel,'} {targetProfileUser.city || 'Netanya'} |  Age: {targetProfileUser.age || 20}
-                      </Text>
+                      <View
+                        style={{
+                          direction: 'ltr',
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          flexWrap: 'wrap',
+                          justifyContent: 'center',
+                          gap: 4,
+                          marginTop: 4,
+                        }}
+                      >
+                        <Text
+                          style={[
+                            styles.profileCity,
+                            themedStyles.profileCity,
+                            { writingDirection: 'ltr' },
+                          ]}
+                        >
+                          📍 {targetProfileUser.country ? `${targetProfileUser.country}, ` : 'Israel, '}
+                          {targetProfileUser.city || 'Netanya'} | {tr('ageLabel', 'Age')}:{' '}
+                          {targetProfileUser.age || 20}
+                        </Text>
+                      </View>
                     </>
                   )}
                 </View>
 
                 {!isAnyBlockBetweenUs && (
-                  <View style={[styles.statsRow, themedStyles.statsRow]}>
-                    <TouchableOpacity 
-                      style={styles.statBox} 
+                  <View style={[styles.statsRow, themedStyles.statsRow, rowDir]}>
+                    <TouchableOpacity
+                      style={styles.statBox}
                       onPress={() => {
                         if (!canViewFullProfile) return;
                         if (isViewingMyOwnProfile) {
@@ -1978,12 +3192,18 @@ export default function ProfileScreen() {
                       }}
                       activeOpacity={canViewFullProfile ? 0.8 : 1}
                     >
-                      <Text style={styles.statNumber}>{targetFollowersList.length}</Text>
-                      <Text style={[styles.statLabel, themedStyles.statLabel]}>Followers</Text>
+                      <Text style={[styles.statNumber, { color: palette.accent, writingDirection: 'ltr' }]}>
+                        {targetFollowersList.length}
+                      </Text>
+                      <BidiText
+                        text={tr('followers', 'Followers')}
+                        style={[styles.statLabel, themedStyles.statLabel]}
+                        isRTL={isRTL}
+                      />
                     </TouchableOpacity>
 
-                    <TouchableOpacity 
-                      style={styles.statBox} 
+                    <TouchableOpacity
+                      style={styles.statBox}
                       onPress={() => {
                         if (!canViewFullProfile) return;
                         if (isViewingMyOwnProfile) {
@@ -1995,13 +3215,25 @@ export default function ProfileScreen() {
                       }}
                       activeOpacity={canViewFullProfile ? 0.8 : 1}
                     >
-                      <Text style={styles.statNumber}>{targetFollowingList.length}</Text>
-                      <Text style={[styles.statLabel, themedStyles.statLabel]}>Following</Text>
+                      <Text style={[styles.statNumber, { color: palette.accent, writingDirection: 'ltr' }]}>
+                        {targetFollowingList.length}
+                      </Text>
+                      <BidiText
+                        text={tr('following', 'Following')}
+                        style={[styles.statLabel, themedStyles.statLabel]}
+                        isRTL={isRTL}
+                      />
                     </TouchableOpacity>
 
                     <View style={styles.statBox}>
-                      <Text style={styles.statNumber}>{targetUserPosts.length}</Text>
-                      <Text style={[styles.statLabel, themedStyles.statLabel]}>Posts</Text>
+                      <Text style={[styles.statNumber, { color: palette.accent, writingDirection: 'ltr' }]}>
+                        {targetUserPosts.length}
+                      </Text>
+                      <BidiText
+                        text={tr('posts', 'Posts')}
+                        style={[styles.statLabel, themedStyles.statLabel]}
+                        isRTL={isRTL}
+                      />
                     </View>
                   </View>
                 )}
@@ -2009,22 +3241,36 @@ export default function ProfileScreen() {
                 {!isViewingMyOwnProfile && (
                   <View style={{ marginVertical: 12, gap: 10 }}>
                     {!isAnyBlockBetweenUs && (
-                      <TouchableOpacity 
+                      <TouchableOpacity
                         style={[
-                          styles.profileFollowBtn, 
-                          isApprovedFollower && [styles.profileFollowingBtn, themedStyles.profileFollowingBtn],
-                          hasRequestedFollow && [styles.requestedFollowBtn, themedStyles.requestedFollowBtn],
-                        ]} 
+                          styles.profileFollowBtn,
+                          isApprovedFollower && [
+                            styles.profileFollowingBtn,
+                            themedStyles.profileFollowingBtn,
+                          ],
+                          hasRequestedFollow && [
+                            styles.requestedFollowBtn,
+                            themedStyles.requestedFollowBtn,
+                          ],
+                        ]}
                         onPress={handleToggleFollowTarget}
                         activeOpacity={0.85}
                       >
-                        <Text style={[
-                          styles.profileFollowBtnText,
-                          { color: palette.accentTextOnButton },
-                          isApprovedFollower && styles.profileFollowingBtnText,
-                          hasRequestedFollow && { color: palette.textPrimary }
-                        ]}>
-                          {isApprovedFollower ? 'Following ✓' : hasRequestedFollow ? 'Requested ⏳' : isPrivateAccount ? 'Request Follow 🤝' : 'Follow Player 🤝'}
+                        <Text
+                          style={[
+                            styles.profileFollowBtnText,
+                            { color: palette.accentTextOnButton },
+                            isApprovedFollower && styles.profileFollowingBtnText,
+                            hasRequestedFollow && { color: palette.textPrimary },
+                          ]}
+                        >
+                          {isApprovedFollower
+                            ? tr('following', 'Following')
+                            : hasRequestedFollow
+                            ? 'Requested'
+                            : isPrivateAccount
+                            ? 'Request Follow'
+                            : tr('followPlayer', 'Follow Player')}
                         </Text>
                       </TouchableOpacity>
                     )}
@@ -2034,7 +3280,11 @@ export default function ProfileScreen() {
                         style={[
                           styles.blockProfileBtn,
                           themedStyles.blockProfileBtn,
-                          isTargetBlockedByMe && [styles.unblockProfileBtn, themedStyles.unblockProfileBtn],
+                          rowDir,
+                          isTargetBlockedByMe && [
+                            styles.unblockProfileBtn,
+                            themedStyles.unblockProfileBtn,
+                          ],
                         ]}
                         onPress={handleToggleBlockTargetUser}
                         activeOpacity={0.85}
@@ -2051,7 +3301,9 @@ export default function ProfileScreen() {
                             isTargetBlockedByMe && { color: palette.textPrimary },
                           ]}
                         >
-                          {isTargetBlockedByMe ? 'Unblock' : 'Block'}
+                          {isTargetBlockedByMe
+                            ? tr('unblock', 'Unblock')
+                            : tr('block', 'Block')}
                         </Text>
                       </TouchableOpacity>
                     )}
@@ -2060,43 +3312,98 @@ export default function ProfileScreen() {
 
                 {isAnyBlockBetweenUs ? (
                   <View style={[styles.privateAccountBox, themedStyles.privateAccountBox]}>
-                    <Ionicons name="ban" size={40} color={palette.danger} style={{ marginBottom: 8 }} />
-                    <Text style={[styles.privateAccountTitle, themedStyles.privateAccountTitle]}>
-                      {isTargetBlockedByMe ? 'You Blocked This User' : 'Content Unavailable'}
-                    </Text>
-                    <Text style={[styles.privateAccountText, themedStyles.privateAccountText]}>
-                      {isTargetBlockedByMe
-                        ? 'Unblock this user to view their profile or posts.'
-                        : 'You cannot view this profile.'}
-                    </Text>
+                    <Ionicons
+                      name="ban"
+                      size={40}
+                      color={palette.danger}
+                      style={{ marginBottom: 8 }}
+                    />
+                    <BidiText
+                      text={isTargetBlockedByMe ? 'You Blocked This User' : 'Content Unavailable'}
+                      style={[styles.privateAccountTitle, themedStyles.privateAccountTitle]}
+                      isRTL={isRTL}
+                    />
+                    <BidiText
+                      text={
+                        isTargetBlockedByMe
+                          ? 'Unblock this user to view their profile or posts.'
+                          : 'You cannot view this profile.'
+                      }
+                      style={[styles.privateAccountText, themedStyles.privateAccountText]}
+                      isRTL={isRTL}
+                    />
                   </View>
                 ) : canViewFullProfile ? (
                   <>
-                    <View style={[styles.postsSectionHeader, themedStyles.postsSectionHeader]}>
+                    <View style={[styles.postsSectionHeader, themedStyles.postsSectionHeader, rowDir]}>
                       <Ionicons name="grid-outline" size={18} color={palette.accent} />
-                      <Text style={[styles.sectionTitle, themedStyles.sectionTitle]}>Posts</Text>
+                      <BidiText
+                        text={tr('posts', 'Posts')}
+                        style={[styles.sectionTitle, themedStyles.sectionTitle]}
+                        isRTL={isRTL}
+                      />
                     </View>
 
                     {targetUserPosts.length === 0 ? (
                       <View style={[styles.emptyPostsBox, themedStyles.emptyPostsBox]}>
                         <Ionicons name="images-outline" size={32} color={palette.textMuted} />
-                        <Text style={[styles.emptyPostsText, themedStyles.emptyPostsText]}>No posts shared yet by this user.</Text>
+                        <BidiText
+                          text={tr('noPostsYet', 'No posts shared yet by this user.')}
+                          style={[styles.emptyPostsText, themedStyles.emptyPostsText]}
+                          isRTL={isRTL}
+                        />
                       </View>
                     ) : (
-                      <View style={styles.postsGrid}>
+                      <View style={[styles.postsGrid, rowDir]}>
                         {targetUserPosts.map(post => {
                           const isVid = post.mediaType === 'video';
                           return (
-                            <TouchableOpacity key={post.id} style={[styles.postThumbnailBox, themedStyles.postThumbnailBox]} onPress={() => setSelectedPostModal(post)} activeOpacity={0.9}>
-                              {isVid ? (
-                                <View style={[styles.postThumbnailImage, { backgroundColor: '#000' }]}>
+                            <TouchableOpacity
+                              key={post.id}
+                              style={[styles.postThumbnailBox, themedStyles.postThumbnailBox]}
+                              onPress={() => setSelectedPostModal(post)}
+                              activeOpacity={0.7}
+                            >
+                              {post.imageUrl && !isVid ? (
+                                <SafeImage
+                                  uri={post.imageUrl}
+                                  style={styles.postThumbnailImage}
+                                  placeholderText="IMG"
+                                  placeholderStyle={themedStyles.postThumbnailBox}
+                                  textStyle={{ fontSize: 11, color: palette.textMuted }}
+                                />
+                              ) : isVid ? (
+                                <View
+                                  style={[
+                                    styles.postThumbnailImage,
+                                    { backgroundColor: '#000', position: 'relative' },
+                                  ]}
+                                >
                                   {post.imageUrl ? <ProfileVideoThumbnail uri={post.imageUrl} /> : null}
                                   <View style={styles.videoBadgeOverlay}>
                                     <Ionicons name="play" size={14} color="#FAFAFA" />
                                   </View>
                                 </View>
                               ) : (
-                                <Image source={{ uri: post.imageUrl }} style={styles.postThumbnailImage} />
+                                <View
+                                  style={[
+                                    styles.postThumbnailImage,
+                                    styles.textPostThumbnail,
+                                    themedStyles.avatarPlaceholder,
+                                  ]}
+                                >
+                                  <Ionicons
+                                    name="document-text-outline"
+                                    size={22}
+                                    color={palette.accent}
+                                  />
+                                  <BidiText
+                                    text={post.text || post.caption || 'Text post'}
+                                    style={[styles.postThumbnailText, themedStyles.postText]}
+                                    isRTL={isRTL}
+                                    numberOfLines={5}
+                                  />
+                                </View>
                               )}
                             </TouchableOpacity>
                           );
@@ -2106,12 +3413,27 @@ export default function ProfileScreen() {
                   </>
                 ) : (
                   <View style={[styles.privateAccountBox, themedStyles.privateAccountBox]}>
-                    <Ionicons name="lock-closed" size={40} color={palette.accent} style={{ marginBottom: 8 }} />
-                    <Text style={[styles.privateAccountTitle, themedStyles.privateAccountTitle]}>This Account is Private 🔒</Text>
-                    <Text style={[styles.privateAccountText, themedStyles.privateAccountText]}>Follow this player to see their posts, stories, and connections.</Text>
+                    <Ionicons
+                      name="lock-closed"
+                      size={40}
+                      color={palette.accent}
+                      style={{ marginBottom: 8 }}
+                    />
+                    <BidiText
+                      text={tr('privateAccountTitle', 'This Account is Private')}
+                      style={[styles.privateAccountTitle, themedStyles.privateAccountTitle]}
+                      isRTL={isRTL}
+                    />
+                    <BidiText
+                      text={tr(
+                        'privateAccountSub',
+                        'Follow this player to see their posts, stories, and connections.'
+                      )}
+                      style={[styles.privateAccountText, themedStyles.privateAccountText]}
+                      isRTL={isRTL}
+                    />
                   </View>
                 )}
-
               </ScrollView>
             )}
           </View>
@@ -2119,147 +3441,383 @@ export default function ProfileScreen() {
       </Modal>
 
       {/* Post Details Modal */}
-      <Modal visible={!!selectedPostModal} animationType="slide" transparent={true} onRequestClose={() => setSelectedPostModal(null)}>
+      <Modal
+        visible={!!selectedPostModal}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => setSelectedPostModal(null)}
+      >
         <View style={[styles.modalOverlayCenter, themedStyles.modalOverlayCenter]}>
           <View style={[styles.modalContentHomeStyle, themedStyles.modalContentHomeStyle]}>
-            <View style={styles.modalHeader}>
-              <Text style={[styles.modalTitle, themedStyles.modalTitle]}>Post Details 📷</Text>
-              <TouchableOpacity onPress={() => setSelectedPostModal(null)} activeOpacity={0.8} style={[styles.closeHomeModalBtn, themedStyles.closeHomeModalBtn]}>
+            <View style={[styles.modalHeader, rowDir]}>
+              <BidiText
+                text={tr('postDetails', 'Post Details')}
+                style={[styles.modalTitle, themedStyles.modalTitle, { flex: 1 }]}
+                isRTL={isRTL}
+              />
+              <TouchableOpacity
+                onPress={() => setSelectedPostModal(null)}
+                activeOpacity={0.8}
+                style={[styles.closeHomeModalBtn, themedStyles.closeHomeModalBtn]}
+              >
                 <Ionicons name="close" size={22} color={palette.textPrimary} />
               </TouchableOpacity>
             </View>
 
-            {selectedPostModal && (
-              <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 30 }} nestedScrollEnabled={true}>
-                <View style={[styles.postCard, themedStyles.postCard]}>
-                  <View style={styles.postHeader}>
-                    <TouchableOpacity style={[styles.postAvatarBox, themedStyles.postAvatarBox]} onPress={() => { setSelectedPostModal(null); openUserProfileById(selectedPostModal.userId, selectedPostModal.authorName || selectedPostModal.userName); }} activeOpacity={0.85}>
-                      {postOwner?.avatar ? (
-                        <Image source={{ uri: postOwner.avatar }} style={styles.avatarImg} />
-                      ) : (
-                        <Text style={styles.avatarLetterTextSmall}>{postOwner?.name ? postOwner.name[0].toUpperCase() : 'P'}</Text>
-                      )}
-                    </TouchableOpacity>
-                    
-                    <View style={styles.postUserInfo}>
-                      <TouchableOpacity onPress={() => { setSelectedPostModal(null); openUserProfileById(selectedPostModal.userId, selectedPostModal.authorName || selectedPostModal.userName); }} activeOpacity={0.85}>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                          <Text style={[styles.postUserName, themedStyles.postUserName]}>{postOwner?.name || selectedPostModal.authorName || selectedPostModal.userName}</Text>
-                          {postOwner?.isVip && <Ionicons name="checkmark-circle" size={14} color={palette.accent} />}
-                          
-                          <View style={[styles.postSportBadge, themedStyles.postSportBadge]}>
-                            <Text style={styles.postSportBadgeText}>⚽ Football</Text>
+            {selectedPostModal &&
+              (() => {
+                const authorDisplayName =
+                  postOwner?.name ||
+                  selectedPostModal.authorName ||
+                  selectedPostModal.userName ||
+                  'Player';
+                const postSportLabel = selectedPostModal.sport || 'Football';
+                const isOwnPost = isPostOwnedByCurrentUser(selectedPostModal);
+
+                return (
+                  <ScrollView
+                    showsVerticalScrollIndicator={false}
+                    contentContainerStyle={{ paddingBottom: 30 }}
+                    nestedScrollEnabled={true}
+                  >
+                    <View style={[styles.postCard, themedStyles.postCard]}>
+                      <View style={[styles.postHeader, rowDir]}>
+                        <TouchableOpacity
+                          style={[
+                            styles.postAvatarBox,
+                            themedStyles.postAvatarBox,
+                            { borderColor: palette.accent },
+                          ]}
+                          onPress={() => {
+                            setSelectedPostModal(null);
+                            openUserProfileById(
+                              selectedPostModal.userId,
+                              selectedPostModal.authorName || selectedPostModal.userName
+                            );
+                          }}
+                          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                          activeOpacity={0.75}
+                        >
+                          <SafeImage
+                            uri={postOwner?.avatar || selectedPostModal.avatarUrl}
+                            style={styles.avatarImg}
+                            placeholderText={authorDisplayName}
+                            placeholderStyle={themedStyles.postAvatarBox}
+                          />
+                        </TouchableOpacity>
+
+                        <View style={styles.postUserInfo}>
+                          <TouchableOpacity
+                            onPress={() => {
+                              setSelectedPostModal(null);
+                              openUserProfileById(
+                                selectedPostModal.userId,
+                                selectedPostModal.authorName || selectedPostModal.userName
+                              );
+                            }}
+                            hitSlop={{ top: 8, bottom: 8, left: 4, right: 8 }}
+                            activeOpacity={0.75}
+                          >
+                            <View style={[styles.authorNameRow, rowDir]}>
+                              <BidiText
+                                text={authorDisplayName}
+                                style={[styles.postUserName, themedStyles.postUserName]}
+                                isRTL={isRTL}
+                                numberOfLines={1}
+                              />
+                              {postOwner?.isVip && (
+                                <Ionicons name="checkmark-circle" size={14} color={palette.accent} />
+                              )}
+                            </View>
+                          </TouchableOpacity>
+
+                          <View style={[styles.postMetaSubRow, rowDir]}>
+                            <Text
+                              style={[styles.postTime, themedStyles.postTime, { writingDirection: 'ltr' }]}
+                              numberOfLines={1}
+                            >
+                              {getTimeAgo(
+                                selectedPostModal.createdAt,
+                                tr('justNow', 'Just now')
+                              )}
+                            </Text>
                           </View>
                         </View>
-                      </TouchableOpacity>
-                      <Text style={[styles.postUserMeta, themedStyles.postUserMeta]}>{postOwner?.city || 'Netanya'}{postOwner?.country ? `, ${postOwner.country}` : ', Israel'}</Text>
-                    </View>
 
-                    <Text style={[styles.postTime, themedStyles.postTime]}>{getTimeAgo(selectedPostModal.createdAt)}</Text>
-                  </View>
+                        <View style={[styles.postHeaderRight, rowDir]}>
+                          <View style={[styles.sportBadge, themedStyles.sportBadge, rowDir]}>
+                            <Ionicons
+                              name={getSportIconName(postSportLabel)}
+                              size={12}
+                              color={palette.accent}
+                            />
+                            <Text
+                              style={[styles.sportBadgeText, { writingDirection: 'ltr' }]}
+                              numberOfLines={1}
+                            >
+                              {postSportLabel}
+                            </Text>
+                          </View>
 
-                  <Text style={[styles.postText, themedStyles.postText]}>{selectedPostModal.caption || selectedPostModal.text}</Text>
-                  
-                  {selectedPostModal.imageUrl ? (
-                    <TouchableWithoutFeedback onPress={() => handleDoubleTap(selectedPostModal.id)}>
-                      <View style={[styles.postImageBox, themedStyles.postImageBox]}>
-                        {selectedPostModal.mediaType === 'video' ? (
-                          <PostVideoPlayer key={`modal_${selectedPostModal.id}`} uri={selectedPostModal.imageUrl} isStoryOpen={false} />
-                        ) : (
-                          <Image source={{ uri: selectedPostModal.imageUrl }} style={styles.postImageContent} />
-                        )}
+                          <View style={[styles.postIconActions, rowDir]}>
+                            {isOwnPost ? (
+                              <TouchableOpacity
+                                onPress={() => handleDeletePost(selectedPostModal.id)}
+                                style={[styles.postIconBtn, themedStyles.postIconBtn]}
+                                activeOpacity={0.7}
+                              >
+                                <Ionicons name="trash-outline" size={14} color={palette.danger} />
+                              </TouchableOpacity>
+                            ) : (
+                              <TouchableOpacity
+                                onPress={() => handleReportPost(selectedPostModal.id)}
+                                style={[styles.postIconBtn, themedStyles.postIconBtn]}
+                                activeOpacity={0.7}
+                              >
+                                <Ionicons name="flag-outline" size={14} color={palette.textMuted} />
+                              </TouchableOpacity>
+                            )}
+                          </View>
+                        </View>
                       </View>
-                    </TouchableWithoutFeedback>
-                  ) : null}
 
-                  <View style={[styles.postActionsRow, themedStyles.postActionsRow]}>
-                    <TouchableOpacity style={styles.actionBtn} onPress={() => toggleLikePost(selectedPostModal.id)} activeOpacity={0.7}>
-                      <Ionicons 
-                        name={selectedPostModal.isLiked ? "heart" : "heart-outline"} 
-                        size={20} 
-                        color={selectedPostModal.isLiked ? palette.danger : palette.textMuted} 
+                      <BidiText
+                        text={selectedPostModal.caption || selectedPostModal.text || ''}
+                        style={[styles.postText, themedStyles.postText]}
+                        isRTL={isRTL}
                       />
-                      <Text style={[styles.actionText, themedStyles.actionText, selectedPostModal.isLiked && { color: palette.danger, fontWeight: 'bold' }]}>
-                        {selectedPostModal.likes || selectedPostModal.likesList?.length || 0} Likes
-                      </Text>
-                    </TouchableOpacity>
 
-                    <TouchableOpacity style={styles.actionBtn} onPress={() => { const current = selectedPostModal; setSelectedPostModal(null); setCommentsModalPost(current); }} activeOpacity={0.7}>
-                      <Ionicons name="chatbubble-outline" size={18} color={palette.textMuted} />
-                      <Text style={[styles.actionText, themedStyles.actionText]}>{selectedPostModal.comments?.length || 0} Comments</Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
-              </ScrollView>
-            )}
+                      {selectedPostModal.imageUrl ? (
+                        <TouchableWithoutFeedback
+                          onPress={() => handleDoubleTap(selectedPostModal.id)}
+                        >
+                          <View style={[styles.postImageBox, themedStyles.postImageBox]}>
+                            {selectedPostModal.mediaType === 'video' ? (
+                              <PostVideoPlayer
+                                key={`modal_${selectedPostModal.id}`}
+                                uri={selectedPostModal.imageUrl}
+                                isStoryOpen={false}
+                              />
+                            ) : (
+                              <SafeImage
+                                uri={selectedPostModal.imageUrl}
+                                style={styles.postImageContent}
+                                placeholderText="IMG"
+                                placeholderStyle={themedStyles.postImageBox}
+                                textStyle={{ fontSize: 14, color: palette.textMuted }}
+                                resizeMode="cover"
+                              />
+                            )}
+                          </View>
+                        </TouchableWithoutFeedback>
+                      ) : null}
+
+                      <View style={[styles.postActionsRow, themedStyles.postActionsRow, rowDir]}>
+                        <TouchableOpacity
+                          style={[styles.actionBtn, rowDir]}
+                          onPress={() => toggleLikePost(selectedPostModal.id)}
+                          activeOpacity={0.7}
+                        >
+                          <Ionicons
+                            name={selectedPostModal.isLiked ? 'heart' : 'heart-outline'}
+                            size={20}
+                            color={selectedPostModal.isLiked ? palette.danger : palette.textMuted}
+                          />
+                          <BidiText
+                            text={tr('likesCount', '{{count}} Likes', {
+                              count:
+                                selectedPostModal.likes ||
+                                selectedPostModal.likesList?.length ||
+                                0,
+                            })}
+                            style={[
+                              styles.actionText,
+                              themedStyles.actionText,
+                              selectedPostModal.isLiked && {
+                                color: palette.danger,
+                                fontWeight: 'bold',
+                              },
+                            ]}
+                            isRTL={isRTL}
+                          />
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          style={[styles.actionBtn, rowDir]}
+                          onPress={() => {
+                            const current = selectedPostModal;
+                            setSelectedPostModal(null);
+                            setCommentsModalPost(current);
+                          }}
+                          activeOpacity={0.7}
+                        >
+                          <Ionicons
+                            name="chatbubble-outline"
+                            size={18}
+                            color={palette.textMuted}
+                          />
+                          <BidiText
+                            text={tr('commentsCount', '{{count}} Comments', {
+                              count: selectedPostModal.comments?.length || 0,
+                            })}
+                            style={[styles.actionText, themedStyles.actionText]}
+                            isRTL={isRTL}
+                          />
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  </ScrollView>
+                );
+              })()}
           </View>
         </View>
       </Modal>
 
       {/* Comments Modal */}
-      <Modal visible={!!commentsModalPost} animationType="slide" transparent={true} onRequestClose={() => setCommentsModalPost(null)}>
+      <Modal
+        visible={!!commentsModalPost}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => setCommentsModalPost(null)}
+      >
         <View style={[styles.modalOverlayCenter, themedStyles.modalOverlayCenter]}>
           <View style={[styles.commentsModalContent, themedStyles.commentsModalContent]}>
-            <View style={styles.modalHeader}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <Text style={[styles.modalTitle, themedStyles.modalTitle]}>Comments</Text>
-                <Ionicons name="chatbubble-ellipses-outline" size={18} color={palette.accent} />
-              </View>
-              <TouchableOpacity onPress={() => setCommentsModalPost(null)} activeOpacity={0.8} style={[styles.closeHomeModalBtn, themedStyles.closeHomeModalBtn]}>
+            <View style={[styles.modalHeader, rowDir]}>
+              <BidiText
+                text={tr('commentsTitle', 'Comments')}
+                style={[styles.modalTitle, themedStyles.modalTitle, { flex: 1 }]}
+                isRTL={isRTL}
+              />
+              <TouchableOpacity
+                onPress={() => setCommentsModalPost(null)}
+                activeOpacity={0.8}
+                style={[styles.closeHomeModalBtn, themedStyles.closeHomeModalBtn]}
+              >
                 <Ionicons name="close" size={22} color={palette.textPrimary} />
               </TouchableOpacity>
             </View>
 
             {commentsModalPost && (
               <View style={{ flex: 1, width: '100%' }}>
-                <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 15 }}>
-                  {(!commentsModalPost.comments || commentsModalPost.comments.length === 0) ? (
-                    <Text style={{ color: palette.textMuted, textAlign: 'center', marginVertical: 30, fontSize: 13 }}>No comments yet. Be the first to comment!</Text>
+                <ScrollView
+                  style={{ flex: 1 }}
+                  showsVerticalScrollIndicator={false}
+                  contentContainerStyle={{ paddingBottom: 15 }}
+                >
+                  {!commentsModalPost.comments || commentsModalPost.comments.length === 0 ? (
+                    <BidiText
+                      text={tr('noCommentsYet', 'No comments yet. Be the first to comment!')}
+                      style={{
+                        color: palette.textMuted,
+                        textAlign: 'center',
+                        marginVertical: 30,
+                        fontSize: 13,
+                      }}
+                      isRTL={isRTL}
+                    />
                   ) : (
                     commentsModalPost.comments
                       .filter(c => !isBlockedBidirectional(c.userId, c.user))
                       .map(c => {
-                      const commentTimeAgo = getTimeAgo(c.createdAt);
-                      const commentUserObj = allUsers.find(u => u.uid === c.userId || u.name === c.user);
-                      return (
-                        <View key={c.id} style={styles.commentRow}>
-                          <TouchableOpacity onPress={() => { setCommentsModalPost(null); openUserProfileById(c.userId, c.user); }} activeOpacity={0.85}>
-                            {c.avatarUrl ? (
-                              <Image source={{ uri: c.avatarUrl }} style={styles.commentAvatar} />
-                            ) : (
-                              <View style={[styles.commentAvatarPlaceholder, themedStyles.commentAvatarPlaceholder]}>
-                                <Text style={{ color: palette.accent, fontSize: 10, fontWeight: 'bold' }}>{c.user ? c.user[0].toUpperCase() : 'U'}</Text>
+                        const commentTimeAgo = getTimeAgo(
+                          c.createdAt,
+                          tr('justNow', 'Just now')
+                        );
+                        const commentUserObj = allUsers.find(
+                          u => u.uid === c.userId || u.name === c.user
+                        );
+                        return (
+                          <View key={c.id} style={[styles.commentRow, rowDir]}>
+                            <TouchableOpacity
+                              onPress={() => {
+                                setCommentsModalPost(null);
+                                openUserProfileById(c.userId, c.user);
+                              }}
+                              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                              activeOpacity={0.75}
+                            >
+                              <SafeImage
+                                uri={commentUserObj?.avatar || c.avatarUrl}
+                                style={styles.commentAvatar}
+                                placeholderText={c.user || 'U'}
+                                placeholderStyle={[
+                                  styles.commentAvatarPlaceholder,
+                                  themedStyles.commentAvatarPlaceholder,
+                                ]}
+                                textStyle={{ fontSize: 10 }}
+                              />
+                            </TouchableOpacity>
+                            <View
+                              style={[
+                                styles.commentBubble,
+                                themedStyles.commentBubble,
+                                {
+                                  marginLeft: isRTL ? 0 : 10,
+                                  marginRight: isRTL ? 10 : 0,
+                                },
+                              ]}
+                            >
+                              <View
+                                style={[
+                                  rowDir,
+                                  { justifyContent: 'space-between', alignItems: 'center', marginBottom: 2 },
+                                ]}
+                              >
+                                <TouchableOpacity
+                                  onPress={() => {
+                                    setCommentsModalPost(null);
+                                    openUserProfileById(c.userId, c.user);
+                                  }}
+                                  hitSlop={{ top: 8, bottom: 8, left: 4, right: 8 }}
+                                  activeOpacity={0.75}
+                                >
+                                  <View style={[rowDir, { alignItems: 'center', gap: 4 }]}>
+                                    <BidiText text={c.user} style={styles.commentUser} isRTL={isRTL} />
+                                    {commentUserObj?.isVip && (
+                                      <Ionicons
+                                        name="checkmark-circle"
+                                        size={12}
+                                        color={palette.accent}
+                                      />
+                                    )}
+                                  </View>
+                                </TouchableOpacity>
+                                <Text
+                                  style={[
+                                    styles.commentTimeText,
+                                    themedStyles.commentTimeText,
+                                    { writingDirection: 'ltr' },
+                                  ]}
+                                >
+                                  {commentTimeAgo}
+                                </Text>
                               </View>
-                            )}
-                          </TouchableOpacity>
-                          <View style={[styles.commentBubble, themedStyles.commentBubble]}>
-                            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 2 }}>
-                              <TouchableOpacity onPress={() => { setCommentsModalPost(null); openUserProfileById(c.userId, c.user); }} activeOpacity={0.85}>
-                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                                  <Text style={styles.commentUser}>{c.user}</Text>
-                                  {commentUserObj?.isVip && <Ionicons name="checkmark-circle" size={12} color={palette.accent} />}
-                                </View>
-                              </TouchableOpacity>
-                              <Text style={[styles.commentTimeText, themedStyles.commentTimeText]}>{commentTimeAgo}</Text>
+                              <BidiText
+                                text={c.text}
+                                style={[styles.commentText, themedStyles.commentText]}
+                                isRTL={isRTL}
+                              />
                             </View>
-                            <Text style={[styles.commentText, themedStyles.commentText]}>{c.text}</Text>
                           </View>
-                        </View>
-                      );
-                    })
+                        );
+                      })
                   )}
                 </ScrollView>
 
-                <View style={[styles.commentInputRow, themedStyles.commentInputRow]}>
-                  <TextInput 
-                    style={[styles.commentInput, themedStyles.commentInput]} 
-                    placeholder="Write a comment..." 
+                <View style={[styles.commentInputRow, themedStyles.commentInputRow, rowDir]}>
+                  <TextInput
+                    style={[styles.commentInput, themedStyles.commentInput, alignStyle]}
+                    placeholder={tr('writeComment', 'Write a comment...')}
                     placeholderTextColor={palette.textMuted}
                     value={modalCommentInput}
                     onChangeText={setModalCommentInput}
                   />
-                  <TouchableOpacity style={styles.commentSendBtn} onPress={() => handleAddCommentToPost(commentsModalPost.id)} activeOpacity={0.85}>
-                    <Ionicons name="arrow-forward" size={16} color={palette.accentTextOnButton} />
+                  <TouchableOpacity
+                    style={styles.commentSendBtn}
+                    onPress={() => handleAddCommentToPost(commentsModalPost.id)}
+                    activeOpacity={0.85}
+                  >
+                    <Ionicons name="send" size={14} color={palette.accentTextOnButton} />
                   </TouchableOpacity>
                 </View>
               </View>
@@ -2269,21 +3827,29 @@ export default function ProfileScreen() {
       </Modal>
 
       {/* Zoomed Avatar Modal */}
-      <Modal visible={!!zoomedAvatarUri} transparent={true} animationType="fade" onRequestClose={() => setZoomedAvatarUri(null)}>
+      <Modal
+        visible={!!zoomedAvatarUri}
+        transparent={true}
+        animationType="fade"
+        onRequestClose={() => setZoomedAvatarUri(null)}
+      >
         <View style={styles.zoomedAvatarOverlay}>
-          <TouchableOpacity 
-            style={[styles.closeZoomedBtn, themedStyles.closeZoomedBtn]} 
+          <TouchableOpacity
+            style={[styles.closeZoomedBtn, themedStyles.closeZoomedBtn]}
             onPress={() => setZoomedAvatarUri(null)}
             activeOpacity={0.8}
           >
             <Ionicons name="close" size={24} color="#FAFAFA" />
           </TouchableOpacity>
-          {zoomedAvatarUri && (
-            <Image source={{ uri: zoomedAvatarUri }} style={styles.zoomedAvatarImage} />
+          {zoomedAvatarUri && isValidMediaUri(zoomedAvatarUri) && (
+            <Image
+              source={{ uri: zoomedAvatarUri }}
+              style={styles.zoomedAvatarImage}
+              resizeMode="contain"
+            />
           )}
         </View>
       </Modal>
-
     </View>
   );
 }
@@ -2296,20 +3862,22 @@ const createThemedStyles = (palette: ThemePalette) =>
     avatarLarge: { backgroundColor: palette.bgElevated },
     profileName: { color: palette.textPrimary },
     sportTagBadge: { backgroundColor: palette.bgElevated },
-    profileCity: { color: palette.textMuted },
+    profileCity: { color: palette.textSecondary },
     unifiedUpgradeCard: { backgroundColor: palette.bgSurface },
     vipIconCircle: { backgroundColor: palette.bgElevated },
     vipBannerTitle: { color: palette.textPrimary },
-    vipBannerSubtitle: { color: palette.textMuted },
+    vipBannerSubtitle: { color: palette.textSecondary },
     statsRow: { backgroundColor: palette.bgElevated, borderColor: palette.border },
-    statLabel: { color: palette.textMuted },
+    statLabel: { color: palette.textSecondary },
     postsSectionHeader: { borderTopColor: palette.border },
     sectionTitle: { color: palette.textPrimary },
     emptyPostsBox: { backgroundColor: palette.bgElevated, borderColor: palette.border },
-    emptyPostsText: { color: palette.textMuted },
+    emptyPostsText: { color: palette.textSecondary },
     postThumbnailBox: { backgroundColor: palette.bgSurface },
+    avatarPlaceholder: { backgroundColor: palette.bgElevated },
     modalOverlayCenter: { backgroundColor: palette.modalOverlay },
     settingsModalContent: { backgroundColor: palette.bgSurface, borderColor: palette.border },
+    igSectionHeader: { color: palette.textSecondary },
     modalContentHomeStyle: { backgroundColor: palette.bgPrimary, borderColor: palette.border },
     modalContentCenter: { backgroundColor: palette.bgSurface, borderColor: palette.border },
     modalTitle: { color: palette.textPrimary },
@@ -2317,7 +3885,7 @@ const createThemedStyles = (palette: ThemePalette) =>
     igSettingItem: { borderBottomColor: palette.borderSubtle },
     igSettingItemToggle: { borderBottomColor: palette.borderSubtle },
     igSettingText: { color: palette.textPrimary },
-    igSettingValue: { color: palette.textMuted },
+    igSettingValue: { color: palette.textSecondary },
     themeOptionBtn: { backgroundColor: palette.bgElevated, borderColor: palette.border },
     hubSectionCard: { backgroundColor: palette.bgElevated, borderColor: palette.border },
     hubSectionTitle: { color: palette.textPrimary },
@@ -2325,199 +3893,767 @@ const createThemedStyles = (palette: ThemePalette) =>
     hubActionBtnCancel: { backgroundColor: palette.dangerBg, borderColor: palette.danger },
     manageStoreSubBtn: { backgroundColor: palette.bgElevated, borderColor: palette.border },
     manageStoreSubText: { color: palette.textPrimary },
-    billingNotice: { color: palette.textMuted },
+    billingNotice: { color: palette.textSecondary },
     avatarEditPreview: { backgroundColor: palette.bgElevated },
     imagePickBtn: { backgroundColor: palette.bgElevated },
     imageRemoveBtn: { backgroundColor: palette.dangerBg, borderColor: palette.danger },
     label: { color: palette.textSecondary },
-    input: { backgroundColor: palette.bgPrimary, borderColor: palette.border, color: palette.textPrimary },
+    input: {
+      backgroundColor: palette.bgPrimary,
+      borderColor: palette.border,
+      color: palette.textPrimary,
+    },
     listItem: { backgroundColor: palette.bgPrimary, borderColor: palette.border },
     listAvatar: { backgroundColor: palette.bgElevated },
     listName: { color: palette.textPrimary },
-    listCity: { color: palette.textMuted },
+    listCity: { color: palette.textSecondary },
     removeFollowerBtn: { backgroundColor: palette.dangerBg, borderColor: palette.danger },
     unblockListBtn: { backgroundColor: palette.bgElevated, borderColor: palette.border },
     unblockListBtnText: { color: palette.textPrimary },
     profileFollowingBtn: { backgroundColor: palette.bgElevated },
-    requestedFollowBtn: { backgroundColor: palette.bgElevated, borderWidth: 1, borderColor: palette.border },
+    requestedFollowBtn: {
+      backgroundColor: palette.bgElevated,
+      borderWidth: 1,
+      borderColor: palette.border,
+    },
     blockProfileBtn: { backgroundColor: palette.bgElevated, borderColor: palette.danger },
     unblockProfileBtn: { backgroundColor: palette.bgElevated, borderColor: palette.border },
     privateAccountBox: { backgroundColor: palette.bgElevated, borderColor: palette.border },
     privateAccountTitle: { color: palette.textPrimary },
-    privateAccountText: { color: palette.textMuted },
+    privateAccountText: { color: palette.textSecondary },
     postCard: { backgroundColor: palette.bgSurface, borderColor: palette.border },
     postAvatarBox: { backgroundColor: palette.bgElevated },
     postUserName: { color: palette.textPrimary },
-    postUserMeta: { color: palette.textMuted },
-    postTime: { color: palette.textMuted },
+    postUserMeta: { color: palette.textSecondary },
+    postTime: { color: palette.textSecondary },
     postText: { color: palette.textSecondary },
     postImageBox: { backgroundColor: palette.bgPrimary, borderColor: palette.border },
-    postSportBadge: { backgroundColor: palette.bgElevated, borderColor: palette.border },
+    sportBadge: { backgroundColor: palette.bgElevated, borderColor: palette.border },
+    postIconBtn: { backgroundColor: palette.bgElevated, borderColor: palette.border },
     postActionsRow: { borderTopColor: palette.border },
-    actionText: { color: palette.textMuted },
+    actionText: { color: palette.textSecondary },
     commentsModalContent: { backgroundColor: palette.bgSurface, borderColor: palette.border },
     commentAvatarPlaceholder: { backgroundColor: palette.bgElevated },
     commentBubble: { backgroundColor: palette.bgElevated },
     commentText: { color: palette.textSecondary },
-    commentTimeText: { color: palette.textMuted },
+    commentTimeText: { color: palette.textSecondary },
     commentInputRow: { borderTopColor: palette.border },
-    commentInput: { backgroundColor: palette.bgPrimary, borderColor: palette.border, color: palette.textPrimary },
+    commentInput: {
+      backgroundColor: palette.bgPrimary,
+      borderColor: palette.border,
+      color: palette.textPrimary,
+    },
     closeZoomedBtn: { backgroundColor: '#121215', borderColor: '#27272A' },
   });
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#09090B' },
   scrollContent: { padding: 20, paddingTop: 50, paddingBottom: 40 },
+  avatarPlaceholder: {
+    backgroundColor: '#18181B',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   commentBubble: { flex: 1, marginLeft: 10, padding: 10, borderRadius: 12 },
-  headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 },
+  headerRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 20,
+  },
   homeCategory: { color: '#EAB308', fontSize: 11, fontWeight: '800', letterSpacing: 0.5 },
-  appTitle: { color: '#FAFAFA', fontSize: 24, fontWeight: '900', fontStyle: 'italic', letterSpacing: 1 },
+  appTitle: {
+    color: '#FAFAFA',
+    fontSize: 24,
+    fontWeight: '900',
+    fontStyle: 'italic',
+    letterSpacing: 1,
+  },
 
-  editProfileBtn: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#EAB308', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20 },
+  editProfileBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#EAB308',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 20,
+  },
   editProfileBtnText: { color: '#09090B', fontWeight: '900', fontSize: 12 },
-  
-  settingsBtn: { width: 38, height: 38, borderRadius: 19, backgroundColor: '#121215', borderWidth: 1, borderColor: '#27272A', justifyContent: 'center', alignItems: 'center' },
 
-  settingsModalContent: { backgroundColor: '#121215', borderRadius: 28, padding: 20, borderWidth: 1, borderColor: '#27272A', width: '100%', maxWidth: 420, height: '88%', shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.5, shadowRadius: 16, elevation: 12 },
-  
-  igSectionHeader: { color: '#71717A', fontSize: 13, fontWeight: '700', marginTop: 22, marginBottom: 8, textTransform: 'uppercase', letterSpacing: 0.5 },
-  igSettingItem: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 12, borderBottomWidth: 0.5, borderBottomColor: '#18181B' },
-  igSettingItemToggle: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 10, borderBottomWidth: 0.5, borderBottomColor: '#18181B' },
-  igSettingLeft: { flexDirection: 'row', alignItems: 'center', flex: 1, marginRight: 10 },
+  settingsBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: '#121215',
+    borderWidth: 1,
+    borderColor: '#27272A',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+
+  settingsModalContent: {
+    backgroundColor: '#121215',
+    borderRadius: 28,
+    padding: 20,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    width: '100%',
+    maxWidth: 420,
+    height: '88%',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.5,
+    shadowRadius: 16,
+    elevation: 12,
+  },
+
+  igSectionHeader: {
+    color: '#A1A1AA',
+    fontSize: 13,
+    fontWeight: '700',
+    marginTop: 22,
+    marginBottom: 8,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  igSettingItem: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 12,
+    borderBottomWidth: 0.5,
+    borderBottomColor: '#222227',
+    gap: 10,
+  },
+  igSettingItemToggle: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 10,
+    borderBottomWidth: 0.5,
+    borderBottomColor: '#222227',
+    gap: 10,
+  },
+  igSettingLeft: { flexDirection: 'row', alignItems: 'center', flex: 1 },
   igSettingIcon: { marginRight: 14, width: 22, textAlign: 'center' },
   igSettingText: { color: '#FAFAFA', fontSize: 14, fontWeight: '500' },
   igSettingRight: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  igSettingValue: { color: '#71717A', fontSize: 12 },
+  igSettingValue: { color: '#A1A1AA', fontSize: 12 },
 
   themeSelectorRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  themeOptionBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, borderWidth: 1 },
+  themeOptionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
   themeOptionBtnActive: { backgroundColor: '#EAB308', borderColor: '#EAB308' },
   themeOptionText: { fontSize: 12, fontWeight: '700' },
 
   headerProfile: { alignItems: 'center', marginBottom: 16, paddingHorizontal: 20 },
-  avatarLarge: { width: 84, height: 84, borderRadius: 42, backgroundColor: '#18181B', borderWidth: 2, borderColor: '#EAB308', justifyContent: 'center', alignItems: 'center', marginBottom: 10, overflow: 'hidden' },
+  avatarLarge: {
+    width: 84,
+    height: 84,
+    borderRadius: 42,
+    backgroundColor: '#18181B',
+    borderWidth: 2,
+    borderColor: '#EAB308',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 10,
+    overflow: 'hidden',
+  },
   avatarImage: { width: '100%', height: '100%' },
   avatarLargeText: { color: '#EAB308', fontSize: 32, fontWeight: 'bold' },
   profileName: { color: '#FAFAFA', fontSize: 20, fontWeight: '900' },
-  
-  sportsTagsRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 6, marginVertical: 8 },
-  sportTagBadge: { backgroundColor: '#18181B', borderWidth: 1, borderColor: '#EAB308', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10 },
+
+  sportsTagsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 6,
+    marginVertical: 8,
+  },
+  sportTagBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#18181B',
+    borderWidth: 1,
+    borderColor: '#EAB308',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 10,
+  },
   sportTagText: { color: '#EAB308', fontSize: 11, fontWeight: '700' },
 
-  profileCity: { color: '#A1A1AA', fontSize: 13, marginTop: 4 },
+  profileCity: { color: '#D4D4D8', fontSize: 13 },
 
-  unifiedUpgradeCard: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#121215', borderWidth: 1, borderColor: '#EAB308', marginBottom: 16, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 16, shadowColor: '#EAB308', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.15, shadowRadius: 4, elevation: 3 },
+  unifiedUpgradeCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#121215',
+    borderWidth: 1,
+    borderColor: '#EAB308',
+    marginBottom: 16,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: 16,
+    gap: 10,
+    shadowColor: '#EAB308',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.15,
+    shadowRadius: 4,
+    elevation: 3,
+  },
   vipBannerLeft: { flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 },
-  vipIconCircle: { width: 32, height: 32, borderRadius: 16, backgroundColor: '#18181B', borderWidth: 1, borderColor: '#EAB308', justifyContent: 'center', alignItems: 'center' },
+  vipIconCircle: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: '#18181B',
+    borderWidth: 1,
+    borderColor: '#EAB308',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   vipBannerTitle: { color: '#FAFAFA', fontSize: 14, fontWeight: 'bold' },
-  vipBannerSubtitle: { color: '#A1A1AA', fontSize: 11, marginTop: 1 },
+  vipBannerSubtitle: { color: '#D4D4D8', fontSize: 11, marginTop: 1 },
 
-  hubSectionCard: { backgroundColor: '#18181B', borderWidth: 1, borderColor: '#27272A', borderRadius: 14, padding: 16, marginBottom: 16 },
+  langOptionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: 12,
+    borderRadius: 14,
+    borderWidth: 1,
+    marginBottom: 8,
+    gap: 10,
+  },
+
+  hubSectionCard: {
+    backgroundColor: '#18181B',
+    borderWidth: 1,
+    borderColor: '#27272A',
+    borderRadius: 14,
+    padding: 16,
+    marginBottom: 16,
+  },
   hubSectionHeaderRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 },
   hubSectionTitle: { color: '#FAFAFA', fontSize: 16, fontWeight: 'bold' },
-  hubSectionDesc: { color: '#D4D4D8', fontSize: 12, lineHeight: 18, marginBottom: 14 },
-  hubActionBtn: { backgroundColor: '#EAB308', borderRadius: 10, height: 42, justifyContent: 'center', alignItems: 'center' },
-  hubActionBtnBlue: { backgroundColor: '#3B82F6', borderRadius: 10, height: 42, justifyContent: 'center', alignItems: 'center' },
+  hubSectionDesc: { color: '#E4E4E7', fontSize: 12, lineHeight: 18, marginBottom: 14 },
+  hubActionBtn: {
+    backgroundColor: '#EAB308',
+    borderRadius: 10,
+    height: 42,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  hubActionBtnBlue: {
+    backgroundColor: '#3B82F6',
+    borderRadius: 10,
+    height: 42,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   hubActionBtnCancel: { backgroundColor: '#271215', borderWidth: 1, borderColor: '#EF4444' },
   hubActionBtnText: { color: '#09090B', fontWeight: '900', fontSize: 13 },
 
-  manageStoreSubBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: '#27272A', borderWidth: 1, borderColor: '#3F3F46', borderRadius: 12, height: 46, marginBottom: 14 },
+  manageStoreSubBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#27272A',
+    borderWidth: 1,
+    borderColor: '#3F3F46',
+    borderRadius: 12,
+    height: 46,
+    marginBottom: 14,
+  },
   manageStoreSubText: { color: '#FAFAFA', fontWeight: 'bold', fontSize: 13 },
 
-  billingNotice: { color: '#71717A', fontSize: 11, textAlign: 'center', marginBottom: 20, lineHeight: 16, paddingHorizontal: 10 },
+  billingNotice: {
+    color: '#A1A1AA',
+    fontSize: 11,
+    textAlign: 'center',
+    marginBottom: 20,
+    lineHeight: 16,
+    paddingHorizontal: 10,
+  },
 
-  statsRow: { flexDirection: 'row', justifyContent: 'space-around', alignItems: 'center', backgroundColor: '#18181B', borderRadius: 16, borderWidth: 1, borderColor: '#27272A', paddingVertical: 14, paddingHorizontal: 20, marginBottom: 16 },
+  statsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+    alignItems: 'center',
+    backgroundColor: '#18181B',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    paddingVertical: 14,
+    paddingHorizontal: 20,
+    marginBottom: 16,
+  },
   statBox: { alignItems: 'center', flex: 1 },
   statNumber: { color: '#EAB308', fontSize: 18, fontWeight: '900' },
-  statLabel: { color: '#A1A1AA', fontSize: 12, marginTop: 2, fontWeight: '600' },
+  statLabel: { color: '#D4D4D8', fontSize: 12, marginTop: 2, fontWeight: '600' },
 
-  postsSectionHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: 12, gap: 6, borderTopWidth: 1, borderTopColor: '#27272A', paddingTop: 14 },
+  postsSectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 12,
+    gap: 6,
+    borderTopWidth: 1,
+    borderTopColor: '#27272A',
+    paddingTop: 14,
+  },
   sectionTitle: { color: '#FAFAFA', fontSize: 15, fontWeight: '700' },
-  
+
   postsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 2 },
-  postThumbnailBox: { width: imageSize, height: imageSize, backgroundColor: '#121215', borderRadius: 8, overflow: 'hidden' },
+  postThumbnailBox: {
+    width: imageSize,
+    height: imageSize,
+    backgroundColor: '#121215',
+    borderRadius: 8,
+    overflow: 'hidden',
+  },
   postThumbnailImage: { width: '100%', height: '100%' },
-  videoBadgeOverlay: { position: 'absolute', top: 6, right: 6, backgroundColor: 'rgba(0,0,0,0.6)', borderRadius: 10, width: 22, height: 22, justifyContent: 'center', alignItems: 'center' },
+  textPostThumbnail: {
+    backgroundColor: '#18181B',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 8,
+  },
+  postThumbnailText: {
+    color: '#E4E4E7',
+    fontSize: 10,
+    lineHeight: 14,
+    textAlign: 'center',
+    marginTop: 5,
+  },
+  videoBadgeOverlay: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    backgroundColor: 'rgba(0,0,0,0.6)',
+    borderRadius: 10,
+    width: 22,
+    height: 22,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
 
-  emptyPostsBox: { alignItems: 'center', justifyContent: 'center', paddingVertical: 30, backgroundColor: '#18181B', borderRadius: 14, borderWidth: 1, borderColor: '#27272A' },
-  emptyPostsText: { color: '#71717A', fontSize: 12, marginTop: 6 },
+  emptyPostsBox: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 30,
+    backgroundColor: '#18181B',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#27272A',
+  },
+  emptyPostsText: { color: '#A1A1AA', fontSize: 12, marginTop: 6 },
 
-  privateAccountBox: { alignItems: 'center', justifyContent: 'center', paddingVertical: 40, paddingHorizontal: 20, backgroundColor: '#18181B', borderRadius: 16, borderWidth: 1, borderColor: '#27272A', marginTop: 10 },
+  privateAccountBox: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 40,
+    paddingHorizontal: 20,
+    backgroundColor: '#18181B',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    marginTop: 10,
+  },
   privateAccountTitle: { color: '#FAFAFA', fontSize: 16, fontWeight: 'bold', marginBottom: 6 },
-  privateAccountText: { color: '#A1A1AA', fontSize: 12, textAlign: 'center', lineHeight: 18 },
+  privateAccountText: { color: '#D4D4D8', fontSize: 12, textAlign: 'center', lineHeight: 18 },
 
-  modalOverlayCenter: { flex: 1, backgroundColor: 'rgba(9,9,11,0.85)', justifyContent: 'center', alignItems: 'center', paddingHorizontal: 20 },
-  modalContentHomeStyle: { backgroundColor: '#09090B', borderRadius: 28, padding: 20, borderWidth: 1, borderColor: '#27272A', width: '100%', maxWidth: 420, height: '88%', shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.5, shadowRadius: 16, elevation: 12 },
-  modalContentCenter: { backgroundColor: '#121215', borderRadius: 28, padding: 20, borderWidth: 1, borderColor: '#27272A', width: '100%', maxWidth: 400, maxHeight: '85%', shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.4, shadowRadius: 16, elevation: 10 },
-  modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 },
+  modalOverlayCenter: {
+    flex: 1,
+    backgroundColor: 'rgba(9,9,11,0.85)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 20,
+  },
+  modalContentHomeStyle: {
+    backgroundColor: '#09090B',
+    borderRadius: 28,
+    padding: 20,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    width: '100%',
+    maxWidth: 420,
+    height: '88%',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.5,
+    shadowRadius: 16,
+    elevation: 12,
+  },
+  modalContentCenter: {
+    backgroundColor: '#121215',
+    borderRadius: 28,
+    padding: 20,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    width: '100%',
+    maxWidth: 400,
+    maxHeight: '85%',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.4,
+    shadowRadius: 16,
+    elevation: 10,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 20,
+    gap: 10,
+  },
   modalTitle: { color: '#FAFAFA', fontSize: 18, fontWeight: '800' },
-  closeHomeModalBtn: { width: 36, height: 36, borderRadius: 18, backgroundColor: '#121215', borderWidth: 1, borderColor: '#27272A', justifyContent: 'center', alignItems: 'center' },
+  closeHomeModalBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#121215',
+    borderWidth: 1,
+    borderColor: '#27272A',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
 
   editAvatarContainer: { alignItems: 'center', marginBottom: 20 },
-  avatarEditPreview: { width: 80, height: 80, borderRadius: 40, backgroundColor: '#18181B', borderWidth: 2, borderColor: '#EAB308', justifyContent: 'center', alignItems: 'center', marginBottom: 12, overflow: 'hidden' },
-  imagePickBtn: { backgroundColor: '#18181B', borderWidth: 1, borderColor: '#EAB308', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 10 },
+  avatarEditPreview: {
+    width: 80,
+    height: 80,
+    borderRadius: 40,
+    backgroundColor: '#18181B',
+    borderWidth: 2,
+    borderColor: '#EAB308',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 12,
+    overflow: 'hidden',
+  },
+  imagePickBtn: {
+    backgroundColor: '#18181B',
+    borderWidth: 1,
+    borderColor: '#EAB308',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 10,
+  },
   imagePickText: { color: '#EAB308', fontSize: 12, fontWeight: 'bold' },
-  imageRemoveBtn: { backgroundColor: '#271215', borderWidth: 1, borderColor: '#EF4444', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 10 },
+  imageRemoveBtn: {
+    backgroundColor: '#271215',
+    borderWidth: 1,
+    borderColor: '#EF4444',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 10,
+  },
   imageRemoveText: { color: '#EF4444', fontSize: 12, fontWeight: 'bold' },
 
   label: { color: '#D4D4D8', fontSize: 12, fontWeight: 'bold', marginBottom: 6 },
-  input: { backgroundColor: '#09090B', borderWidth: 1, borderColor: '#27272A', borderRadius: 12, paddingHorizontal: 14, height: 46, color: '#FAFAFA', marginBottom: 14, fontSize: 13 },
-  saveBtn: { backgroundColor: '#EAB308', borderRadius: 12, height: 48, justifyContent: 'center', alignItems: 'center', marginTop: 10, marginBottom: 20 },
+  input: {
+    backgroundColor: '#09090B',
+    borderWidth: 1,
+    borderColor: '#27272A',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    height: 46,
+    color: '#FAFAFA',
+    marginBottom: 14,
+    fontSize: 13,
+  },
+  saveBtn: {
+    backgroundColor: '#EAB308',
+    borderRadius: 12,
+    height: 48,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginTop: 10,
+    marginBottom: 20,
+  },
   saveBtnText: { color: '#09090B', fontWeight: '900', fontSize: 15 },
-  
-  listItem: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#09090B', padding: 12, borderRadius: 14, marginBottom: 8, borderWidth: 1, borderColor: '#27272A' },
-  listAvatar: { width: 38, height: 38, borderRadius: 19, backgroundColor: '#18181B', justifyContent: 'center', alignItems: 'center', marginRight: 12, borderWidth: 1, borderColor: '#EAB308', overflow: 'hidden' },
-  listName: { color: '#FAFAFA', fontSize: 14, fontWeight: '700' },
-  listCity: { color: '#A1A1AA', fontSize: 11, marginTop: 2 },
 
-  removeFollowerBtn: { backgroundColor: '#271215', borderWidth: 1, borderColor: '#EF4444', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8 },
+  listItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#09090B',
+    padding: 12,
+    borderRadius: 14,
+    marginBottom: 8,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    gap: 10,
+  },
+  listAvatar: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: '#18181B',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 12,
+    borderWidth: 1,
+    borderColor: '#EAB308',
+    overflow: 'hidden',
+  },
+  listName: { color: '#FAFAFA', fontSize: 14, fontWeight: '700' },
+  listCity: { color: '#D4D4D8', fontSize: 11, marginTop: 2 },
+
+  removeFollowerBtn: {
+    backgroundColor: '#271215',
+    borderWidth: 1,
+    borderColor: '#EF4444',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
   removeFollowerBtnText: { color: '#EF4444', fontSize: 11, fontWeight: 'bold' },
 
-  unblockListBtn: { backgroundColor: '#27272A', borderWidth: 1, borderColor: '#52525B', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8 },
+  unblockListBtn: {
+    backgroundColor: '#27272A',
+    borderWidth: 1,
+    borderColor: '#52525B',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
   unblockListBtnText: { color: '#FAFAFA', fontSize: 11, fontWeight: '700' },
 
-  profileFollowBtn: { backgroundColor: '#EAB308', borderRadius: 12, height: 44, justifyContent: 'center', alignItems: 'center' },
+  profileFollowBtn: {
+    backgroundColor: '#EAB308',
+    borderRadius: 12,
+    height: 44,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   profileFollowBtnText: { color: '#09090B', fontWeight: '900', fontSize: 13 },
   profileFollowingBtn: { backgroundColor: '#18181B', borderWidth: 1, borderColor: '#EAB308' },
   profileFollowingBtnText: { color: '#EAB308' },
   requestedFollowBtn: { backgroundColor: '#27272A', borderWidth: 1, borderColor: '#52525B' },
 
-  blockProfileBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', alignSelf: 'center', gap: 4, backgroundColor: '#18181B', borderWidth: 1, borderColor: '#EF4444', borderRadius: 8, height: 26, paddingHorizontal: 10 },
+  blockProfileBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    alignSelf: 'center',
+    gap: 4,
+    backgroundColor: '#18181B',
+    borderWidth: 1,
+    borderColor: '#EF4444',
+    borderRadius: 8,
+    height: 26,
+    paddingHorizontal: 10,
+  },
   blockProfileBtnText: { color: '#EF4444', fontWeight: '700', fontSize: 10 },
   unblockProfileBtn: { backgroundColor: '#27272A', borderColor: '#52525B' },
 
-  postCard: { backgroundColor: '#121215', borderWidth: 1, borderColor: '#27272A', borderRadius: 20, padding: 16, marginBottom: 16 },
-  postHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: 12 },
-  postAvatarBox: { width: 42, height: 42, borderRadius: 21, backgroundColor: '#18181B', borderWidth: 1, borderColor: '#EAB308', justifyContent: 'center', alignItems: 'center', overflow: 'hidden' },
+  postCard: {
+    backgroundColor: '#121215',
+    borderWidth: 1,
+    borderColor: '#27272A',
+    borderRadius: 20,
+    padding: 15,
+    marginBottom: 16,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 5,
+  },
+  postHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 12,
+    gap: 10,
+  },
+  postAvatarBox: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#18181B',
+    borderWidth: 1.5,
+    borderColor: '#EAB308',
+    justifyContent: 'center',
+    alignItems: 'center',
+    overflow: 'hidden',
+  },
   avatarImg: { width: '100%', height: '100%' },
   avatarLetterTextSmall: { color: '#EAB308', fontSize: 16, fontWeight: 'bold' },
-  postUserInfo: { marginLeft: 10, flex: 1 },
-  postUserName: { color: '#FAFAFA', fontSize: 14, fontWeight: '700' },
-  postUserMeta: { color: '#A1A1AA', fontSize: 11 },
-  postTime: { color: '#71717A', fontSize: 11 },
+  postUserInfo: {
+    flex: 1,
+    minWidth: 0,
+    justifyContent: 'center',
+  },
+  authorNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  postUserName: {
+    color: '#FAFAFA',
+    fontSize: 14.5,
+    fontWeight: '800',
+    flexShrink: 1,
+  },
+  postMetaSubRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 2,
+  },
+  postUserMeta: { color: '#D4D4D8', fontSize: 11.5, fontWeight: '500' },
+  postTime: { color: '#A1A1AA', fontSize: 11.5, fontWeight: '500' },
+  postHeaderRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  sportBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#18181B',
+    borderWidth: 1,
+    borderColor: '#27272A',
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 10,
+  },
+  sportBadgeText: { color: '#EAB308', fontSize: 11, fontWeight: '700' },
+  postIconActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  postIconBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 8,
+    borderWidth: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   postText: { color: '#E4E4E7', fontSize: 14, marginBottom: 12, lineHeight: 20 },
-  postImageBox: { height: 280, backgroundColor: '#09090B', borderRadius: 14, overflow: 'hidden', marginBottom: 12, borderWidth: 1, borderColor: '#27272A' },
+  postImageBox: {
+    height: 320,
+    backgroundColor: '#09090B',
+    borderRadius: 14,
+    overflow: 'hidden',
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: '#27272A',
+  },
   postImageContent: { width: '100%', height: '100%' },
 
-  postSportBadge: { backgroundColor: '#1F2937', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6, borderWidth: 1, borderColor: '#374151' },
-  postSportBadgeText: { color: '#EAB308', fontSize: 10, fontWeight: 'bold' },
-
-  postActionsRow: { flexDirection: 'row', gap: 20, borderTopWidth: 1, borderTopColor: '#27272A', paddingTop: 12 },
+  postActionsRow: {
+    flexDirection: 'row',
+    gap: 20,
+    borderTopWidth: 1,
+    borderTopColor: '#27272A',
+    paddingTop: 12,
+  },
   actionBtn: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  actionText: { color: '#A1A1AA', fontSize: 13, fontWeight: '600' },
+  actionText: { color: '#D4D4D8', fontSize: 13, fontWeight: '600' },
 
-  commentsModalContent: { backgroundColor: '#121215', borderRadius: 28, padding: 20, borderWidth: 1, borderColor: '#27272A', width: '100%', maxWidth: 400, height: '75%', shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.4, shadowRadius: 16, elevation: 10 },
+  commentsModalContent: {
+    backgroundColor: '#121215',
+    borderRadius: 28,
+    padding: 20,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    width: '100%',
+    maxWidth: 400,
+    height: '75%',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.4,
+    shadowRadius: 16,
+    elevation: 10,
+  },
   commentRow: { flexDirection: 'row', alignItems: 'flex-start', marginBottom: 10 },
-  commentAvatar: { width: 32, height: 32, borderRadius: 16, borderWidth: 1, borderColor: '#EAB308', overflow: 'hidden' },
-  commentAvatarPlaceholder: { width: 32, height: 32, borderRadius: 16, borderWidth: 1, borderColor: '#EAB308', backgroundColor: '#18181B', justifyContent: 'center', alignItems: 'center' },
+  commentAvatar: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#EAB308',
+    overflow: 'hidden',
+  },
+  commentAvatarPlaceholder: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#EAB308',
+    backgroundColor: '#18181B',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   commentUser: { color: '#EAB308', fontSize: 12, fontWeight: '700' },
-  commentText: { color: '#D4D4D8', fontSize: 13 },
-  commentTimeText: { color: '#71717A', fontSize: 10 },
-  commentInputRow: { flexDirection: 'row', gap: 8, alignItems: 'center', borderTopWidth: 1, borderTopColor: '#27272A', paddingTop: 12, marginTop: 4 },
-  commentInput: { flex: 1, backgroundColor: '#09090B', borderWidth: 1, borderColor: '#27272A', borderRadius: 12, height: 42, color: '#FAFAFA', paddingHorizontal: 12, fontSize: 13 },
-  commentSendBtn: { backgroundColor: '#EAB308', width: 38, height: 42, borderRadius: 12, justifyContent: 'center', alignItems: 'center' },
+  commentText: { color: '#E4E4E7', fontSize: 13 },
+  commentTimeText: { color: '#A1A1AA', fontSize: 10 },
+  commentInputRow: {
+    flexDirection: 'row',
+    gap: 8,
+    alignItems: 'center',
+    borderTopWidth: 1,
+    borderTopColor: '#27272A',
+    paddingTop: 12,
+    marginTop: 4,
+  },
+  commentInput: {
+    flex: 1,
+    backgroundColor: '#09090B',
+    borderWidth: 1,
+    borderColor: '#27272A',
+    borderRadius: 12,
+    height: 42,
+    color: '#FAFAFA',
+    paddingHorizontal: 12,
+    fontSize: 13,
+  },
+  commentSendBtn: {
+    backgroundColor: '#EAB308',
+    width: 38,
+    height: 42,
+    borderRadius: 12,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
 
-  zoomedAvatarOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.95)', justifyContent: 'center', alignItems: 'center' },
-  closeZoomedBtn: { position: 'absolute', top: Platform.OS === 'ios' ? 50 : 30, right: 20, zIndex: 30, backgroundColor: '#121215', width: 36, height: 36, borderRadius: 18, justifyContent: 'center', alignItems: 'center', borderWidth: 1, borderColor: '#27272A' },
-  zoomedAvatarImage: { width: width * 0.9, height: width * 0.9, resizeMode: 'contain', borderRadius: 20 }
+  zoomedAvatarOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.95)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  closeZoomedBtn: {
+    position: 'absolute',
+    top: Platform.OS === 'ios' ? 50 : 30,
+    right: 20,
+    zIndex: 30,
+    backgroundColor: '#121215',
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#27272A',
+  },
+  zoomedAvatarImage: {
+    width: width * 0.9,
+    height: width * 0.9,
+    resizeMode: 'contain',
+    borderRadius: 20,
+  },
 });
