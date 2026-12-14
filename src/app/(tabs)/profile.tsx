@@ -2433,7 +2433,7 @@ export default function ProfileScreen() {
               <TouchableOpacity
                 style={[styles.igSettingItem, themedStyles.igSettingItem, rowDir]}
                 onPress={() =>
-                  Alert.alert('About App', 'World Sports Hub v2.4.1\nAll rights reserved.')
+                  Alert.alert('About App', 'World Sports Hub v1.0.12\nAll rights reserved.')
                 }
                 activeOpacity={0.7}
               >
@@ -2458,7 +2458,7 @@ export default function ProfileScreen() {
                   <Text
                     style={[styles.igSettingValue, themedStyles.igSettingValue, { writingDirection: 'ltr' }]}
                   >
-                    v2.4.1
+                    v1.0.12
                   </Text>
                   <Ionicons
                     name={isRTL ? 'chevron-back' : 'chevron-forward'}

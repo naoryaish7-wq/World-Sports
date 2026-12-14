@@ -42,6 +42,7 @@ import {
   serverTimestamp,
 } from 'firebase/firestore';
 import { db } from '../../firebase';
+import { useLanguage } from '../../context/LanguageContext';
 
 const { width } = Dimensions.get('window');
 
@@ -903,11 +904,55 @@ export default function MessagesScreen() {
   const topSafePadding = Math.max(insets.top + 8, Platform.OS === 'ios' ? 50 : 24);
   const roomTopSafePadding = Math.max(insets.top + 6, Platform.OS === 'ios' ? 46 : 18);
 
+  const { language, t, isRTL } = useLanguage();
+
+  const tr = useCallback(
+    (key: string, fallback: string, params?: Record<string, string | number>) => {
+      const rawVal = t(key, params);
+      let resolved = !rawVal || rawVal === key ? fallback : rawVal;
+
+      if (params) {
+        Object.entries(params).forEach(([paramKey, paramVal]) => {
+          resolved = resolved.replace(
+            new RegExp(`\\{\\s*${paramKey}\\s*\\}`, 'g'),
+            String(paramVal)
+          );
+        });
+      }
+
+      return resolved;
+    },
+    [t, language]
+  );
+
+  const alignStyle = useMemo(
+    () => ({
+      textAlign: (isRTL ? 'right' : 'left') as 'right' | 'left',
+      writingDirection: (isRTL ? 'rtl' : 'ltr') as 'rtl' | 'ltr',
+    }),
+    [isRTL, language]
+  );
+
+  const ltrMetaStyle = useMemo(
+    () => ({
+      textAlign: 'left' as const,
+      writingDirection: 'ltr' as const,
+    }),
+    []
+  );
+
+  const rowDir = useMemo(
+    () => ({
+      flexDirection: (isRTL ? 'row-reverse' : 'row') as 'row-reverse' | 'row',
+    }),
+    [isRTL, language]
+  );
+
   const [isLightMode, setIsLightMode] = useState(false);
   const theme = useMemo(() => getMessagesTheme(isLightMode), [isLightMode]);
   const styles = useMemo(
-    () => createStyles(theme, topSafePadding, roomTopSafePadding),
-    [theme, topSafePadding, roomTopSafePadding]
+    () => createStyles(theme, topSafePadding, roomTopSafePadding, isRTL),
+    [theme, topSafePadding, roomTopSafePadding, isRTL, language]
   );
 
   const [activeTab, setActiveTab] = useState<'personal' | 'groups' | 'leaderboard'>('personal');
@@ -991,6 +1036,9 @@ export default function MessagesScreen() {
   const [commentsModalPost, setCommentsModalPost] = useState<UserPostSummary | null>(null);
   const [modalCommentInput, setModalCommentInput] = useState('');
   const [lightboxMedia, setLightboxMedia] = useState<LightboxMedia | null>(null);
+  const [doubleTapHeartPostId, setDoubleTapHeartPostId] = useState<string | null>(null);
+  const lastPostImageTapRef = useRef<{ postId: string; time: number }>({ postId: '', time: 0 });
+  const heartPulseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [messageActionSheet, setMessageActionSheet] = useState<{
     scope: 'personal' | 'group';
@@ -1100,6 +1148,9 @@ export default function MessagesScreen() {
       if (scrollTimerRef.current) {
         clearTimeout(scrollTimerRef.current);
       }
+      if (heartPulseTimerRef.current) {
+        clearTimeout(heartPulseTimerRef.current);
+      }
     };
   }, []);
 
@@ -1150,7 +1201,11 @@ export default function MessagesScreen() {
         : undefined;
       const summaryText =
         msg.text?.trim() ||
-        (mediaType === 'video' ? '🎬 Video' : mediaType === 'image' ? '🖼️ Photo' : 'Message');
+        (mediaType === 'video'
+          ? tr('messages_media_video_badge', '🎬 Video')
+          : mediaType === 'image'
+          ? tr('messages_media_photo_badge', '🖼️ Photo')
+          : tr('messages_message_fallback', 'Message'));
 
       return {
         messageId: msg.id,
@@ -1163,7 +1218,7 @@ export default function MessagesScreen() {
         ...(mediaType ? { mediaType } : {}),
       };
     },
-    [currentUserId, currentUser]
+    [currentUserId, currentUser, tr]
   );
 
   useEffect(() => {
@@ -1328,7 +1383,7 @@ export default function MessagesScreen() {
 
         await sendExpoPushNotification(
           recipientUid,
-          'World Sports • Activity',
+          tr('messages_push_title', 'World Sports • Activity'),
           payload.message,
           {
             type: payload.type,
@@ -1341,7 +1396,7 @@ export default function MessagesScreen() {
         console.error('Error sending synced notification:', e);
       }
     },
-    [currentUserId, currentUser, isBlockedBidirectional, sendExpoPushNotification, usersMap]
+    [currentUserId, currentUser, isBlockedBidirectional, sendExpoPushNotification, usersMap, tr]
   );
 
   useEffect(() => {
@@ -1481,7 +1536,7 @@ export default function MessagesScreen() {
         items.push({
           chatId: docSnap.id,
           otherUid,
-          lastMessageText: data.lastMessageText || 'Start chatting...',
+          lastMessageText: data.lastMessageText || tr('messages_start_chatting', 'Start chatting...'),
           lastUpdated: data.lastUpdated,
           pinnedMessage: data.pinnedMessage || null,
         });
@@ -1491,7 +1546,7 @@ export default function MessagesScreen() {
     });
 
     return () => unsubChats();
-  }, [currentUserId]);
+  }, [currentUserId, tr]);
 
   useEffect(() => {
     const qGroups = query(collection(db, 'cityGroups'), orderBy('lastUpdated', 'desc'));
@@ -1667,7 +1722,6 @@ export default function MessagesScreen() {
       setPersonalReplyTarget(null);
       setGroupReplyTarget(null);
 
-      // בתוך חדר צ'אט פעיל מציגים תצוגת פרופיל פנימית ללא Modal מקונן כדי למנוע קפיאות ב-iOS.
       if (activePersonalUser || activeGroupId) {
         setInRoomFollowersListMode(null);
         setInRoomPostDetail(null);
@@ -1760,14 +1814,23 @@ export default function MessagesScreen() {
       if (!currentUserId || !postItem?.id) return;
       if (postItem.userId && postItem.userId === currentUserId) return;
 
-      const ownerName = postItem.userName || postItem.authorName || 'Player';
+      const ownerName =
+        (postItem.userName || postItem.authorName || '').trim() || 'Player';
+
+      const reportTitle = tr('messages_report_post_title', 'Report Post');
+      const reportMessage = tr(
+        'messages_report_post_body',
+        'Report this post by {name} for inappropriate content or policy violation?',
+        { name: ownerName }
+      ).replace(/\{\s*name\s*\}/g, ownerName);
+
       Alert.alert(
-        'Report Post',
-        `Report this post by ${ownerName} for inappropriate content or policy violation?`,
+        reportTitle,
+        reportMessage,
         [
-          { text: 'Cancel', style: 'cancel' },
+          { text: tr('common_cancel', 'Cancel'), style: 'cancel' },
           {
-            text: 'Report',
+            text: tr('messages_report_action', 'Report'),
             style: 'destructive',
             onPress: async () => {
               try {
@@ -1784,23 +1847,32 @@ export default function MessagesScreen() {
                 };
                 await addDoc(collection(db, 'postReports'), payload);
                 await addDoc(collection(db, 'reports'), payload);
-                Alert.alert('Report Sent', 'Thank you. This post has been reported for review.');
+                Alert.alert(
+                  tr('messages_report_sent_title', 'Report Sent'),
+                  tr('messages_report_sent_body', 'Thank you. This post has been reported for review.')
+                );
               } catch (e: any) {
                 console.error('Error reporting post:', e);
-                Alert.alert('Report Failed', e?.message || 'Could not report this post.');
+                Alert.alert(
+                  tr('messages_report_failed_title', 'Report Failed'),
+                  e?.message || tr('messages_report_post_failed_body', 'Could not report this post.')
+                );
               }
             },
           },
         ]
       );
     },
-    [currentUserId, currentUser]
+    [currentUserId, currentUser, tr]
   );
 
   const handleToggleFollowInProfileModal = async (targetUser: UserProfile) => {
     if (!currentUserId || !targetUser?.uid || targetUser.uid === currentUserId) return;
     if (isBlockedBidirectional(targetUser.uid, getDisplayName(targetUser))) {
-      Alert.alert('Unavailable', 'You cannot follow this user while a block is active.');
+      Alert.alert(
+        tr('messages_unavailable_title', 'Unavailable'),
+        tr('messages_follow_blocked_body', 'You cannot follow this user while a block is active.')
+      );
       return;
     }
 
@@ -1850,7 +1922,9 @@ export default function MessagesScreen() {
           targetUser.uid,
           {
             type: 'follow_request',
-            message: `${getDisplayName(currentUser)} requested to follow you. 🔒`,
+            message: tr('messages_notif_follow_request', '{name} requested to follow you. 🔒', {
+              name: getDisplayName(currentUser),
+            }),
             status: 'pending',
           },
           'follows'
@@ -1872,7 +1946,9 @@ export default function MessagesScreen() {
           targetUser.uid,
           {
             type: 'follow',
-            message: `${getDisplayName(currentUser)} started following you! 🤝`,
+            message: tr('messages_notif_follow', '{name} started following you! 🤝', {
+              name: getDisplayName(currentUser),
+            }),
             status: 'unread',
           },
           'follows'
@@ -1899,18 +1975,23 @@ export default function MessagesScreen() {
 
     if (alreadyBlocked) {
       Alert.alert(
-        'Unblock User',
-        `Are you sure you want to unblock ${getDisplayName(targetUser)}?`,
+        tr('messages_unblock_title', 'Unblock User'),
+        tr('messages_unblock_body', 'Are you sure you want to unblock {name}?', {
+          name: getDisplayName(targetUser),
+        }),
         [
-          { text: 'Cancel', style: 'cancel' },
+          { text: tr('common_cancel', 'Cancel'), style: 'cancel' },
           {
-            text: 'Unblock',
+            text: tr('messages_unblock_action', 'Unblock'),
             onPress: async () => {
               try {
                 await updateDoc(doc(db, 'users', currentUserId), {
                   blockedUsers: arrayRemove(targetUser.uid),
                 });
-                Alert.alert('User Unblocked', 'You can now see and interact with this user again.');
+                Alert.alert(
+                  tr('messages_user_unblocked_title', 'User Unblocked'),
+                  tr('messages_user_unblocked_body', 'You can now see and interact with this user again.')
+                );
               } catch (e) {
                 console.error('Error unblocking user:', e);
               }
@@ -1922,12 +2003,16 @@ export default function MessagesScreen() {
     }
 
     Alert.alert(
-      'Block User',
-      `Block ${getDisplayName(targetUser)}? You will not see each other's content or messages.`,
+      tr('messages_block_title', 'Block User'),
+      tr(
+        'messages_block_body',
+        "Block {name}? You will not see each other's content or messages.",
+        { name: getDisplayName(targetUser) }
+      ),
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: tr('common_cancel', 'Cancel'), style: 'cancel' },
         {
-          text: 'Block',
+          text: tr('messages_block_action', 'Block'),
           style: 'destructive',
           onPress: async () => {
             try {
@@ -1947,7 +2032,12 @@ export default function MessagesScreen() {
                 setActivePersonalUser(null);
                 setPersonalSettingsVisible(false);
               }
-              Alert.alert('User Blocked', `${getDisplayName(targetUser)} has been blocked.`);
+              Alert.alert(
+                tr('messages_user_blocked_title', 'User Blocked'),
+                tr('messages_user_blocked_body', '{name} has been blocked.', {
+                  name: getDisplayName(targetUser),
+                })
+              );
             } catch (e) {
               console.error('Error blocking user:', e);
             }
@@ -1957,7 +2047,7 @@ export default function MessagesScreen() {
     );
   };
 
-  const toggleProfilePostLike = async (postId: string) => {
+  const toggleProfilePostLike = async (postId: string, forceLikeOnly = false) => {
     if (!currentUserId) return;
     const post =
       allPosts.find(p => p.id === postId) ||
@@ -1971,6 +2061,8 @@ export default function MessagesScreen() {
     try {
       const likesList = post.likesList || [];
       const hasLiked = likesList.includes(currentUserId);
+      if (forceLikeOnly && hasLiked) return;
+
       const updatedLikes = hasLiked
         ? likesList.filter(id => id !== currentUserId)
         : [...likesList, currentUserId];
@@ -1995,7 +2087,9 @@ export default function MessagesScreen() {
           post.userId,
           {
             type: 'post_like',
-            message: `${getDisplayName(currentUser)} liked your post! ❤️`,
+            message: tr('messages_notif_post_like', '{name} liked your post! ❤️', {
+              name: getDisplayName(currentUser),
+            }),
             postId,
             status: 'unread',
           },
@@ -2007,6 +2101,27 @@ export default function MessagesScreen() {
     }
   };
 
+  const handleDoubleTapPostImage = useCallback(
+    (postId: string) => {
+      const now = Date.now();
+      const prev = lastPostImageTapRef.current;
+      if (prev.postId === postId && now - prev.time < 320) {
+        lastPostImageTapRef.current = { postId: '', time: 0 };
+        toggleProfilePostLike(postId, true);
+        setDoubleTapHeartPostId(postId);
+        if (heartPulseTimerRef.current) {
+          clearTimeout(heartPulseTimerRef.current);
+        }
+        heartPulseTimerRef.current = setTimeout(() => {
+          setDoubleTapHeartPostId(cur => (cur === postId ? null : cur));
+        }, 650);
+      } else {
+        lastPostImageTapRef.current = { postId, time: now };
+      }
+    },
+    [toggleProfilePostLike]
+  );
+
   const handleAddProfilePostComment = async (postId: string) => {
     if (!modalCommentInput.trim() || !currentUserId) return;
     const post =
@@ -2017,7 +2132,10 @@ export default function MessagesScreen() {
       inRoomPostDetail;
     if (!post) return;
     if (isBlockedBidirectional(post.userId, post.userName || post.authorName)) {
-      Alert.alert('Blocked', 'You cannot comment on posts from this user because a block is active.');
+      Alert.alert(
+        tr('messages_blocked_title', 'Blocked'),
+        tr('messages_comment_blocked_body', 'You cannot comment on posts from this user because a block is active.')
+      );
       return;
     }
 
@@ -2055,7 +2173,10 @@ export default function MessagesScreen() {
           post.userId,
           {
             type: 'post_comment',
-            message: `${commenterName} commented on your post: "${trimmed.slice(0, 60)}" 💬`,
+            message: tr('messages_notif_post_comment', '{name} commented on your post: "{text}" 💬', {
+              name: commenterName,
+              text: trimmed.slice(0, 60),
+            }),
             postId,
             status: 'unread',
           },
@@ -2071,7 +2192,10 @@ export default function MessagesScreen() {
     try {
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!perm.granted) {
-        Alert.alert('Permission Needed', 'Please allow photo library access.');
+        Alert.alert(
+          tr('messages_perm_title', 'Permission Needed'),
+          tr('messages_perm_photo_body', 'Please allow photo library access.')
+        );
         return;
       }
 
@@ -2110,7 +2234,9 @@ export default function MessagesScreen() {
       id: payload.message.id,
       text:
         payload.message.text ||
-        (payload.message.mediaType === 'video' ? '🎬 Video' : '🖼️ Photo'),
+        (payload.message.mediaType === 'video'
+          ? tr('messages_media_video_badge', '🎬 Video')
+          : tr('messages_media_photo_badge', '🖼️ Photo')),
       senderName: payload.message.senderName || 'Player',
       senderId: payload.message.senderId,
     };
@@ -2150,7 +2276,10 @@ export default function MessagesScreen() {
     initialSection: 'overview' | 'boost' | 'media' | 'members' = 'overview'
   ) => {
     if (!isCurrentUserGroupMember(group)) {
-      Alert.alert('Join Required', 'Join the group first to open group settings.');
+      Alert.alert(
+        tr('messages_join_required_title', 'Join Required'),
+        tr('messages_join_required_body', 'Join the group first to open group settings.')
+      );
       return;
     }
     setEditGroupNameInput(group.name || '');
@@ -2175,12 +2304,15 @@ export default function MessagesScreen() {
 
     if (isCreator && isOnlyAdmin && remainingOthers.length === 0) {
       Alert.alert(
-        'Last Member in Group',
-        'You are the creator and the last member. Do you want to close and delete this group instead?',
+        tr('messages_last_member_title', 'Last Member in Group'),
+        tr(
+          'messages_last_member_body',
+          'You are the creator and the last member. Do you want to close and delete this group instead?'
+        ),
         [
-          { text: 'Cancel', style: 'cancel' },
+          { text: tr('common_cancel', 'Cancel'), style: 'cancel' },
           {
-            text: 'Close Group',
+            text: tr('messages_close_group_action', 'Close Group'),
             style: 'destructive',
             onPress: () => handleCloseGroup(group),
           },
@@ -2190,16 +2322,16 @@ export default function MessagesScreen() {
     }
 
     Alert.alert(
-      'Leave Group',
-      `Leave "${group.name}"?${
+      tr('messages_leave_group_title', 'Leave Group'),
+      `${tr('messages_leave_group_body', 'Leave "{name}"?', { name: group.name })}${
         isCreator && isOnlyAdmin && remainingOthers.length > 0
-          ? ' Admin rights will pass to another group member.'
+          ? ` ${tr('messages_admin_pass_note', 'Admin rights will pass to another group member.')}`
           : ''
       }`,
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: tr('common_cancel', 'Cancel'), style: 'cancel' },
         {
-          text: 'Leave',
+          text: tr('messages_leave_action', 'Leave'),
           style: 'destructive',
           onPress: async () => {
             setLeavingOrClosingGroup(true);
@@ -2221,10 +2353,16 @@ export default function MessagesScreen() {
               }
 
               closeAllChatRooms();
-              Alert.alert('Left Group', `You have left "${group.name}".`);
+              Alert.alert(
+                tr('messages_left_group_title', 'Left Group'),
+                tr('messages_left_group_body', 'You have left "{name}".', { name: group.name })
+              );
             } catch (e) {
               console.error('Error leaving group:', e);
-              Alert.alert('Error', 'Could not leave the group.');
+              Alert.alert(
+                tr('common_error', 'Error'),
+                tr('messages_leave_group_error', 'Could not leave the group.')
+              );
             } finally {
               setLeavingOrClosingGroup(false);
             }
@@ -2237,18 +2375,25 @@ export default function MessagesScreen() {
   const handleCloseGroup = async (group: CityGroupChat) => {
     if (!currentUserId || !isCurrentUserGroupCreator(group) || leavingOrClosingGroup) {
       if (!isCurrentUserGroupCreator(group)) {
-        Alert.alert('Creator Only', 'Only the group creator can close this group.');
+        Alert.alert(
+          tr('messages_creator_only_title', 'Creator Only'),
+          tr('messages_creator_only_body', 'Only the group creator can close this group.')
+        );
       }
       return;
     }
 
     Alert.alert(
-      'Close Group Permanently',
-      `Close "${group.name}" for all members? This will permanently remove the group and its chat.`,
+      tr('messages_close_group_perm_title', 'Close Group Permanently'),
+      tr(
+        'messages_close_group_perm_body',
+        'Close "{name}" for all members? This will permanently remove the group and its chat.',
+        { name: group.name }
+      ),
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: tr('common_cancel', 'Cancel'), style: 'cancel' },
         {
-          text: 'Close Group',
+          text: tr('messages_close_group_action', 'Close Group'),
           style: 'destructive',
           onPress: async () => {
             setLeavingOrClosingGroup(true);
@@ -2263,7 +2408,9 @@ export default function MessagesScreen() {
                     uid,
                     {
                       type: 'group_closed',
-                      message: `The group "${group.name}" was closed by its creator.`,
+                      message: tr('messages_notif_group_closed', 'The group "{name}" was closed by its creator.', {
+                        name: group.name,
+                      }),
                       status: 'unread',
                     },
                     'adminActions'
@@ -2278,10 +2425,16 @@ export default function MessagesScreen() {
               closeAllChatRooms();
 
               await deleteDoc(doc(db, 'cityGroups', group.id));
-              Alert.alert('Group Closed', `"${group.name}" has been closed.`);
+              Alert.alert(
+                tr('messages_group_closed_title', 'Group Closed'),
+                tr('messages_group_closed_body', '"{name}" has been closed.', { name: group.name })
+              );
             } catch (e) {
               console.error('Error closing group:', e);
-              Alert.alert('Error', 'Could not close the group.');
+              Alert.alert(
+                tr('common_error', 'Error'),
+                tr('messages_close_group_error', 'Could not close the group.')
+              );
             } finally {
               setLeavingOrClosingGroup(false);
             }
@@ -2301,8 +2454,12 @@ export default function MessagesScreen() {
     } else {
       if (pinnedGroupIds.length >= MAX_PINNED_GROUPS) {
         Alert.alert(
-          'Pin Limit Reached',
-          `You can pin up to ${MAX_PINNED_GROUPS} groups. Long-press a pinned group to unpin it.`
+          tr('messages_pin_limit_title', 'Pin Limit Reached'),
+          tr(
+            'messages_pin_limit_body',
+            'You can pin up to {max} groups. Long-press a pinned group to unpin it.',
+            { max: MAX_PINNED_GROUPS }
+          )
         );
         return;
       }
@@ -2314,11 +2471,17 @@ export default function MessagesScreen() {
 
   const handleSaveGroupDetails = async (group: CityGroupChat) => {
     if (!isCurrentUserGroupAdmin(group)) {
-      Alert.alert('Admins Only', 'Only group admins can edit the group name or description.');
+      Alert.alert(
+        tr('messages_admins_only_title', 'Admins Only'),
+        tr('messages_admins_edit_body', 'Only group admins can edit the group name or description.')
+      );
       return;
     }
     if (!editGroupNameInput.trim()) {
-      Alert.alert('Missing Name', 'Group name cannot be empty.');
+      Alert.alert(
+        tr('messages_missing_name_title', 'Missing Name'),
+        tr('messages_missing_name_body', 'Group name cannot be empty.')
+      );
       return;
     }
 
@@ -2328,10 +2491,16 @@ export default function MessagesScreen() {
         name: editGroupNameInput.trim(),
         description: editGroupDescInput.trim(),
       });
-      Alert.alert('Saved', 'Group name and description updated.');
+      Alert.alert(
+        tr('messages_saved_title', 'Saved'),
+        tr('messages_group_details_saved', 'Group name and description updated.')
+      );
     } catch (e) {
       console.error('Error saving group details:', e);
-      Alert.alert('Error', 'Could not update group details.');
+      Alert.alert(
+        tr('common_error', 'Error'),
+        tr('messages_group_details_error', 'Could not update group details.')
+      );
     } finally {
       setSavingGroupInfo(false);
     }
@@ -2339,14 +2508,20 @@ export default function MessagesScreen() {
 
   const handlePickGroupAvatar = async (group: CityGroupChat) => {
     if (!isCurrentUserGroupAdmin(group)) {
-      Alert.alert('Admins Only', 'Only group admins can change the group profile photo.');
+      Alert.alert(
+        tr('messages_admins_only_title', 'Admins Only'),
+        tr('messages_admins_avatar_body', 'Only group admins can change the group profile photo.')
+      );
       return;
     }
 
     try {
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!perm.granted) {
-        Alert.alert('Permission Needed', 'Please allow photo library access.');
+        Alert.alert(
+          tr('messages_perm_title', 'Permission Needed'),
+          tr('messages_perm_photo_body', 'Please allow photo library access.')
+        );
         return;
       }
 
@@ -2364,21 +2539,30 @@ export default function MessagesScreen() {
       }
     } catch (e) {
       console.error('Error updating group avatar:', e);
-      Alert.alert('Error', 'Could not update group photo.');
+      Alert.alert(
+        tr('common_error', 'Error'),
+        tr('messages_group_avatar_error', 'Could not update group photo.')
+      );
     }
   };
 
   const handlePickGroupWallpaper = async (group: CityGroupChat) => {
     if (!isCurrentUserGroupAdmin(group)) {
-      Alert.alert('Admins Only', 'Only group admins can change the chat background.');
+      Alert.alert(
+        tr('messages_admins_only_title', 'Admins Only'),
+        tr('messages_admins_wall_body', 'Only group admins can change the chat background.')
+      );
       return;
     }
 
     const stageInfo = getBoostStageInfo(group.boostCount || 0);
     if (!stageInfo.allowBackground) {
       Alert.alert(
-        'Boost Stage 2 Required',
-        'Chat background images unlock at Boost Stage 2 (10+ boosts, up to 25 members). Open the Boost tab to upgrade!'
+        tr('messages_boost_stage2_title', 'Boost Stage 2 Required'),
+        tr(
+          'messages_boost_stage2_body',
+          'Chat background images unlock at Boost Stage 2 (10+ boosts, up to 25 members). Open the Boost tab to upgrade!'
+        )
       );
       return;
     }
@@ -2386,7 +2570,10 @@ export default function MessagesScreen() {
     try {
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!perm.granted) {
-        Alert.alert('Permission Needed', 'Please allow photo library access to set a background image.');
+        Alert.alert(
+          tr('messages_perm_title', 'Permission Needed'),
+          tr('messages_perm_bg_body', 'Please allow photo library access to set a background image.')
+        );
         return;
       }
 
@@ -2404,13 +2591,19 @@ export default function MessagesScreen() {
       }
     } catch (e) {
       console.error('Error picking group wallpaper:', e);
-      Alert.alert('Error', 'Could not update group background image.');
+      Alert.alert(
+        tr('common_error', 'Error'),
+        tr('messages_group_wall_error', 'Could not update group background image.')
+      );
     }
   };
 
   const handleClearGroupWallpaper = async (group: CityGroupChat) => {
     if (!isCurrentUserGroupAdmin(group)) {
-      Alert.alert('Admins Only', 'Only group admins can remove the chat background.');
+      Alert.alert(
+        tr('messages_admins_only_title', 'Admins Only'),
+        tr('messages_admins_remove_wall_body', 'Only group admins can remove the chat background.')
+      );
       return;
     }
     try {
@@ -2424,17 +2617,24 @@ export default function MessagesScreen() {
 
   const handleBuyGroupBoost = async (group: CityGroupChat, pkg: (typeof BOOST_PACKAGES)[number]) => {
     if (!currentUserId) {
-      Alert.alert('Error', 'User session not found.');
+      Alert.alert(
+        tr('common_error', 'Error'),
+        tr('messages_session_missing', 'User session not found.')
+      );
       return;
     }
 
     Alert.alert(
-      `Confirm Payment • ${pkg.priceLabel}`,
-      `Charge ${pkg.priceLabel} for ${pkg.label} on "${group.name}"?\n(${pkg.perk})`,
+      tr('messages_confirm_payment_title', 'Confirm Payment • {price}', { price: pkg.priceLabel }),
+      tr(
+        'messages_confirm_payment_body',
+        'Charge {price} for {label} on "{name}"?\n({perk})',
+        { price: pkg.priceLabel, label: pkg.label, name: group.name, perk: pkg.perk }
+      ),
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: tr('common_cancel', 'Cancel'), style: 'cancel' },
         {
-          text: `Pay ${pkg.priceLabel}`,
+          text: tr('messages_pay_action', 'Pay {price}', { price: pkg.priceLabel }),
           onPress: async () => {
             setPurchasingBoost(true);
             try {
@@ -2443,8 +2643,9 @@ export default function MessagesScreen() {
               if (!payment.success) {
                 if (!payment.cancelled) {
                   Alert.alert(
-                    'Payment Not Completed',
-                    payment.errorMessage || 'Could not complete the payment.'
+                    tr('messages_payment_incomplete_title', 'Payment Not Completed'),
+                    payment.errorMessage ||
+                      tr('messages_payment_incomplete_body', 'Could not complete the payment.')
                   );
                 }
                 return;
@@ -2475,16 +2676,30 @@ export default function MessagesScreen() {
               });
 
               Alert.alert(
-                'Payment Approved!',
-                `Charged ${pkg.priceLabel} • +${pkg.boosts} boosts added (${nextBoosts} total).\nCurrent Tier: ${nextStageInfo.current.title} (${
-                  nextStageInfo.maxMembers === null
-                    ? 'Unlimited members'
-                    : `Max ${nextStageInfo.maxMembers} members`
-                })`
+                tr('messages_payment_approved_title', 'Payment Approved!'),
+                tr(
+                  'messages_payment_approved_body',
+                  'Charged {price} • +{boosts} boosts added ({total} total).\nCurrent Tier: {tier} ({cap})',
+                  {
+                    price: pkg.priceLabel,
+                    boosts: pkg.boosts,
+                    total: nextBoosts,
+                    tier: nextStageInfo.current.title,
+                    cap:
+                      nextStageInfo.maxMembers === null
+                        ? tr('messages_unlimited_members', 'Unlimited members')
+                        : tr('messages_max_members_short', 'Max {max} members', {
+                            max: nextStageInfo.maxMembers,
+                          }),
+                  }
+                )
               );
             } catch (e) {
               console.error('Error boosting group:', e);
-              Alert.alert('Error', 'Could not complete boost purchase.');
+              Alert.alert(
+                tr('common_error', 'Error'),
+                tr('messages_boost_error', 'Could not complete boost purchase.')
+              );
             } finally {
               setPurchasingBoost(false);
             }
@@ -2521,11 +2736,17 @@ export default function MessagesScreen() {
   const handleKickUserFromGroup = async (group: CityGroupChat, targetUid?: string) => {
     if (!targetUid) return;
     if (!isCurrentUserGroupAdmin(group)) {
-      Alert.alert('Admins Only', 'Only group admins can kick members from the group.');
+      Alert.alert(
+        tr('messages_admins_only_title', 'Admins Only'),
+        tr('messages_admins_kick_body', 'Only group admins can kick members from the group.')
+      );
       return;
     }
     if (targetUid === group.creatorId) {
-      Alert.alert('Protected Creator', 'The group creator cannot be kicked.');
+      Alert.alert(
+        tr('messages_protected_creator_title', 'Protected Creator'),
+        tr('messages_protected_creator_kick', 'The group creator cannot be kicked.')
+      );
       return;
     }
 
@@ -2533,12 +2754,15 @@ export default function MessagesScreen() {
     const targetName = getDisplayName(targetUser) || targetUid;
 
     Alert.alert(
-      'Kick From Group',
-      `Remove ${targetName} from "${group.name}"? They can rejoin if the group is public.`,
+      tr('messages_kick_title', 'Kick From Group'),
+      tr('messages_kick_body', 'Remove {name} from "{group}"? They can rejoin if the group is public.', {
+        name: targetName,
+        group: group.name,
+      }),
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: tr('common_cancel', 'Cancel'), style: 'cancel' },
         {
-          text: 'Kick',
+          text: tr('messages_kick_action', 'Kick'),
           style: 'destructive',
           onPress: async () => {
             try {
@@ -2551,16 +2775,27 @@ export default function MessagesScreen() {
                 targetUid,
                 {
                   type: 'admin_kick',
-                  message: `You were removed from the group "${group.name}".`,
+                  message: tr('messages_notif_kicked', 'You were removed from the group "{name}".', {
+                    name: group.name,
+                  }),
                   groupId: group.id,
                   status: 'unread',
                 },
                 'adminActions'
               );
-              Alert.alert('Kicked', `${targetName} has been removed from "${group.name}".`);
+              Alert.alert(
+                tr('messages_kicked_title', 'Kicked'),
+                tr('messages_kicked_body', '{name} has been removed from "{group}".', {
+                  name: targetName,
+                  group: group.name,
+                })
+              );
             } catch (e) {
               console.error('Error kicking user from group:', e);
-              Alert.alert('Error', 'Could not kick user.');
+              Alert.alert(
+                tr('common_error', 'Error'),
+                tr('messages_kick_error', 'Could not kick user.')
+              );
             }
           },
         },
@@ -2571,11 +2806,17 @@ export default function MessagesScreen() {
   const handleBanUserFromGroup = async (group: CityGroupChat, targetUid?: string) => {
     if (!targetUid) return;
     if (!isCurrentUserGroupAdmin(group)) {
-      Alert.alert('Admins Only', 'Only group admins can ban users from the group.');
+      Alert.alert(
+        tr('messages_admins_only_title', 'Admins Only'),
+        tr('messages_admins_ban_body', 'Only group admins can ban users from the group.')
+      );
       return;
     }
     if (targetUid === group.creatorId) {
-      Alert.alert('Protected Creator', 'The group creator cannot be banned.');
+      Alert.alert(
+        tr('messages_protected_creator_title', 'Protected Creator'),
+        tr('messages_protected_creator_ban', 'The group creator cannot be banned.')
+      );
       return;
     }
 
@@ -2583,12 +2824,16 @@ export default function MessagesScreen() {
     const targetName = getDisplayName(targetUser) || targetUid;
 
     Alert.alert(
-      'Ban & Block From Group',
-      `Ban ${targetName} from "${group.name}"? They will be removed and will no longer see this group.`,
+      tr('messages_ban_title', 'Ban & Block From Group'),
+      tr(
+        'messages_ban_body',
+        'Ban {name} from "{group}"? They will be removed and will no longer see this group.',
+        { name: targetName, group: group.name }
+      ),
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: tr('common_cancel', 'Cancel'), style: 'cancel' },
         {
-          text: 'Ban User',
+          text: tr('messages_ban_action', 'Ban User'),
           style: 'destructive',
           onPress: async () => {
             try {
@@ -2602,16 +2847,27 @@ export default function MessagesScreen() {
                 targetUid,
                 {
                   type: 'admin_ban',
-                  message: `You were banned from the group "${group.name}".`,
+                  message: tr('messages_notif_banned', 'You were banned from the group "{name}".', {
+                    name: group.name,
+                  }),
                   groupId: group.id,
                   status: 'unread',
                 },
                 'adminActions'
               );
-              Alert.alert('Banned', `${targetName} is now banned from seeing "${group.name}".`);
+              Alert.alert(
+                tr('messages_banned_title', 'Banned'),
+                tr('messages_banned_body', '{name} is now banned from seeing "{group}".', {
+                  name: targetName,
+                  group: group.name,
+                })
+              );
             } catch (e) {
               console.error('Error banning user from group:', e);
-              Alert.alert('Error', 'Could not ban user.');
+              Alert.alert(
+                tr('common_error', 'Error'),
+                tr('messages_ban_error', 'Could not ban user.')
+              );
             }
           },
         },
@@ -2679,7 +2935,13 @@ export default function MessagesScreen() {
       payload.scope === 'group' && isCurrentUserGroupAdmin(payload.groupObj || null);
 
     if (!isSender && !isGroupAdmin) {
-      Alert.alert('Not Allowed', 'You can only delete your own messages unless you are a group admin.');
+      Alert.alert(
+        tr('messages_not_allowed_title', 'Not Allowed'),
+        tr(
+          'messages_delete_not_allowed_body',
+          'You can only delete your own messages unless you are a group admin.'
+        )
+      );
       return;
     }
 
@@ -2692,36 +2954,43 @@ export default function MessagesScreen() {
 
     if (!msgRef) return;
 
-    Alert.alert('Delete Message', 'Delete this message permanently?', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            await deleteDoc(msgRef);
-            if (
-              payload.scope === 'group' &&
-              payload.groupId &&
-              payload.groupObj?.pinnedMessage?.id === payload.message.id
-            ) {
-              await updateDoc(doc(db, 'cityGroups', payload.groupId), {
-                pinnedMessage: null,
-              });
-            } else if (
-              payload.scope === 'personal' &&
-              payload.chatId &&
-              activePersonalConv?.pinnedMessage?.id === payload.message.id
-            ) {
-              await setDoc(doc(db, 'chats', payload.chatId), { pinnedMessage: null }, { merge: true });
+    Alert.alert(
+      tr('messages_delete_msg_title', 'Delete Message'),
+      tr('messages_delete_msg_body', 'Delete this message permanently?'),
+      [
+        { text: tr('common_cancel', 'Cancel'), style: 'cancel' },
+        {
+          text: tr('common_delete', 'Delete'),
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await deleteDoc(msgRef);
+              if (
+                payload.scope === 'group' &&
+                payload.groupId &&
+                payload.groupObj?.pinnedMessage?.id === payload.message.id
+              ) {
+                await updateDoc(doc(db, 'cityGroups', payload.groupId), {
+                  pinnedMessage: null,
+                });
+              } else if (
+                payload.scope === 'personal' &&
+                payload.chatId &&
+                activePersonalConv?.pinnedMessage?.id === payload.message.id
+              ) {
+                await setDoc(doc(db, 'chats', payload.chatId), { pinnedMessage: null }, { merge: true });
+              }
+            } catch (e) {
+              console.error('Error deleting message:', e);
+              Alert.alert(
+                tr('common_error', 'Error'),
+                tr('messages_delete_msg_error', 'Could not delete message.')
+              );
             }
-          } catch (e) {
-            console.error('Error deleting message:', e);
-            Alert.alert('Error', 'Could not delete message.');
-          }
+          },
         },
-      },
-    ]);
+      ]
+    );
   };
 
   const handleStartEditMessage = (payload: {
@@ -2731,7 +3000,10 @@ export default function MessagesScreen() {
     message: ChatMessage;
   }) => {
     if (!currentUserId || payload.message.senderId !== currentUserId) {
-      Alert.alert('Sender Only', 'Only the message sender can edit this message.');
+      Alert.alert(
+        tr('messages_sender_only_title', 'Sender Only'),
+        tr('messages_sender_only_body', 'Only the message sender can edit this message.')
+      );
       return;
     }
     setEditingMessageTarget({
@@ -2748,7 +3020,10 @@ export default function MessagesScreen() {
     if (!editingMessageTarget) return;
     const trimmed = editMessageDraft.trim();
     if (!trimmed) {
-      Alert.alert('Empty Message', 'Message text cannot be empty.');
+      Alert.alert(
+        tr('messages_empty_msg_title', 'Empty Message'),
+        tr('messages_empty_msg_body', 'Message text cannot be empty.')
+      );
       return;
     }
 
@@ -2770,7 +3045,10 @@ export default function MessagesScreen() {
       setEditMessageDraft('');
     } catch (e) {
       console.error('Error saving edited message:', e);
-      Alert.alert('Error', 'Could not edit message.');
+      Alert.alert(
+        tr('common_error', 'Error'),
+        tr('messages_edit_msg_error', 'Could not edit message.')
+      );
     }
   };
 
@@ -2792,12 +3070,16 @@ export default function MessagesScreen() {
         createdAt: serverTimestamp(),
       });
 
-      Alert.alert('Report Sent', 'Thank you. This message has been reported for review.');
+      Alert.alert(
+        tr('messages_report_sent_title', 'Report Sent'),
+        tr('messages_report_msg_sent_body', 'Thank you. This message has been reported for review.')
+      );
     } catch (e: any) {
       console.error('Error reporting message to Firestore:', e?.code || e?.message || e);
       Alert.alert(
-        'Report Failed',
-        e?.message || 'Could not submit report. Check Firestore rules and connection.'
+        tr('messages_report_failed_title', 'Report Failed'),
+        e?.message ||
+          tr('messages_report_msg_failed_body', 'Could not submit report. Check Firestore rules and connection.')
       );
     }
   };
@@ -2805,7 +3087,10 @@ export default function MessagesScreen() {
   const handleOpenPersonalChat = (user: UserProfile) => {
     if (user.uid === currentUserId) return;
     if (isBlockedBidirectional(user.uid)) {
-      Alert.alert('Unavailable', 'You cannot chat with this user.');
+      Alert.alert(
+        tr('messages_unavailable_title', 'Unavailable'),
+        tr('messages_chat_unavailable_body', 'You cannot chat with this user.')
+      );
       return;
     }
     clearAllTransientOverlays();
@@ -2821,14 +3106,20 @@ export default function MessagesScreen() {
   const handlePickPersonalMediaDraft = async (mode: 'image' | 'video') => {
     if (!currentUserId || !activePersonalUser) return;
     if (isBlockedBidirectional(activePersonalUser.uid)) {
-      Alert.alert('Blocked', 'Messaging is unavailable between you and this user.');
+      Alert.alert(
+        tr('messages_blocked_title', 'Blocked'),
+        tr('messages_msg_blocked_body', 'Messaging is unavailable between you and this user.')
+      );
       return;
     }
 
     try {
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!perm.granted) {
-        Alert.alert('Permission Needed', 'Please allow photo & video library access.');
+        Alert.alert(
+          tr('messages_perm_title', 'Permission Needed'),
+          tr('messages_perm_media_body', 'Please allow photo & video library access.')
+        );
         return;
       }
 
@@ -2847,14 +3138,20 @@ export default function MessagesScreen() {
       });
     } catch (e) {
       console.error('Error selecting personal media:', e);
-      Alert.alert('Error', 'Could not select media.');
+      Alert.alert(
+        tr('common_error', 'Error'),
+        tr('messages_select_media_error', 'Could not select media.')
+      );
     }
   };
 
   const handleSendPersonalMessage = async () => {
     if (!currentUserId || !activePersonalUser || sendingPersonalMedia) return;
     if (isBlockedBidirectional(activePersonalUser.uid)) {
-      Alert.alert('Blocked', 'Messaging is unavailable between you and this user.');
+      Alert.alert(
+        tr('messages_blocked_title', 'Blocked'),
+        tr('messages_msg_blocked_body', 'Messaging is unavailable between you and this user.')
+      );
       return;
     }
 
@@ -2872,7 +3169,12 @@ export default function MessagesScreen() {
 
     const chatId = [currentUserId, activePersonalUser.uid].sort().join('_');
     const previewText =
-      text || (media?.type === 'video' ? 'Sent a video' : media?.type === 'image' ? 'Sent a photo' : '');
+      text ||
+      (media?.type === 'video'
+        ? tr('messages_sent_video', 'Sent a video')
+        : media?.type === 'image'
+        ? tr('messages_sent_photo', 'Sent a photo')
+        : '');
 
     try {
       await setDoc(
@@ -2905,14 +3207,20 @@ export default function MessagesScreen() {
         activePersonalUser.uid,
         {
           type: 'message',
-          message: `${getDisplayName(currentUser)} sent you a message: "${previewText.slice(0, 40)}" 💬`,
+          message: tr('messages_notif_new_msg', '{name} sent you a message: "{text}" 💬', {
+            name: getDisplayName(currentUser),
+            text: previewText.slice(0, 40),
+          }),
           status: 'unread',
         },
         'chat'
       );
     } catch (e) {
       console.error('Error sending personal message:', e);
-      Alert.alert('Error', 'Could not send message.');
+      Alert.alert(
+        tr('common_error', 'Error'),
+        tr('messages_send_msg_error', 'Could not send message.')
+      );
     } finally {
       setSendingPersonalMedia(false);
     }
@@ -2920,11 +3228,17 @@ export default function MessagesScreen() {
 
   const handleCreateCityGroup = async () => {
     if (!newGroupName.trim()) {
-      Alert.alert('Missing Name', 'Please enter a group chat name.');
+      Alert.alert(
+        tr('messages_missing_name_title', 'Missing Name'),
+        tr('messages_enter_group_name_body', 'Please enter a group chat name.')
+      );
       return;
     }
     if (!currentUserId) {
-      Alert.alert('Error', 'User session not found.');
+      Alert.alert(
+        tr('common_error', 'Error'),
+        tr('messages_session_missing', 'User session not found.')
+      );
       return;
     }
 
@@ -2949,7 +3263,7 @@ export default function MessagesScreen() {
         boostCount: 0,
         boostContributors: {},
         pinnedMessage: null,
-        lastMessageText: 'Group created',
+        lastMessageText: tr('messages_group_created_preview', 'Group created'),
         lastUpdated: serverTimestamp(),
         createdAt: serverTimestamp(),
       });
@@ -2962,7 +3276,10 @@ export default function MessagesScreen() {
       setActiveGroupId(docRef.id);
     } catch (e) {
       console.error('Error creating city group:', e);
-      Alert.alert('Error', 'Could not create group chat.');
+      Alert.alert(
+        tr('common_error', 'Error'),
+        tr('messages_create_group_error', 'Could not create group chat.')
+      );
     } finally {
       setCreatingGroup(false);
     }
@@ -2971,7 +3288,10 @@ export default function MessagesScreen() {
   const handleJoinOrRequestGroup = async (group: CityGroupChat) => {
     if (!currentUserId) return;
     if (group.bannedUsers?.includes(currentUserId)) {
-      Alert.alert('Banned', 'You are banned from this group.');
+      Alert.alert(
+        tr('messages_banned_title', 'Banned'),
+        tr('messages_banned_from_group_body', 'You are banned from this group.')
+      );
       return;
     }
 
@@ -2985,8 +3305,12 @@ export default function MessagesScreen() {
     const currentMemberCount = Array.from(new Set([...group.admins, ...group.members])).length;
     if (stageInfo.maxMembers !== null && currentMemberCount >= stageInfo.maxMembers) {
       Alert.alert(
-        'Group Capacity Reached',
-        `This group is currently at ${stageInfo.current.title} (${stageInfo.maxMembers} members max). Boosting increases the member limit.`
+        tr('messages_capacity_reached_title', 'Group Capacity Reached'),
+        tr(
+          'messages_capacity_reached_body',
+          'This group is currently at {tier} ({max} members max). Boosting increases the member limit.',
+          { tier: stageInfo.current.title, max: stageInfo.maxMembers }
+        )
       );
       return;
     }
@@ -2998,7 +3322,10 @@ export default function MessagesScreen() {
         });
       } catch (e) {
         console.error('Error joining public group:', e);
-        Alert.alert('Error', 'Could not join group.');
+        Alert.alert(
+          tr('common_error', 'Error'),
+          tr('messages_join_group_error', 'Could not join group.')
+        );
       }
       return;
     }
@@ -3009,7 +3336,10 @@ export default function MessagesScreen() {
         await updateDoc(doc(db, 'cityGroups', group.id), {
           pendingRequests: arrayRemove(currentUserId),
         });
-        Alert.alert('Request Cancelled', 'Join request cancelled.');
+        Alert.alert(
+          tr('messages_req_cancelled_title', 'Request Cancelled'),
+          tr('messages_req_cancelled_body', 'Join request cancelled.')
+        );
       } else {
         await updateDoc(doc(db, 'cityGroups', group.id), {
           pendingRequests: arrayUnion(currentUserId),
@@ -3025,7 +3355,10 @@ export default function MessagesScreen() {
               adminUid,
               {
                 type: 'group_join_request',
-                message: `${getDisplayName(currentUser)} requested to join "${group.name}". 🔒`,
+                message: tr('messages_notif_join_req', '{name} requested to join "{group}". 🔒', {
+                  name: getDisplayName(currentUser),
+                  group: group.name,
+                }),
                 groupId: group.id,
                 status: 'unread',
               },
@@ -3034,11 +3367,17 @@ export default function MessagesScreen() {
           )
         );
 
-        Alert.alert('Request Sent', 'Your request was sent to the group admins.');
+        Alert.alert(
+          tr('messages_req_sent_title', 'Request Sent'),
+          tr('messages_req_sent_body', 'Your request was sent to the group admins.')
+        );
       }
     } catch (e) {
       console.error('Error toggling group request:', e);
-      Alert.alert('Error', 'Could not update join request.');
+      Alert.alert(
+        tr('common_error', 'Error'),
+        tr('messages_req_toggle_error', 'Could not update join request.')
+      );
     }
   };
 
@@ -3047,8 +3386,12 @@ export default function MessagesScreen() {
     const currentMemberCount = Array.from(new Set([...group.admins, ...group.members])).length;
     if (stageInfo.maxMembers !== null && currentMemberCount >= stageInfo.maxMembers) {
       Alert.alert(
-        'Member Limit Reached',
-        `Cannot approve more members at ${stageInfo.current.title} (Max ${stageInfo.maxMembers}). Boost the group to raise the limit.`
+        tr('messages_member_limit_title', 'Member Limit Reached'),
+        tr(
+          'messages_member_limit_body',
+          'Cannot approve more members at {tier} (Max {max}). Boost the group to raise the limit.',
+          { tier: stageInfo.current.title, max: stageInfo.maxMembers }
+        )
       );
       return;
     }
@@ -3062,7 +3405,9 @@ export default function MessagesScreen() {
         reqUid,
         {
           type: 'group_request_approved',
-          message: `You were approved to join "${group.name}"! 🎉`,
+          message: tr('messages_notif_req_approved', 'You were approved to join "{group}"! 🎉', {
+            group: group.name,
+          }),
           groupId: group.id,
           status: 'unread',
         },
@@ -3085,7 +3430,10 @@ export default function MessagesScreen() {
 
   const handleToggleGroupAdmin = async (group: CityGroupChat, targetUid: string) => {
     if (targetUid === group.creatorId) {
-      Alert.alert('Group Owner', 'The group creator always keeps admin privileges.');
+      Alert.alert(
+        tr('messages_group_owner_title', 'Group Owner'),
+        tr('messages_group_owner_body', 'The group creator always keeps admin privileges.')
+      );
       return;
     }
 
@@ -3106,7 +3454,10 @@ export default function MessagesScreen() {
     try {
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!perm.granted) {
-        Alert.alert('Permission Needed', 'Please allow photo & video library access.');
+        Alert.alert(
+          tr('messages_perm_title', 'Permission Needed'),
+          tr('messages_perm_media_body', 'Please allow photo & video library access.')
+        );
         return;
       }
 
@@ -3125,14 +3476,20 @@ export default function MessagesScreen() {
       });
     } catch (e) {
       console.error('Error selecting group media:', e);
-      Alert.alert('Error', 'Could not select media.');
+      Alert.alert(
+        tr('common_error', 'Error'),
+        tr('messages_select_media_error', 'Could not select media.')
+      );
     }
   };
 
   const handleSendGroupMessage = async () => {
     if (!currentUserId || !activeGroup || sendingGroupMedia) return;
     if (!isCurrentUserGroupMember(activeGroup)) {
-      Alert.alert('Members Only', 'Join the group first to send messages.');
+      Alert.alert(
+        tr('messages_members_only_title', 'Members Only'),
+        tr('messages_members_only_body', 'Join the group first to send messages.')
+      );
       return;
     }
 
@@ -3148,7 +3505,12 @@ export default function MessagesScreen() {
     if (media) setSendingGroupMedia(true);
 
     const previewText =
-      text || (media?.type === 'video' ? 'Sent a video' : media?.type === 'image' ? 'Sent a photo' : '');
+      text ||
+      (media?.type === 'video'
+        ? tr('messages_sent_video', 'Sent a video')
+        : media?.type === 'image'
+        ? tr('messages_sent_photo', 'Sent a photo')
+        : '');
 
     try {
       await addDoc(collection(db, 'cityGroups', activeGroup.id, 'messages'), {
@@ -3173,7 +3535,10 @@ export default function MessagesScreen() {
       });
     } catch (e) {
       console.error('Error sending group message:', e);
-      Alert.alert('Error', 'Could not send group message.');
+      Alert.alert(
+        tr('common_error', 'Error'),
+        tr('messages_send_group_msg_error', 'Could not send group message.')
+      );
     } finally {
       setSendingGroupMedia(false);
     }
@@ -3392,23 +3757,27 @@ export default function MessagesScreen() {
       )
     : [];
 
-  const myFollowersList = currentUser
-    ? allUsers.filter(
-        u =>
-          Array.isArray(currentUser.followers) &&
-          currentUser.followers.includes(u.uid) &&
-          !isBlockedBidirectional(u.uid, getDisplayName(u))
-      )
-    : [];
+  const renderBrandTopHeader = (
+    eyebrowText: string,
+    onClose?: () => void
+  ) => (
+    <View style={[styles.headerRow, rowDir]}>
+      <View style={{ flex: 1 }}>
+        <Text style={[styles.headerTitleSmall, alignStyle]}>{eyebrowText}</Text>
+        <Text style={[styles.headerTitle, alignStyle]}>World Sports</Text>
+      </View>
 
-  const myFollowingList = currentUser
-    ? allUsers.filter(
-        u =>
-          Array.isArray(currentUser.following) &&
-          currentUser.following.includes(u.uid) &&
-          !isBlockedBidirectional(u.uid, getDisplayName(u))
-      )
-    : [];
+      {onClose && (
+        <TouchableOpacity
+          style={styles.closeProfileCircleBtn}
+          onPress={onClose}
+          activeOpacity={0.8}
+        >
+          <Ionicons name="close" size={20} color="#FAFAFA" />
+        </TouchableOpacity>
+      )}
+    </View>
+  );
 
   const renderDiscoverStylePostDetailBody = (
     postItem: UserPostSummary,
@@ -3428,6 +3797,8 @@ export default function MessagesScreen() {
       getDisplayName(postOwner) || postItem.userName || postItem.authorName || 'Player';
     const hasLiked = !!(currentUserId && postItem.likesList?.includes(currentUserId));
     const canReportPost = !!currentUserId && postItem.userId !== currentUserId;
+    const likesCount = postItem.likesList?.length || 0;
+    const commentsCount = postItem.comments?.length || 0;
 
     return (
       <ScrollView
@@ -3437,7 +3808,7 @@ export default function MessagesScreen() {
         nestedScrollEnabled={true}
       >
         <View style={styles.postDetailCard}>
-          <View style={styles.postDetailHeader}>
+          <View style={[styles.postDetailHeader, rowDir]}>
             <TouchableOpacity
               style={styles.postDetailAvatarBox}
               onPress={() => onSelectAuthor(postItem.userId, ownerDisplay)}
@@ -3462,8 +3833,8 @@ export default function MessagesScreen() {
                 onPress={() => onSelectAuthor(postItem.userId, ownerDisplay)}
                 activeOpacity={0.85}
               >
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                  <Text style={styles.postDetailUserName}>{ownerDisplay}</Text>
+                <View style={[rowDir, { alignItems: 'center', gap: 4 }]}>
+                  <Text style={[styles.postDetailUserName, alignStyle]}>{ownerDisplay}</Text>
                   {postOwner?.isVip && (
                     <Ionicons name="checkmark-circle" size={14} color="#EAB308" />
                   )}
@@ -3490,9 +3861,11 @@ export default function MessagesScreen() {
             )}
           </View>
 
-          <Text style={styles.postDetailBodyText}>
-            {postItem.caption || postItem.text}
-          </Text>
+          {!!(postItem.caption || postItem.text) && (
+            <Text style={[styles.postDetailBodyText, alignStyle]}>
+              {postItem.caption || postItem.text}
+            </Text>
+          )}
 
           {resolved.uri ? (
             <View style={styles.postDetailMediaBox}>
@@ -3505,29 +3878,27 @@ export default function MessagesScreen() {
                 />
               ) : (
                 <TouchableOpacity
-                  activeOpacity={0.9}
+                  activeOpacity={0.95}
                   style={{ flex: 1 }}
-                  onPress={() =>
-                    handleOpenMediaLightbox({
-                      uri: resolved.uri!,
-                      type: 'image',
-                      caption: postItem.caption || postItem.text,
-                      senderName: ownerDisplay,
-                    })
-                  }
+                  onPress={() => handleDoubleTapPostImage(postItem.id)}
                 >
                   <Image
                     source={{ uri: resolved.uri }}
                     style={styles.postDetailMediaContent}
                   />
+                  {doubleTapHeartPostId === postItem.id && (
+                    <View style={styles.doubleTapHeartBadge}>
+                      <Ionicons name="heart" size={56} color="#EAB308" />
+                    </View>
+                  )}
                 </TouchableOpacity>
               )}
             </View>
           ) : null}
 
-          <View style={styles.postDetailActionsRow}>
+          <View style={[styles.postDetailActionsRow, rowDir]}>
             <TouchableOpacity
-              style={styles.postActionBtn}
+              style={[styles.postActionBtn, rowDir]}
               onPress={() => toggleProfilePostLike(postItem.id)}
               activeOpacity={0.7}
             >
@@ -3545,18 +3916,18 @@ export default function MessagesScreen() {
                   },
                 ]}
               >
-                {postItem.likesList?.length || 0} Likes
+                {`${likesCount} ${tr('messages_likes_word', 'Likes')}`}
               </Text>
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={styles.postActionBtn}
+              style={[styles.postActionBtn, rowDir]}
               onPress={() => onOpenComments(postItem)}
               activeOpacity={0.7}
             >
               <Ionicons name="chatbubble-outline" size={18} color={theme.textMuted} />
               <Text style={styles.postActionText}>
-                {postItem.comments?.length || 0} Comments
+                {`${commentsCount} ${tr('messages_comments_word', 'Comments')}`}
               </Text>
             </TouchableOpacity>
           </View>
@@ -3584,14 +3955,16 @@ export default function MessagesScreen() {
         >
           {visibleComments.length === 0 ? (
             <Text
-              style={{
-                color: theme.textMuted,
-                textAlign: 'center',
-                marginVertical: 30,
-                fontSize: 13,
-              }}
+              style={[
+                {
+                  color: theme.textMuted,
+                  marginVertical: 30,
+                  fontSize: 13,
+                },
+                alignStyle,
+              ]}
             >
-              No comments yet. Be the first to comment!
+              {tr('messages_no_comments', 'No comments yet. Be the first to comment!')}
             </Text>
           ) : (
             visibleComments.map(c => {
@@ -3600,7 +3973,7 @@ export default function MessagesScreen() {
                 u => u.uid === c.userId || u.name === c.user
               );
               return (
-                <View key={c.id} style={styles.commentRow}>
+                <View key={c.id} style={[styles.commentRow, rowDir]}>
                   <TouchableOpacity
                     onPress={() => onSelectCommentAuthor(c.userId, c.user)}
                     activeOpacity={0.85}
@@ -3619,19 +3992,21 @@ export default function MessagesScreen() {
                   </TouchableOpacity>
                   <View style={styles.commentBubble}>
                     <View
-                      style={{
-                        flexDirection: 'row',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        marginBottom: 2,
-                      }}
+                      style={[
+                        rowDir,
+                        {
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          marginBottom: 2,
+                        },
+                      ]}
                     >
                       <TouchableOpacity
                         onPress={() => onSelectCommentAuthor(c.userId, c.user)}
                         activeOpacity={0.85}
                       >
                         <View
-                          style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
+                          style={[rowDir, { alignItems: 'center', gap: 4 }]}
                         >
                           <Text style={styles.commentUser}>{c.user}</Text>
                           {commentUserObj?.isVip && (
@@ -3641,7 +4016,7 @@ export default function MessagesScreen() {
                       </TouchableOpacity>
                       <Text style={styles.commentTimeText}>{commentTimeAgo}</Text>
                     </View>
-                    <Text style={styles.commentText}>{c.text}</Text>
+                    <Text style={[styles.commentText, alignStyle]}>{c.text}</Text>
                   </View>
                 </View>
               );
@@ -3649,10 +4024,10 @@ export default function MessagesScreen() {
           )}
         </ScrollView>
 
-        <View style={styles.commentInputRow}>
+        <View style={[styles.commentInputRow, rowDir]}>
           <TextInput
-            style={styles.commentInput}
-            placeholder="Write a comment..."
+            style={[styles.commentInput, alignStyle]}
+            placeholder={tr('messages_write_comment_placeholder', 'Write a comment...')}
             placeholderTextColor={theme.textSubtle}
             value={modalCommentInput}
             onChangeText={setModalCommentInput}
@@ -3713,7 +4088,7 @@ export default function MessagesScreen() {
         <View style={styles.profileCenterHeader}>
           <TouchableOpacity
             style={styles.profileAvatarLg}
-            activeOpacity={0.7}
+            activeOpacity={0.75}
             onPress={() => {
               if (profileTarget.avatar && !options.isAnyBlock) {
                 handleOpenMediaLightbox({
@@ -3733,7 +4108,7 @@ export default function MessagesScreen() {
             )}
           </TouchableOpacity>
 
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 }}>
+          <View style={[rowDir, { alignItems: 'center', gap: 6, marginTop: 12 }]}>
             <Text style={styles.profileModalName}>{pName}</Text>
             {profileTarget.isVip && (
               <Ionicons name="checkmark-circle" size={18} color="#EAB308" />
@@ -3745,16 +4120,16 @@ export default function MessagesScreen() {
 
           {!options.isAnyBlock && (
             <>
-              <View style={styles.profileSportsRow}>
+              <View style={[styles.sportsTagsRow, rowDir]}>
                 {sportsArr.map((sp, idx) => (
-                  <View key={idx} style={styles.profileSportPill}>
-                    <Text style={styles.profileSportPillText}> {sp}</Text>
+                  <View key={idx} style={styles.sportTagChip}>
+                    <Text style={styles.sportTagText}>{sp}</Text>
                   </View>
                 ))}
               </View>
-              <Text style={styles.profileMetaLine}>
-                📍 {normalizeCountry(profileTarget.country)}, {normalizeCity(profileTarget.city)} | Age:{' '}
-                {profileTarget.age || 20}
+
+              <Text style={[styles.profileMetaLine, { writingDirection: 'ltr', textAlign: 'center' }]}>
+                {`📍 ${normalizeCountry(profileTarget.country)}, ${normalizeCity(profileTarget.city)} | ${tr('messages_age_label', 'Age')}: ${profileTarget.age || 20}`}
               </Text>
             </>
           )}
@@ -3771,8 +4146,12 @@ export default function MessagesScreen() {
               }}
             >
               <Text style={styles.profileStatNum}>{options.followersCount}</Text>
-              <Text style={styles.profileStatLabel}>Followers</Text>
+              <Text style={styles.profileStatLabel}>
+                {tr('messages_followers_label', 'Followers')}
+              </Text>
             </TouchableOpacity>
+
+            <View style={{ width: 1, backgroundColor: theme.border }} />
 
             <TouchableOpacity
               style={styles.profileStatItem}
@@ -3783,12 +4162,18 @@ export default function MessagesScreen() {
               }}
             >
               <Text style={styles.profileStatNum}>{options.followingCount}</Text>
-              <Text style={styles.profileStatLabel}>Following</Text>
+              <Text style={styles.profileStatLabel}>
+                {tr('messages_following_label', 'Following')}
+              </Text>
             </TouchableOpacity>
+
+            <View style={{ width: 1, backgroundColor: theme.border }} />
 
             <View style={styles.profileStatItem}>
               <Text style={styles.profileStatNum}>{options.postsList.length}</Text>
-              <Text style={styles.profileStatLabel}>Posts</Text>
+              <Text style={styles.profileStatLabel}>
+                {tr('messages_posts_label', 'Posts')}
+              </Text>
             </View>
           </View>
         )}
@@ -3796,11 +4181,12 @@ export default function MessagesScreen() {
         {!isMe && currentUserId && (
           <View style={{ marginBottom: 16, gap: 10 }}>
             {!options.isAnyBlock && (
-              <View style={{ gap: 8 }}>
+              <View style={[rowDir, { gap: 10 }]}>
                 {options.showFollowButton !== false && (
                   <TouchableOpacity
                     style={[
                       styles.profileFollowBtn,
+                      { flex: 1 },
                       isFollowing && styles.profileFollowingBtnAlt,
                       hasRequested && {
                         backgroundColor: theme.surfaceAlt,
@@ -3819,10 +4205,10 @@ export default function MessagesScreen() {
                       ]}
                     >
                       {isFollowing
-                        ? 'Following ✓'
+                        ? tr('messages_following_btn', 'Following ✓')
                         : hasRequested
-                        ? 'Requested ⏳'
-                        : 'Follow Player 🤝'}
+                        ? tr('messages_requested_btn', 'Requested ⏳')
+                        : tr('messages_follow_player_btn', 'Follow')}
                     </Text>
                   </TouchableOpacity>
                 )}
@@ -3831,11 +4217,19 @@ export default function MessagesScreen() {
                   <TouchableOpacity
                     style={[
                       styles.profilePrimaryBtn,
-                      options.isSecondaryOutline && {
-                        backgroundColor: theme.surfaceAlt,
-                        borderWidth: 1,
-                        borderColor: '#EAB308',
-                      },
+                      rowDir,
+                      { flex: 1 },
+                      options.isSecondaryOutline
+                        ? {
+                            backgroundColor: theme.surfaceAlt,
+                            borderWidth: 1,
+                            borderColor: '#EAB308',
+                          }
+                        : {
+                            backgroundColor: theme.surface,
+                            borderWidth: 1,
+                            borderColor: theme.border,
+                          },
                     ]}
                     onPress={options.onSecondaryActionPress}
                     activeOpacity={0.85}
@@ -3844,13 +4238,13 @@ export default function MessagesScreen() {
                       <Ionicons
                         name={options.secondaryActionIcon}
                         size={16}
-                        color={options.isSecondaryOutline ? '#EAB308' : '#09090B'}
+                        color={options.isSecondaryOutline ? '#EAB308' : theme.text}
                       />
                     )}
                     <Text
                       style={[
                         styles.profilePrimaryBtnText,
-                        options.isSecondaryOutline && { color: '#EAB308' },
+                        { color: options.isSecondaryOutline ? '#EAB308' : theme.text },
                       ]}
                     >
                       {options.secondaryActionLabel}
@@ -3864,6 +4258,8 @@ export default function MessagesScreen() {
               <TouchableOpacity
                 style={[
                   styles.profileBlockBtn,
+                  rowDir,
+                  { alignSelf: isRTL ? 'flex-end' : 'flex-start' },
                   options.isBlockedByMe && {
                     backgroundColor: theme.surfaceAlt,
                     borderColor: theme.borderSubtle,
@@ -3883,7 +4279,9 @@ export default function MessagesScreen() {
                     options.isBlockedByMe && { color: theme.text },
                   ]}
                 >
-                  {options.isBlockedByMe ? 'Unblock' : 'Block'}
+                  {options.isBlockedByMe
+                    ? tr('messages_unblock_action', 'Unblock')
+                    : tr('messages_block_action', 'Block')}
                 </Text>
               </TouchableOpacity>
             )}
@@ -3894,36 +4292,44 @@ export default function MessagesScreen() {
           <View style={styles.privateAccountBox}>
             <Ionicons name="ban" size={40} color="#EF4444" style={{ marginBottom: 8 }} />
             <Text style={styles.privateAccountTitle}>
-              {options.isBlockedByMe ? 'You Blocked This User' : 'Content Unavailable'}
+              {options.isBlockedByMe
+                ? tr('messages_user_blocked_title', 'You Blocked This User')
+                : tr('messages_content_unavailable_title', 'Content Unavailable')}
             </Text>
             <Text style={styles.privateAccountText}>
               {options.isBlockedByMe
-                ? 'Unblock this user to view their profile or posts.'
-                : 'You cannot view this profile.'}
+                ? tr('messages_blocked_user_hint', 'Unblock this user to view their profile or posts.')
+                : tr('messages_cannot_view_profile_hint', 'You cannot view this profile.')}
             </Text>
           </View>
         ) : !canSeePosts ? (
           <View style={styles.privateAccountBox}>
             <Ionicons name="lock-closed" size={40} color="#EAB308" style={{ marginBottom: 8 }} />
-            <Text style={styles.privateAccountTitle}>This Account is Private 🔒</Text>
+            <Text style={styles.privateAccountTitle}>
+              {tr('messages_private_account_title', 'This Account is Private 🔒')}
+            </Text>
             <Text style={styles.privateAccountText}>
-              Follow this account to see their photos and videos.
+              {tr('messages_private_account_hint', 'Follow this account to see their photos and videos.')}
             </Text>
           </View>
         ) : (
           <>
-            <View style={styles.postsSectionHeader}>
+            <View style={[styles.postsSectionHeader, rowDir]}>
               <Ionicons name="grid-outline" size={18} color="#EAB308" />
-              <Text style={styles.profileSectionTitle}>Player Posts</Text>
+              <Text style={styles.profileSectionTitle}>
+                {tr('messages_player_posts', 'Player Posts')}
+              </Text>
             </View>
 
             {options.postsList.length === 0 ? (
               <View style={styles.emptyPostsBox}>
                 <Ionicons name="images-outline" size={32} color={theme.textSubtle} />
-                <Text style={styles.emptyPostsText}>No posts shared yet by this user.</Text>
+                <Text style={styles.emptyPostsText}>
+                  {tr('messages_no_posts_shared', 'No posts shared yet by this user.')}
+                </Text>
               </View>
             ) : (
-              <View style={styles.postsGrid}>
+              <View style={[styles.postsGrid, rowDir]}>
                 {options.postsList.map(p => {
                   const resolved = resolvePostMedia(p);
                   if (!resolved.uri) return null;
@@ -3933,7 +4339,7 @@ export default function MessagesScreen() {
                     <TouchableOpacity
                       key={p.id}
                       style={styles.postThumbnailBox}
-                      activeOpacity={0.7}
+                      activeOpacity={0.75}
                       onPress={() =>
                         options.onOpenPost({
                           ...p,
@@ -4004,14 +4410,16 @@ export default function MessagesScreen() {
     if (inRoomCommentsPost) {
       return (
         <View style={{ flex: 1 }}>
-          <View style={styles.modalHeader}>
-            <Text style={styles.modalTitle}>Comments 💬</Text>
+          <View style={[styles.modalHeader, rowDir]}>
+            <Text style={[styles.modalTitle, alignStyle]}>
+              {tr('messages_comments_modal_title', 'Comments 💬')}
+            </Text>
             <TouchableOpacity
-              style={styles.closeFullScreenBtn}
+              style={styles.closeProfileCircleBtn}
               onPress={() => setInRoomCommentsPost(null)}
               activeOpacity={0.8}
             >
-              <Ionicons name="close" size={22} color={theme.text} />
+              <Ionicons name="close" size={20} color="#FAFAFA" />
             </TouchableOpacity>
           </View>
 
@@ -4030,14 +4438,16 @@ export default function MessagesScreen() {
 
       return (
         <View style={{ flex: 1 }}>
-          <View style={styles.modalHeader}>
-            <Text style={styles.modalTitle}>Post Details 📷</Text>
+          <View style={[styles.modalHeader, rowDir]}>
+            <Text style={[styles.modalTitle, alignStyle]}>
+              {tr('messages_post_details_title', 'Post Details 📷')}
+            </Text>
             <TouchableOpacity
-              style={styles.closeFullScreenBtn}
+              style={styles.closeProfileCircleBtn}
               onPress={() => setInRoomPostDetail(null)}
               activeOpacity={0.8}
             >
-              <Ionicons name="close" size={22} color={theme.text} />
+              <Ionicons name="close" size={20} color="#FAFAFA" />
             </TouchableOpacity>
           </View>
 
@@ -4061,33 +4471,37 @@ export default function MessagesScreen() {
       const listUsers = inRoomFollowersListMode === 'followers' ? roomFollowers : roomFollowing;
       return (
         <View style={{ flex: 1 }}>
-          <View style={styles.modalHeader}>
-            <Text style={styles.modalTitle}>
-              {inRoomFollowersListMode === 'followers' ? 'Followers 👥' : 'Following 🤝'}
+          <View style={[styles.modalHeader, rowDir]}>
+            <Text style={[styles.modalTitle, alignStyle]}>
+              {inRoomFollowersListMode === 'followers'
+                ? tr('messages_followers_modal_title', 'Followers 👥')
+                : tr('messages_following_modal_title', 'Following 🤝')}
             </Text>
             <TouchableOpacity
-              style={styles.closeFullScreenBtn}
+              style={styles.closeProfileCircleBtn}
               onPress={() => setInRoomFollowersListMode(null)}
               activeOpacity={0.8}
             >
-              <Ionicons name="close" size={22} color={theme.text} />
+              <Ionicons name="close" size={20} color="#FAFAFA" />
             </TouchableOpacity>
           </View>
 
           <ScrollView
-            style={{ maxHeight: 420 }}
+            style={{ flex: 1 }}
             showsVerticalScrollIndicator={false}
             contentContainerStyle={{ paddingBottom: 24 }}
           >
             {listUsers.length === 0 ? (
-              <Text style={styles.mutedNote}>No users in this list yet.</Text>
+              <Text style={[styles.mutedNote, alignStyle]}>
+                {tr('messages_empty_list', 'No users in this list yet.')}
+              </Text>
             ) : (
               listUsers.map(item => {
                 const itemName = getDisplayName(item);
                 return (
                   <TouchableOpacity
                     key={item.uid}
-                    style={styles.listItem}
+                    style={[styles.listItem, rowDir]}
                     onPress={() => {
                       setInRoomFollowersListMode(null);
                       handleOpenUserProfile(item.uid, itemName);
@@ -4104,18 +4518,23 @@ export default function MessagesScreen() {
                       )}
                     </View>
                     <View style={{ flex: 1 }}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                        <Text style={styles.cardTitle}>{itemName}</Text>
+                      <View style={[rowDir, { alignItems: 'center', gap: 4 }]}>
+                        <Text style={[styles.cardTitle, alignStyle]}>{itemName}</Text>
                         {item.isVip && (
                           <Ionicons name="checkmark-circle" size={14} color="#EAB308" />
                         )}
                       </View>
-                      <Text style={styles.cardSubtitle}>
-                        📍{normalizeCountry(item.country)}, {normalizeCity(item.city)}
-                        {item.age ? ` | Age: ${item.age}` : ''}
+                      <Text style={[styles.cardSubtitle, ltrMetaStyle]} numberOfLines={1}>
+                        {`📍 ${normalizeCountry(item.country)}, ${normalizeCity(item.city)}${
+                          item.age ? ` | ${tr('messages_age_label', 'Age')}: ${item.age}` : ''
+                        }`}
                       </Text>
                     </View>
-                    <Ionicons name="chevron-forward" size={18} color={theme.textSubtle} />
+                    <Ionicons
+                      name={isRTL ? 'chevron-back' : 'chevron-forward'}
+                      size={18}
+                      color={theme.textSubtle}
+                    />
                   </TouchableOpacity>
                 );
               })
@@ -4130,22 +4549,10 @@ export default function MessagesScreen() {
 
     return (
       <View style={{ flex: 1 }}>
-        <View style={styles.modalHeader}>
-          <View>
-            <Text style={styles.eyebrow}>Player Profile</Text>
-            <Text style={styles.headerTitle}>
-              World <Text style={styles.accent}>Sports</Text>
-            </Text>
-          </View>
-
-          <TouchableOpacity
-            style={styles.closeFullScreenBtn}
-            onPress={() => setInRoomProfileUser(null)}
-            activeOpacity={0.8}
-          >
-            <Ionicons name="close" size={22} color={theme.text} />
-          </TouchableOpacity>
-        </View>
+        {renderBrandTopHeader(
+          tr('messages_player_profile_eyebrow', 'Player Profile'),
+          () => setInRoomProfileUser(null)
+        )}
 
         {renderDiscoverStyleProfileBody(profileTarget, {
           followersCount: roomFollowers.length,
@@ -4170,7 +4577,9 @@ export default function MessagesScreen() {
               }
             }
           },
-          secondaryActionLabel: isDirectChatWithThisUser ? backToChatLabel : 'Send Message',
+          secondaryActionLabel: isDirectChatWithThisUser
+            ? backToChatLabel
+            : tr('messages_send_message_btn', 'Send Message'),
           secondaryActionIcon: 'chatbubble-ellipses-outline',
           isSecondaryOutline: isDirectChatWithThisUser,
           showFollowButton: true,
@@ -4196,12 +4605,12 @@ export default function MessagesScreen() {
             },
           ]}
         >
-          <View style={styles.lightboxTopBar}>
+          <View style={[styles.lightboxTopBar, rowDir]}>
             <TouchableOpacity
-              style={styles.closeFullScreenBtn}
+              style={styles.closeProfileCircleBtn}
               onPress={handleCloseInRoomLightbox}
             >
-              <Ionicons name="close" size={24} color="#FAFAFA" />
+              <Ionicons name="close" size={20} color="#FAFAFA" />
             </TouchableOpacity>
           </View>
 
@@ -4223,12 +4632,12 @@ export default function MessagesScreen() {
 
           <View style={styles.lightboxBottomCaptionCard}>
             {!!inRoomLightboxMedia.senderName && (
-              <Text style={styles.lightboxSender}>{inRoomLightboxMedia.senderName}</Text>
+              <Text style={[styles.lightboxSender, alignStyle]}>{inRoomLightboxMedia.senderName}</Text>
             )}
-            <Text style={styles.lightboxBottomCaptionText}>
+            <Text style={[styles.lightboxBottomCaptionText, alignStyle]}>
               {inRoomLightboxMedia.caption?.trim()
                 ? inRoomLightboxMedia.caption
-                : 'No additional text attached'}
+                : tr('messages_no_extra_text', 'No additional text attached')}
             </Text>
           </View>
         </View>
@@ -4268,12 +4677,14 @@ export default function MessagesScreen() {
               >
                 {!isSender && (
                   <>
-                    <Text style={styles.actionSheetLabel}>React with Emoji</Text>
+                    <Text style={[styles.actionSheetLabel, alignStyle]}>
+                      {tr('messages_react_emoji', 'React with Emoji')}
+                    </Text>
                     <ScrollView
                       horizontal
                       showsHorizontalScrollIndicator={false}
                       style={styles.emojiPickerScroll}
-                      contentContainerStyle={styles.emojiPickerRow}
+                      contentContainerStyle={[styles.emojiPickerRow, rowDir]}
                     >
                       {QUICK_EMOJIS.map(emoji => {
                         const list =
@@ -4309,7 +4720,7 @@ export default function MessagesScreen() {
                     </ScrollView>
 
                     <TouchableOpacity
-                      style={styles.actionRowBtn}
+                      style={[styles.actionRowBtn, rowDir]}
                       onPress={() => {
                         const target = messageActionSheet;
                         setMessageActionSheet(null);
@@ -4326,14 +4737,16 @@ export default function MessagesScreen() {
                       }}
                     >
                       <Ionicons name="arrow-undo-outline" size={18} color="#EAB308" />
-                      <Text style={styles.actionRowBtnText}>Reply to Message</Text>
+                      <Text style={[styles.actionRowBtnText, alignStyle]}>
+                        {tr('messages_reply_to_msg', 'Reply to Message')}
+                      </Text>
                     </TouchableOpacity>
                   </>
                 )}
 
                 {canPinMessage && (
                   <TouchableOpacity
-                    style={styles.actionRowBtn}
+                    style={[styles.actionRowBtn, rowDir]}
                     onPress={async () => {
                       const target = messageActionSheet;
                       setMessageActionSheet(null);
@@ -4346,13 +4759,15 @@ export default function MessagesScreen() {
                     }}
                   >
                     <Ionicons name="pin-outline" size={18} color="#EAB308" />
-                    <Text style={styles.actionRowBtnText}>Pin Message</Text>
+                    <Text style={[styles.actionRowBtnText, alignStyle]}>
+                      {tr('messages_pin_msg', 'Pin Message')}
+                    </Text>
                   </TouchableOpacity>
                 )}
 
                 {messageActionSheet.message.senderId && !isSender && (
                   <TouchableOpacity
-                    style={styles.actionRowBtn}
+                    style={[styles.actionRowBtn, rowDir]}
                     onPress={() => {
                       const target = messageActionSheet;
                       setMessageActionSheet(null);
@@ -4363,13 +4778,15 @@ export default function MessagesScreen() {
                     }}
                   >
                     <Ionicons name="person-outline" size={18} color="#38BDF8" />
-                    <Text style={styles.actionRowBtnText}>View Sender Profile</Text>
+                    <Text style={[styles.actionRowBtnText, alignStyle]}>
+                      {tr('messages_view_sender_profile', 'View Sender Profile')}
+                    </Text>
                   </TouchableOpacity>
                 )}
 
                 {isSender && (
                   <TouchableOpacity
-                    style={styles.actionRowBtn}
+                    style={[styles.actionRowBtn, rowDir]}
                     onPress={() => {
                       const target = messageActionSheet;
                       setMessageActionSheet(null);
@@ -4382,13 +4799,15 @@ export default function MessagesScreen() {
                     }}
                   >
                     <Ionicons name="create-outline" size={18} color="#EAB308" />
-                    <Text style={styles.actionRowBtnText}>Edit Message</Text>
+                    <Text style={[styles.actionRowBtnText, alignStyle]}>
+                      {tr('messages_edit_msg', 'Edit Message')}
+                    </Text>
                   </TouchableOpacity>
                 )}
 
                 {canDeleteMessage && (
                   <TouchableOpacity
-                    style={styles.actionRowBtn}
+                    style={[styles.actionRowBtn, rowDir]}
                     onPress={() => {
                       const target = messageActionSheet;
                       setMessageActionSheet(null);
@@ -4402,8 +4821,8 @@ export default function MessagesScreen() {
                     }}
                   >
                     <Ionicons name="trash-outline" size={18} color="#EF4444" />
-                    <Text style={[styles.actionRowBtnText, { color: '#EF4444' }]}>
-                      Delete Message
+                    <Text style={[styles.actionRowBtnText, alignStyle, { color: '#EF4444' }]}>
+                      {tr('messages_delete_msg_title', 'Delete Message')}
                     </Text>
                   </TouchableOpacity>
                 )}
@@ -4416,7 +4835,7 @@ export default function MessagesScreen() {
                   messageActionSheet.message.senderId !== messageActionSheet.group.creatorId && (
                     <>
                       <TouchableOpacity
-                        style={styles.actionRowBtn}
+                        style={[styles.actionRowBtn, rowDir]}
                         onPress={() => {
                           const target = messageActionSheet;
                           setMessageActionSheet(null);
@@ -4426,13 +4845,13 @@ export default function MessagesScreen() {
                         }}
                       >
                         <Ionicons name="walk-outline" size={18} color="#F97316" />
-                        <Text style={[styles.actionRowBtnText, { color: '#F97316' }]}>
-                          Kick User From Group
+                        <Text style={[styles.actionRowBtnText, alignStyle, { color: '#F97316' }]}>
+                          {tr('messages_kick_from_group_btn', 'Kick User From Group')}
                         </Text>
                       </TouchableOpacity>
 
                       <TouchableOpacity
-                        style={styles.actionRowBtn}
+                        style={[styles.actionRowBtn, rowDir]}
                         onPress={() => {
                           const target = messageActionSheet;
                           setMessageActionSheet(null);
@@ -4442,8 +4861,8 @@ export default function MessagesScreen() {
                         }}
                       >
                         <Ionicons name="ban-outline" size={18} color="#EF4444" />
-                        <Text style={[styles.actionRowBtnText, { color: '#EF4444' }]}>
-                          Ban User From Group
+                        <Text style={[styles.actionRowBtnText, alignStyle, { color: '#EF4444' }]}>
+                          {tr('messages_ban_from_group_btn', 'Ban User From Group')}
                         </Text>
                       </TouchableOpacity>
                     </>
@@ -4451,7 +4870,7 @@ export default function MessagesScreen() {
 
                 {!isSender && (
                   <TouchableOpacity
-                    style={styles.actionRowBtn}
+                    style={[styles.actionRowBtn, rowDir]}
                     onPress={() => {
                       const target = messageActionSheet;
                       setMessageActionSheet(null);
@@ -4459,8 +4878,8 @@ export default function MessagesScreen() {
                     }}
                   >
                     <Ionicons name="flag-outline" size={18} color="#F97316" />
-                    <Text style={[styles.actionRowBtnText, { color: '#F97316' }]}>
-                      Report Message
+                    <Text style={[styles.actionRowBtnText, alignStyle, { color: '#F97316' }]}>
+                      {tr('messages_report_msg_btn', 'Report Message')}
                     </Text>
                   </TouchableOpacity>
                 )}
@@ -4488,17 +4907,19 @@ export default function MessagesScreen() {
           ]}
         >
           <View style={styles.actionSheetBox}>
-            <Text style={styles.modalTitle}>Edit Message</Text>
+            <Text style={[styles.modalTitle, alignStyle]}>
+              {tr('messages_edit_msg', 'Edit Message')}
+            </Text>
             <TextInput
-              style={[styles.input, { marginTop: 12 }]}
+              style={[styles.input, alignStyle, { marginTop: 12 }]}
               value={editMessageDraft}
               onChangeText={setEditMessageDraft}
-              placeholder="Update your message..."
+              placeholder={tr('messages_update_msg_placeholder', 'Update your message...')}
               placeholderTextColor={theme.textSubtle}
               multiline
               autoFocus
             />
-            <View style={{ flexDirection: 'row', gap: 10 }}>
+            <View style={[rowDir, { gap: 10 }]}>
               <TouchableOpacity
                 style={[styles.wallpaperClearBtn, { flex: 1, alignItems: 'center' }]}
                 onPress={() => {
@@ -4506,13 +4927,13 @@ export default function MessagesScreen() {
                   setEditMessageDraft('');
                 }}
               >
-                <Text style={styles.wallpaperClearBtnText}>Cancel</Text>
+                <Text style={styles.wallpaperClearBtnText}>{tr('common_cancel', 'Cancel')}</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.primarySubmitBtn, { flex: 1 }]}
                 onPress={handleSaveEditedMessage}
               >
-                <Text style={styles.primarySubmitBtnText}>Save</Text>
+                <Text style={styles.primarySubmitBtnText}>{tr('common_save', 'Save')}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -4523,18 +4944,18 @@ export default function MessagesScreen() {
 
   return (
     <View style={styles.container}>
-      <View style={styles.header}>
+      <View style={[styles.headerRow, rowDir]}>
         <View>
-          <Text style={styles.eyebrow}>Messages</Text>
-          <Text style={styles.headerTitle}>
-            World <Text style={styles.accent}>Sports</Text>
+          <Text style={[styles.headerTitleSmall, alignStyle]}>
+            {tr('messages_header_eyebrow', 'Messages')}
           </Text>
+          <Text style={[styles.headerTitle, alignStyle]}>World Sports</Text>
         </View>
       </View>
 
-      <View style={styles.subTabsRow}>
+      <View style={[styles.subTabsRow, rowDir]}>
         <TouchableOpacity
-          style={[styles.subTabBtn, activeTab === 'personal' && styles.subTabBtnActive]}
+          style={[styles.subTabBtn, rowDir, activeTab === 'personal' && styles.subTabBtnActive]}
           onPress={() => setActiveTab('personal')}
           activeOpacity={0.85}
         >
@@ -4544,12 +4965,12 @@ export default function MessagesScreen() {
             color={activeTab === 'personal' ? '#09090B' : theme.textMuted}
           />
           <Text style={[styles.subTabText, activeTab === 'personal' && styles.subTabTextActive]}>
-            Personal
+            {tr('messages_tab_personal', 'Personal')}
           </Text>
         </TouchableOpacity>
 
         <TouchableOpacity
-          style={[styles.subTabBtn, activeTab === 'groups' && styles.subTabBtnActive]}
+          style={[styles.subTabBtn, rowDir, activeTab === 'groups' && styles.subTabBtnActive]}
           onPress={() => setActiveTab('groups')}
           activeOpacity={0.85}
         >
@@ -4559,12 +4980,12 @@ export default function MessagesScreen() {
             color={activeTab === 'groups' ? '#09090B' : theme.textMuted}
           />
           <Text style={[styles.subTabText, activeTab === 'groups' && styles.subTabTextActive]}>
-            Groups
+            {tr('messages_tab_groups', 'Groups')}
           </Text>
         </TouchableOpacity>
 
         <TouchableOpacity
-          style={[styles.subTabBtn, activeTab === 'leaderboard' && styles.subTabBtnActive]}
+          style={[styles.subTabBtn, rowDir, activeTab === 'leaderboard' && styles.subTabBtnActive]}
           onPress={() => setActiveTab('leaderboard')}
           activeOpacity={0.85}
         >
@@ -4574,19 +4995,19 @@ export default function MessagesScreen() {
             color={activeTab === 'leaderboard' ? '#09090B' : theme.textMuted}
           />
           <Text style={[styles.subTabText, activeTab === 'leaderboard' && styles.subTabTextActive]}>
-            Boards
+            {tr('messages_tab_boards', 'Boards')}
           </Text>
         </TouchableOpacity>
       </View>
 
       {activeTab === 'personal' ? (
         <View style={styles.tabBody}>
-          <View style={styles.searchActionRow}>
-            <View style={styles.searchBox}>
+          <View style={[styles.searchActionRow, rowDir]}>
+            <View style={[styles.searchBox, rowDir]}>
               <Ionicons name="search" size={16} color={theme.textSubtle} />
               <TextInput
-                style={styles.searchInput}
-                placeholder="Search"
+                style={[styles.searchInput, alignStyle]}
+                placeholder={tr('messages_search_placeholder', 'Search')}
                 placeholderTextColor={theme.textSubtle}
                 value={personalSearch}
                 onChangeText={setPersonalSearch}
@@ -4614,9 +5035,14 @@ export default function MessagesScreen() {
             {filteredPersonalChats.length === 0 ? (
               <View style={styles.emptyCard}>
                 <Ionicons name="chatbubbles-outline" size={38} color={theme.textSubtle} />
-                <Text style={styles.emptyTitle}>No personal chats yet</Text>
-                <Text style={styles.emptySub}>
-                  Tap the compose icon to search a player and start a direct chat.
+                <Text style={[styles.emptyTitle, alignStyle]}>
+                  {tr('messages_no_personal_chats', 'No personal chats yet')}
+                </Text>
+                <Text style={[styles.emptySub, alignStyle]}>
+                  {tr(
+                    'messages_no_personal_chats_sub',
+                    'Tap the compose icon to search a player and start a direct chat.'
+                  )}
                 </Text>
                 <TouchableOpacity
                   style={styles.emptyPrimaryBtn}
@@ -4625,7 +5051,9 @@ export default function MessagesScreen() {
                     setNewChatModalVisible(true);
                   }}
                 >
-                  <Text style={styles.emptyPrimaryBtnText}>New Chat</Text>
+                  <Text style={styles.emptyPrimaryBtnText}>
+                    {tr('messages_new_chat_btn', 'New Chat')}
+                  </Text>
                 </TouchableOpacity>
               </View>
             ) : (
@@ -4634,7 +5062,7 @@ export default function MessagesScreen() {
                 return (
                   <TouchableOpacity
                     key={conv.chatId}
-                    style={styles.listCard}
+                    style={[styles.listCard, rowDir]}
                     onPress={() => handleOpenPersonalChat(conv.otherUser)}
                     activeOpacity={0.85}
                   >
@@ -4651,19 +5079,19 @@ export default function MessagesScreen() {
                     </TouchableOpacity>
 
                     <View style={{ flex: 1 }}>
-                      <View style={styles.cardTopLine}>
+                      <View style={[styles.cardTopLine, rowDir]}>
                         <TouchableOpacity
                           onPress={() => handleOpenUserProfile(conv.otherUser.uid, name)}
-                          style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
+                          style={[rowDir, { alignItems: 'center', gap: 4 }]}
                         >
-                          <Text style={styles.cardTitle}>{name}</Text>
+                          <Text style={[styles.cardTitle, alignStyle]}>{name}</Text>
                           {conv.otherUser.isVip && (
                             <Ionicons name="checkmark-circle" size={14} color="#EAB308" />
                           )}
                         </TouchableOpacity>
                         <Text style={styles.timeLabel}>{formatTimeShort(conv.lastUpdated)}</Text>
                       </View>
-                      <Text style={styles.cardSubtitle} numberOfLines={1}>
+                      <Text style={[styles.cardSubtitle, alignStyle]} numberOfLines={1}>
                         {conv.lastMessageText}
                       </Text>
                     </View>
@@ -4675,12 +5103,12 @@ export default function MessagesScreen() {
         </View>
       ) : activeTab === 'groups' ? (
         <View style={styles.tabBody}>
-          <View style={styles.searchActionRow}>
-            <View style={styles.searchBox}>
+          <View style={[styles.searchActionRow, rowDir]}>
+            <View style={[styles.searchBox, rowDir]}>
               <Ionicons name="search" size={16} color={theme.textSubtle} />
               <TextInput
-                style={styles.searchInput}
-                placeholder="Search groups..."
+                style={[styles.searchInput, alignStyle]}
+                placeholder={tr('messages_search_groups_placeholder', 'Search groups...')}
                 placeholderTextColor={theme.textSubtle}
                 value={groupSearch}
                 onChangeText={setGroupSearch}
@@ -4719,17 +5147,23 @@ export default function MessagesScreen() {
 
           {groupFilterPanelOpen && (
             <View style={styles.filterDrawerCard}>
-              <View style={styles.filterDrawerHeader}>
-                <Text style={styles.filterDrawerTitle}>
-                  Filter by Sport ({isSportFilterActive ? groupSearchSports.join(', ') : 'All Sports'})
+              <View style={[styles.filterDrawerHeader, rowDir]}>
+                <Text style={[styles.filterDrawerTitle, alignStyle]}>
+                  {tr('messages_filter_by_sport', 'Filter by Sport ({sports})', {
+                    sports: isSportFilterActive
+                      ? groupSearchSports.join(', ')
+                      : tr('messages_all_sports', 'All Sports'),
+                  })}
                 </Text>
                 {isSportFilterActive && (
                   <TouchableOpacity onPress={() => setGroupSearchSports(['All Sports'])}>
-                    <Text style={styles.filterResetText}>Reset</Text>
+                    <Text style={styles.filterResetText}>
+                      {tr('messages_reset_filter', 'Reset')}
+                    </Text>
                   </TouchableOpacity>
                 )}
               </View>
-              <View style={styles.multiSportWrap}>
+              <View style={[styles.multiSportWrap, rowDir]}>
                 {['All Sports', ...SPORT_OPTIONS].map(sp => {
                   const active = groupSearchSports.includes(sp);
                   return (
@@ -4739,7 +5173,7 @@ export default function MessagesScreen() {
                       onPress={() => toggleSportInMultiSelect(groupSearchSports, sp, setGroupSearchSports)}
                     >
                       <Text style={[styles.sportFilterChipText, active && styles.sportFilterChipTextActive]}>
-                        {sp}
+                        {sp === 'All Sports' ? tr('messages_all_sports', 'All Sports') : sp}
                       </Text>
                     </TouchableOpacity>
                   );
@@ -4754,15 +5188,22 @@ export default function MessagesScreen() {
             {filteredCityGroups.length === 0 ? (
               <View style={styles.emptyCard}>
                 <Ionicons name="people-outline" size={38} color={theme.textSubtle} />
-                <Text style={styles.emptyTitle}>No groups available yet</Text>
-                <Text style={styles.emptySub}>
-                  Create a public or private group chat for your sport.
+                <Text style={[styles.emptyTitle, alignStyle]}>
+                  {tr('messages_no_groups', 'No groups available yet')}
+                </Text>
+                <Text style={[styles.emptySub, alignStyle]}>
+                  {tr(
+                    'messages_no_groups_sub',
+                    'Create a public or private group chat for your sport.'
+                  )}
                 </Text>
                 <TouchableOpacity
                   style={styles.emptyPrimaryBtn}
                   onPress={() => setCreateGroupModalVisible(true)}
                 >
-                  <Text style={styles.emptyPrimaryBtnText}>Create Group</Text>
+                  <Text style={styles.emptyPrimaryBtnText}>
+                    {tr('messages_create_group_btn', 'Create Group')}
+                  </Text>
                 </TouchableOpacity>
               </View>
             ) : (
@@ -4776,14 +5217,17 @@ export default function MessagesScreen() {
                 const memberTotal = Array.from(new Set([...group.admins, ...group.members])).length;
                 const sportsLabel =
                   Array.isArray(group.sports) && group.sports.length > 0
-                    ? group.sports.join(' • ')
-                    : 'All Sports';
+                    ? group.sports
+                        .map(s => (s === 'All Sports' ? tr('messages_all_sports', 'All Sports') : s))
+                        .join(' • ')
+                    : tr('messages_all_sports', 'All Sports');
 
                 return (
                   <TouchableOpacity
                     key={group.id}
                     style={[
                       styles.listCard,
+                      rowDir,
                       isPinned && styles.pinnedListCard,
                       !isPinned && stageInfo.current.stage >= 3 && { borderColor: `${stageInfo.current.color}88` },
                     ]}
@@ -4819,13 +5263,13 @@ export default function MessagesScreen() {
                     </View>
 
                     <View style={{ flex: 1 }}>
-                      <View style={styles.cardTopLine}>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flex: 1 }}>
+                      <View style={[styles.cardTopLine, rowDir]}>
+                        <View style={[rowDir, { alignItems: 'center', gap: 5, flex: 1 }]}>
                           {isPinned && <Ionicons name="pin" size={13} color="#EAB308" />}
-                          <Text style={styles.cardTitle} numberOfLines={1}>
+                          <Text style={[styles.cardTitle, alignStyle]} numberOfLines={1}>
                             {group.name}
                           </Text>
-                          <View style={[styles.boostBadgeSmall, { borderColor: stageInfo.current.color }]}>
+                          <View style={[styles.boostBadgeSmall, rowDir, { borderColor: stageInfo.current.color }]}>
                             <Ionicons name="rocket" size={10} color={stageInfo.current.color} />
                             <Text style={[styles.boostBadgeSmallText, { color: stageInfo.current.color }]}>
                               {group.boostCount || 0} • {stageInfo.current.shortBadge}
@@ -4835,22 +5279,36 @@ export default function MessagesScreen() {
                         <Text style={styles.timeLabel}>{formatTimeShort(group.lastUpdated)}</Text>
                       </View>
 
-                      <Text style={styles.groupSportsSubtitle} numberOfLines={1}>
+                      <Text style={[styles.groupSportsSubtitle, alignStyle]} numberOfLines={1}>
                         {sportsLabel}
                       </Text>
 
-                      <Text style={styles.cardSubtitle} numberOfLines={1}>
-                        {group.lastMessageText || group.description || 'Group chat'}
+                      <Text style={[styles.cardSubtitle, alignStyle]} numberOfLines={1}>
+                        {group.lastMessageText ||
+                          group.description ||
+                          tr('messages_group_chat_fallback', 'Group chat')}
                       </Text>
 
-                      <View style={styles.groupMetaRow}>
+                      <View style={[styles.groupMetaRow, rowDir]}>
                         <Text style={styles.metaChipText}>
-                          {isPrivate ? 'Private' : 'Public'} • {memberTotal}/{stageInfo.maxMembersLabel} members
+                          {isPrivate
+                            ? tr('messages_privacy_private', 'Private')
+                            : tr('messages_privacy_public', 'Public')}{' '}
+                          •{' '}
+                          {tr('messages_members_fraction', '{count}/{max} members', {
+                            count: memberTotal,
+                            max:
+                              stageInfo.maxMembers === null
+                                ? '∞'
+                                : stageInfo.maxMembersLabel,
+                          })}
                         </Text>
                         {isAdmin && group.pendingRequests.length > 0 && (
                           <View style={styles.pendingPill}>
                             <Text style={styles.pendingPillText}>
-                              {group.pendingRequests.length} requests
+                              {tr('messages_requests_badge', '{count} requests', {
+                                count: group.pendingRequests.length,
+                              })}
                             </Text>
                           </View>
                         )}
@@ -4858,9 +5316,9 @@ export default function MessagesScreen() {
                           <Text style={[styles.metaChipText, { color: isPrivate ? '#EAB308' : '#22C55E' }]}>
                             {isPrivate
                               ? isPending
-                                ? '• Requested'
-                                : '• Tap to view & request'
-                              : '• Tap to view & join'}
+                                ? tr('messages_status_requested', '• Requested')
+                                : tr('messages_tap_view_request', '• Tap to view & request')
+                              : tr('messages_tap_view_join', '• Tap to view & join')}
                           </Text>
                         )}
                       </View>
@@ -4873,12 +5331,12 @@ export default function MessagesScreen() {
         </View>
       ) : (
         <View style={styles.tabBody}>
-          <View style={styles.compactScopeRow}>
+          <View style={[styles.compactScopeRow, rowDir]}>
             {(
               [
-                { key: 'all', label: 'All' },
-                { key: 'country', label: 'Country' },
-                { key: 'city', label: 'City' },
+                { key: 'all', label: tr('messages_scope_all', 'All') },
+                { key: 'country', label: tr('messages_scope_country', 'Country') },
+                { key: 'city', label: tr('messages_scope_city', 'City') },
               ] as const
             ).map(scopeItem => (
               <TouchableOpacity
@@ -4900,23 +5358,23 @@ export default function MessagesScreen() {
           </View>
 
           {leaderboardScope === 'country' && (
-            <Text style={styles.countrySubheader}>
+            <Text style={[styles.countrySubheader, alignStyle]}>
               {normalizeCountry(userCountry)}
             </Text>
           )}
 
           {leaderboardScope === 'city' && (
-            <Text style={styles.countrySubheader}>
+            <Text style={[styles.countrySubheader, alignStyle]}>
               {normalizeCity(userCity)}
             </Text>
           )}
 
-          <View style={styles.leaderboardSortRow}>
+          <View style={[styles.leaderboardSortRow, rowDir]}>
             {(
               [
-                { key: 'reach', label: 'Top Reach' },
-                { key: 'boost', label: 'Highest Boost' },
-                { key: 'members', label: 'Most People' },
+                { key: 'reach', label: tr('messages_sort_reach', 'Top Reach') },
+                { key: 'boost', label: tr('messages_sort_boost', 'Highest Boost') },
+                { key: 'members', label: tr('messages_sort_members', 'Most People') },
               ] as const
             ).map(item => (
               <TouchableOpacity
@@ -4936,21 +5394,31 @@ export default function MessagesScreen() {
             ))}
           </View>
 
-          <View style={styles.leaderboardHeaderBar}>
+          <View style={[styles.leaderboardHeaderBar, rowDir]}>
             <Text style={[styles.lbColText, { width: 32 }]}>#</Text>
-            <Text style={[styles.lbColText, { flex: 1 }]}>Group</Text>
-            <Text style={[styles.lbColText, { width: 56, textAlign: 'center' }]}>Reach</Text>
-            <Text style={[styles.lbColText, { width: 64, textAlign: 'center' }]}>People</Text>
-            <Text style={[styles.lbColText, { width: 62, textAlign: 'right' }]}>Boost</Text>
+            <Text style={[styles.lbColText, alignStyle, { flex: 1 }]}>
+              {tr('messages_col_group', 'Group')}
+            </Text>
+            <Text style={[styles.lbColText, { width: 56, textAlign: 'center' }]}>
+              {tr('messages_col_reach', 'Reach')}
+            </Text>
+            <Text style={[styles.lbColText, { width: 64, textAlign: 'center' }]}>
+              {tr('messages_col_people', 'People')}
+            </Text>
+            <Text style={[styles.lbColText, { width: 62, textAlign: isRTL ? 'left' : 'right' }]}>
+              {tr('messages_col_boost', 'Boost')}
+            </Text>
           </View>
 
           <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 32 }}>
             {rankedCountryGroups.length === 0 ? (
               <View style={styles.emptyCard}>
                 <Ionicons name="trophy-outline" size={36} color={theme.textSubtle} />
-                <Text style={styles.emptyTitle}>No groups found</Text>
-                <Text style={styles.emptySub}>
-                  Create a group to appear on the board.
+                <Text style={[styles.emptyTitle, alignStyle]}>
+                  {tr('messages_no_board_groups', 'No groups found')}
+                </Text>
+                <Text style={[styles.emptySub, alignStyle]}>
+                  {tr('messages_no_board_groups_sub', 'Create a group to appear on the board.')}
                 </Text>
               </View>
             ) : (
@@ -4967,7 +5435,7 @@ export default function MessagesScreen() {
                 return (
                   <TouchableOpacity
                     key={row.group.id}
-                    style={[styles.leaderboardRowCard, index === 0 && { borderColor: '#EAB308' }]}
+                    style={[styles.leaderboardRowCard, rowDir, index === 0 && { borderColor: '#EAB308' }]}
                     onPress={() => {
                       setPendingGroupMedia(null);
                       setGroupReplyTarget(null);
@@ -4988,11 +5456,11 @@ export default function MessagesScreen() {
                       )}
                     </View>
 
-                    <View style={{ flex: 1, paddingRight: 6 }}>
-                      <Text style={styles.cardTitle} numberOfLines={1}>
+                    <View style={{ flex: 1, paddingHorizontal: 4 }}>
+                      <Text style={[styles.cardTitle, alignStyle]} numberOfLines={1}>
                         {row.group.name}
                       </Text>
-                      <Text style={styles.cardSubtitle} numberOfLines={1}>
+                      <Text style={[styles.cardSubtitle, alignStyle]} numberOfLines={1}>
                         {rowLocationSubtitle}
                       </Text>
                     </View>
@@ -5005,11 +5473,13 @@ export default function MessagesScreen() {
                         ? `${row.membersCount}/∞`
                         : `${row.membersCount}/${row.stageInfo.maxMembers}`}
                     </Text>
-                    <View style={{ width: 62, alignItems: 'flex-end' }}>
+                    <View style={{ width: 62, alignItems: isRTL ? 'flex-start' : 'flex-end' }}>
                       <Text style={[styles.lbMetricValue, { color: row.stageInfo.current.color }]}>
                         🚀 {row.group.boostCount || 0}
                       </Text>
-                      <Text style={styles.lbStageSub}>Stg {row.stageInfo.current.stage}</Text>
+                      <Text style={styles.lbStageSub}>
+                        {tr('messages_stage_short', 'Stg {stage}', { stage: row.stageInfo.current.stage })}
+                      </Text>
                     </View>
                   </TouchableOpacity>
                 );
@@ -5019,7 +5489,7 @@ export default function MessagesScreen() {
         </View>
       )}
 
-      {/* Upgraded New Personal Chat Modal */}
+      {/* New Personal Chat Modal */}
       <Modal
         visible={newChatModalVisible}
         transparent
@@ -5031,41 +5501,22 @@ export default function MessagesScreen() {
       >
         <View style={styles.modalOverlay}>
           <View style={styles.fullScreenSheet}>
-            <View style={styles.modalHeader}>
-              <View>
-                <Text style={styles.eyebrow}>Direct Messages</Text>
-                <Text style={styles.headerTitle}>
-                  World <Text style={styles.accent}>Sports</Text>
-                </Text>
-              </View>
-              <TouchableOpacity
-                style={styles.closeFullScreenBtn}
-                onPress={() => {
-                  setNewChatModalVisible(false);
-                  setNewChatSearch('');
-                }}
-              >
-                <Ionicons name="close" size={22} color={theme.text} />
-              </TouchableOpacity>
-            </View>
+            {renderBrandTopHeader(
+              tr('messages_direct_eyebrow', 'Direct Messages'),
+              () => {
+                setNewChatModalVisible(false);
+                setNewChatSearch('');
+              }
+            )}
 
-            <View style={styles.newChatHeroBanner}>
-              <View style={styles.newChatHeroIconBox}>
-                <Ionicons name="chatbubble-ellipses" size={18} color="#09090B" />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.newChatHeroTitle}>New Chat</Text>
-                <Text style={styles.newChatHeroSub}>
-                  Tap a player to open chat, or tap their name to inspect profile.
-                </Text>
-              </View>
-            </View>
-
-            <View style={styles.compactSearchBox}>
+            <View style={[styles.compactSearchBox, rowDir]}>
               <Ionicons name="search" size={16} color="#EAB308" />
               <TextInput
-                style={styles.compactSearchInput}
-                placeholder="Search player by name, country or city..."
+                style={[styles.compactSearchInput, alignStyle]}
+                placeholder={tr(
+                  'messages_search_player_placeholder',
+                  'Search player by name, country or city...'
+                )}
                 placeholderTextColor={theme.textSubtle}
                 value={newChatSearch}
                 onChangeText={setNewChatSearch}
@@ -5087,9 +5538,14 @@ export default function MessagesScreen() {
               {selectableUsersForNewChat.length === 0 ? (
                 <View style={styles.emptyCard}>
                   <Ionicons name="people-outline" size={36} color={theme.textSubtle} />
-                  <Text style={styles.emptyTitle}>No available users found</Text>
-                  <Text style={styles.emptySub}>
-                    You already have a chat with matching players or no users match your search.
+                  <Text style={[styles.emptyTitle, alignStyle]}>
+                    {tr('messages_no_available_users', 'No available users found')}
+                  </Text>
+                  <Text style={[styles.emptySub, alignStyle]}>
+                    {tr(
+                      'messages_no_available_users_sub',
+                      'You already have a chat with matching players or no users match your search.'
+                    )}
                   </Text>
                 </View>
               ) : (
@@ -5102,7 +5558,7 @@ export default function MessagesScreen() {
                   return (
                     <TouchableOpacity
                       key={u.uid}
-                      style={styles.newChatUserCard}
+                      style={[styles.newChatUserCard, rowDir]}
                       onPress={() => handleOpenPersonalChat(u)}
                       activeOpacity={0.85}
                     >
@@ -5122,9 +5578,9 @@ export default function MessagesScreen() {
                         <TouchableOpacity
                           onPress={() => handleOpenUserProfile(u.uid, name)}
                           activeOpacity={0.8}
-                          style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}
+                          style={[rowDir, { alignItems: 'center', gap: 5 }]}
                         >
-                          <Text style={styles.newChatUserName} numberOfLines={1}>
+                          <Text style={[styles.newChatUserName, alignStyle]} numberOfLines={1}>
                             {name}
                           </Text>
                           {u.isVip && (
@@ -5132,9 +5588,9 @@ export default function MessagesScreen() {
                           )}
                         </TouchableOpacity>
 
-                        <View style={styles.newChatMetaRow}>
-                          <Text style={styles.newChatMetaText} numberOfLines={1}>
-                            📍 {countryLabel}, {cityLabel} | Age: {ageLabel}
+                        <View style={[styles.newChatMetaRow, { flexDirection: 'row', alignItems: 'center' }]}>
+                          <Text style={[styles.newChatMetaText, ltrMetaStyle]} numberOfLines={1}>
+                            {`📍 ${countryLabel}, ${cityLabel} | ${tr('messages_age_label', 'Age')}: ${ageLabel}`}
                           </Text>
                         </View>
                       </View>
@@ -5166,17 +5622,21 @@ export default function MessagesScreen() {
             {liveInRoomProfileUser && activePersonalUser ? (
               renderInRoomProfileView(
                 liveInRoomProfileUser,
-                'Back to Chat',
+                tr('messages_back_to_chat', 'Back to Chat'),
                 () => setInRoomProfileUser(null)
               )
             ) : personalSettingsVisible && activePersonalUser ? (
               <>
-                <View style={styles.roomHeader}>
+                <View style={[styles.roomHeader, rowDir]}>
                   <TouchableOpacity
                     style={styles.backIconBtn}
                     onPress={() => setPersonalSettingsVisible(false)}
                   >
-                    <Ionicons name="arrow-back" size={20} color={theme.text} />
+                    <Ionicons
+                      name={isRTL ? 'arrow-forward' : 'arrow-back'}
+                      size={20}
+                      color={theme.text}
+                    />
                   </TouchableOpacity>
                   <TouchableOpacity
                     style={{ flex: 1 }}
@@ -5187,18 +5647,22 @@ export default function MessagesScreen() {
                       )
                     }
                   >
-                    <Text style={styles.eyebrow}>Direct Messages</Text>
-                    <Text style={styles.roomTitle}>{getDisplayName(activePersonalUser)}</Text>
+                    <Text style={[styles.headerTitleSmall, alignStyle]}>
+                      {tr('messages_direct_eyebrow', 'Direct Messages')}
+                    </Text>
+                    <Text style={[styles.roomTitle, alignStyle]}>
+                      {getDisplayName(activePersonalUser)}
+                    </Text>
                   </TouchableOpacity>
                   <TouchableOpacity
-                    style={styles.closeFullScreenBtn}
+                    style={styles.closeProfileCircleBtn}
                     onPress={() => setPersonalSettingsVisible(false)}
                   >
-                    <Ionicons name="close" size={20} color={theme.text} />
+                    <Ionicons name="close" size={20} color="#FAFAFA" />
                   </TouchableOpacity>
                 </View>
 
-                <View style={[styles.settingsPillsRow, { marginTop: 12 }]}>
+                <View style={[styles.settingsPillsRow, rowDir, { marginTop: 12 }]}>
                   <TouchableOpacity
                     style={[
                       styles.settingsPillBtn,
@@ -5212,7 +5676,7 @@ export default function MessagesScreen() {
                         personalSettingsSection === 'wall' && styles.settingsPillTextActive,
                       ]}
                     >
-                      My Background & User
+                      {tr('messages_my_bg_and_user', 'My Background & User')}
                     </Text>
                   </TouchableOpacity>
                   <TouchableOpacity
@@ -5228,7 +5692,9 @@ export default function MessagesScreen() {
                         personalSettingsSection === 'media' && styles.settingsPillTextActive,
                       ]}
                     >
-                      Media ({personalMediaItems.length})
+                      {tr('messages_media_tab_count', 'Media ({count})', {
+                        count: personalMediaItems.length,
+                      })}
                     </Text>
                   </TouchableOpacity>
                 </View>
@@ -5236,15 +5702,22 @@ export default function MessagesScreen() {
                 <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false}>
                   {personalSettingsSection === 'wall' ? (
                     <>
-                      <Text style={styles.sectionHeading}>My Chat Background (Visible Only To You)</Text>
-                      <View style={styles.wallpaperActionsRow}>
+                      <Text style={[styles.sectionHeading, alignStyle]}>
+                        {tr(
+                          'messages_my_bg_heading',
+                          'My Chat Background (Visible Only To You)'
+                        )}
+                      </Text>
+                      <View style={[styles.wallpaperActionsRow, rowDir]}>
                         <TouchableOpacity
-                          style={styles.wallpaperPrimaryBtn}
+                          style={[styles.wallpaperPrimaryBtn, rowDir]}
                           onPress={() => personalChatId && handlePickPersonalWallpaper(personalChatId)}
                         >
                           <Ionicons name="image-outline" size={16} color="#09090B" />
                           <Text style={styles.wallpaperPrimaryBtnText}>
-                            {activePersonalWallpaper ? 'Change My Background' : 'Set My Background'}
+                            {activePersonalWallpaper
+                              ? tr('messages_change_my_bg', 'Change My Background')
+                              : tr('messages_set_my_bg', 'Set My Background')}
                           </Text>
                         </TouchableOpacity>
                         {!!activePersonalWallpaper && personalChatId && (
@@ -5252,7 +5725,9 @@ export default function MessagesScreen() {
                             style={styles.wallpaperClearBtn}
                             onPress={() => handleClearPersonalWallpaper(personalChatId)}
                           >
-                            <Text style={styles.wallpaperClearBtnText}>Remove</Text>
+                            <Text style={styles.wallpaperClearBtnText}>
+                              {tr('messages_remove_btn', 'Remove')}
+                            </Text>
                           </TouchableOpacity>
                         )}
                       </View>
@@ -5265,7 +5740,9 @@ export default function MessagesScreen() {
                       )}
 
                       <View style={styles.membershipActionsBox}>
-                        <Text style={styles.sectionHeading}>Player Actions</Text>
+                        <Text style={[styles.sectionHeading, alignStyle]}>
+                          {tr('messages_player_actions', 'Player Actions')}
+                        </Text>
                         <TouchableOpacity
                           style={styles.primarySubmitBtn}
                           onPress={() =>
@@ -5275,19 +5752,30 @@ export default function MessagesScreen() {
                             )
                           }
                         >
-                          <Text style={styles.primarySubmitBtnText}>Open Player Profile</Text>
+                          <Text style={styles.primarySubmitBtnText}>
+                            {tr('messages_open_player_profile', 'Open Player Profile')}
+                          </Text>
                         </TouchableOpacity>
                       </View>
                     </>
                   ) : (
                     <>
-                      <Text style={styles.sectionHeading}>
-                        Media History ({personalMediaItems.length}) • Tap to open
+                      <Text style={[styles.sectionHeading, alignStyle]}>
+                        {tr(
+                          'messages_media_history_hint',
+                          'Media History ({count}) • Tap to open',
+                          { count: personalMediaItems.length }
+                        )}
                       </Text>
                       {personalMediaItems.length === 0 ? (
-                        <Text style={styles.mutedNote}>No photos or videos shared in this chat yet.</Text>
+                        <Text style={[styles.mutedNote, alignStyle]}>
+                          {tr(
+                            'messages_no_media_personal',
+                            'No photos or videos shared in this chat yet.'
+                          )}
+                        </Text>
                       ) : (
-                        <View style={styles.mediaGrid}>
+                        <View style={[styles.mediaGrid, rowDir]}>
                           {personalMediaItems.map(media => (
                             <TouchableOpacity
                               key={media.id}
@@ -5323,7 +5811,7 @@ export default function MessagesScreen() {
                                   resizeMode="cover"
                                 />
                               )}
-                              <Text style={styles.mediaTileCaption} numberOfLines={1}>
+                              <Text style={[styles.mediaTileCaption, alignStyle]} numberOfLines={1}>
                                 {media.type === 'video' ? '🎬 ' : '🖼️ '}
                                 {media.senderName}
                               </Text>
@@ -5337,16 +5825,20 @@ export default function MessagesScreen() {
               </>
             ) : (
               <>
-                <View style={styles.roomHeader}>
+                <View style={[styles.roomHeader, rowDir]}>
                   <TouchableOpacity
                     style={styles.backIconBtn}
                     onPress={closeAllChatRooms}
                   >
-                    <Ionicons name="arrow-back" size={20} color={theme.text} />
+                    <Ionicons
+                      name={isRTL ? 'arrow-forward' : 'arrow-back'}
+                      size={20}
+                      color={theme.text}
+                    />
                   </TouchableOpacity>
 
                   <TouchableOpacity
-                    style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}
+                    style={[rowDir, { alignItems: 'center', gap: 10, flex: 1 }]}
                     onPress={() =>
                       handleOpenUserProfile(
                         activePersonalUser?.uid,
@@ -5366,8 +5858,10 @@ export default function MessagesScreen() {
                     </View>
 
                     <View style={{ flex: 1 }}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                        <Text style={styles.roomTitle}>{getDisplayName(activePersonalUser)}</Text>
+                      <View style={[rowDir, { alignItems: 'center', gap: 4 }]}>
+                        <Text style={[styles.roomTitle, alignStyle]}>
+                          {getDisplayName(activePersonalUser)}
+                        </Text>
                         {activePersonalUser?.isVip && (
                           <Ionicons name="checkmark-circle" size={14} color="#EAB308" />
                         )}
@@ -5388,16 +5882,18 @@ export default function MessagesScreen() {
 
                 {activePersonalConv?.pinnedMessage && (
                   <TouchableOpacity
-                    style={styles.pinnedBanner}
+                    style={[styles.pinnedBanner, rowDir]}
                     onPress={() => handleJumpToPersonalMessage(activePersonalConv.pinnedMessage!.id)}
                     activeOpacity={0.85}
                   >
                     <Ionicons name="pin" size={14} color="#EAB308" />
                     <View style={{ flex: 1 }}>
-                      <Text style={styles.pinnedBannerTitle} numberOfLines={1}>
-                        Pinned by {activePersonalConv.pinnedMessage.senderName}
+                      <Text style={[styles.pinnedBannerTitle, alignStyle]} numberOfLines={1}>
+                        {tr('messages_pinned_by', 'Pinned by {name}', {
+                          name: activePersonalConv.pinnedMessage.senderName,
+                        })}
                       </Text>
-                      <Text style={styles.pinnedBannerText} numberOfLines={1}>
+                      <Text style={[styles.pinnedBannerText, alignStyle]} numberOfLines={1}>
                         {activePersonalConv.pinnedMessage.text}
                       </Text>
                     </View>
@@ -5429,7 +5925,12 @@ export default function MessagesScreen() {
                         keyboardShouldPersistTaps="handled"
                       >
                         {personalMessages.length === 0 ? (
-                          <Text style={styles.emptyChatHint}>Send a message to start the conversation.</Text>
+                          <Text style={styles.emptyChatHint}>
+                            {tr(
+                              'messages_empty_personal_room',
+                              'Send a message to start the conversation.'
+                            )}
+                          </Text>
                         ) : (
                           personalMessages.map(msg => {
                             const isMe = msg.senderId === currentUserId;
@@ -5487,6 +5988,7 @@ export default function MessagesScreen() {
                                         <Text
                                           style={[
                                             styles.replyQuoteAuthor,
+                                            alignStyle,
                                             isMe && { color: '#09090B' },
                                           ]}
                                           numberOfLines={1}
@@ -5496,6 +5998,7 @@ export default function MessagesScreen() {
                                         <Text
                                           style={[
                                             styles.replyQuoteText,
+                                            alignStyle,
                                             isMe && { color: '#27272A' },
                                           ]}
                                           numberOfLines={2}
@@ -5542,9 +6045,17 @@ export default function MessagesScreen() {
                                       </TouchableOpacity>
                                     )}
                                     {!!msg.text && (
-                                      <Text style={[styles.bubbleText, isMe && { color: '#09090B' }]}>
+                                      <Text
+                                        style={[
+                                          styles.bubbleText,
+                                          alignStyle,
+                                          isMe && { color: '#09090B' },
+                                        ]}
+                                      >
                                         {msg.text}
-                                        {msg.edited ? ' (edited)' : ''}
+                                        {msg.edited
+                                          ? ` (${tr('messages_edited_tag', 'edited')})`
+                                          : ''}
                                       </Text>
                                     )}
                                     <Text style={[styles.bubbleTime, isMe && { color: '#27272A' }]}>
@@ -5552,7 +6063,7 @@ export default function MessagesScreen() {
                                     </Text>
 
                                     {reactionEntries.length > 0 && (
-                                      <View style={styles.reactionsRow}>
+                                      <View style={[styles.reactionsRow, rowDir]}>
                                         {reactionEntries.map(([emoji, uids]) => {
                                           const mine = uids.includes(currentUserId);
                                           return (
@@ -5593,7 +6104,12 @@ export default function MessagesScreen() {
                       keyboardShouldPersistTaps="handled"
                     >
                       {personalMessages.length === 0 ? (
-                        <Text style={styles.emptyChatHint}>Send a message to start the conversation.</Text>
+                        <Text style={styles.emptyChatHint}>
+                          {tr(
+                            'messages_empty_personal_room',
+                            'Send a message to start the conversation.'
+                          )}
+                        </Text>
                       ) : (
                         personalMessages.map(msg => {
                           const isMe = msg.senderId === currentUserId;
@@ -5651,6 +6167,7 @@ export default function MessagesScreen() {
                                       <Text
                                         style={[
                                           styles.replyQuoteAuthor,
+                                          alignStyle,
                                           isMe && { color: '#09090B' },
                                         ]}
                                         numberOfLines={1}
@@ -5660,6 +6177,7 @@ export default function MessagesScreen() {
                                       <Text
                                         style={[
                                           styles.replyQuoteText,
+                                          alignStyle,
                                           isMe && { color: '#27272A' },
                                         ]}
                                         numberOfLines={2}
@@ -5706,9 +6224,17 @@ export default function MessagesScreen() {
                                     </TouchableOpacity>
                                   )}
                                   {!!msg.text && (
-                                    <Text style={[styles.bubbleText, isMe && { color: '#09090B' }]}>
+                                    <Text
+                                      style={[
+                                        styles.bubbleText,
+                                        alignStyle,
+                                        isMe && { color: '#09090B' },
+                                      ]}
+                                    >
                                       {msg.text}
-                                      {msg.edited ? ' (edited)' : ''}
+                                      {msg.edited
+                                        ? ` (${tr('messages_edited_tag', 'edited')})`
+                                        : ''}
                                     </Text>
                                   )}
                                   <Text style={[styles.bubbleTime, isMe && { color: '#27272A' }]}>
@@ -5716,7 +6242,7 @@ export default function MessagesScreen() {
                                   </Text>
 
                                   {reactionEntries.length > 0 && (
-                                    <View style={styles.reactionsRow}>
+                                    <View style={[styles.reactionsRow, rowDir]}>
                                       {reactionEntries.map(([emoji, uids]) => {
                                         const mine = uids.includes(currentUserId);
                                         return (
@@ -5749,7 +6275,7 @@ export default function MessagesScreen() {
                 </View>
 
                 {pendingPersonalMedia && (
-                  <View style={styles.pendingMediaPreviewBox}>
+                  <View style={[styles.pendingMediaPreviewBox, rowDir]}>
                     {pendingPersonalMedia.type === 'video' ? (
                       <ChatVideoPreview
                         uri={pendingPersonalMedia.uri}
@@ -5764,11 +6290,13 @@ export default function MessagesScreen() {
                       />
                     )}
                     <View style={{ flex: 1 }}>
-                      <Text style={styles.pendingMediaTitle}>
-                        {pendingPersonalMedia.type === 'video' ? 'Video attached' : 'Photo attached'}
+                      <Text style={[styles.pendingMediaTitle, alignStyle]}>
+                        {pendingPersonalMedia.type === 'video'
+                          ? tr('messages_video_attached', 'Video attached')
+                          : tr('messages_photo_attached', 'Photo attached')}
                       </Text>
-                      <Text style={styles.pendingMediaSub}>
-                        Type a message below and press send
+                      <Text style={[styles.pendingMediaSub, alignStyle]}>
+                        {tr('messages_media_send_hint', 'Type a message below and press send')}
                       </Text>
                     </View>
                     <TouchableOpacity onPress={() => setPendingPersonalMedia(null)}>
@@ -5778,13 +6306,15 @@ export default function MessagesScreen() {
                 )}
 
                 {personalReplyTarget && (
-                  <View style={styles.replyComposerBanner}>
+                  <View style={[styles.replyComposerBanner, rowDir]}>
                     <View style={styles.replyComposerAccentBar} />
                     <View style={{ flex: 1 }}>
-                      <Text style={styles.replyComposerTitle} numberOfLines={1}>
-                        Replying to {personalReplyTarget.senderName}
+                      <Text style={[styles.replyComposerTitle, alignStyle]} numberOfLines={1}>
+                        {tr('messages_replying_to', 'Replying to {name}', {
+                          name: personalReplyTarget.senderName,
+                        })}
                       </Text>
-                      <Text style={styles.replyComposerText} numberOfLines={1}>
+                      <Text style={[styles.replyComposerText, alignStyle]} numberOfLines={1}>
                         {personalReplyTarget.text}
                       </Text>
                     </View>
@@ -5797,7 +6327,7 @@ export default function MessagesScreen() {
                   </View>
                 )}
 
-                <View style={styles.composerRow}>
+                <View style={[styles.composerRow, rowDir]}>
                   <TouchableOpacity
                     style={[styles.mediaAttachBtn, sendingPersonalMedia && { opacity: 0.5 }]}
                     onPress={() => handlePickPersonalMediaDraft('image')}
@@ -5817,8 +6347,12 @@ export default function MessagesScreen() {
                   </TouchableOpacity>
 
                   <TextInput
-                    style={styles.composerInput}
-                    placeholder={pendingPersonalMedia ? 'Add text with media...' : 'Write a message...'}
+                    style={[styles.composerInput, alignStyle]}
+                    placeholder={
+                      pendingPersonalMedia
+                        ? tr('messages_add_text_with_media', 'Add text with media...')
+                        : tr('messages_write_msg_placeholder', 'Write a message...')
+                    }
                     placeholderTextColor={theme.textSubtle}
                     value={personalMessageInput}
                     onChangeText={setPersonalMessageInput}
@@ -5850,34 +6384,45 @@ export default function MessagesScreen() {
       >
         <View style={styles.modalOverlay}>
           <View style={styles.modalSheet}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Create Group</Text>
+            <View style={[styles.modalHeader, rowDir]}>
+              <Text style={[styles.modalTitle, alignStyle]}>
+                {tr('messages_create_group_btn', 'Create Group')}
+              </Text>
               <TouchableOpacity onPress={() => setCreateGroupModalVisible(false)}>
                 <Ionicons name="close" size={24} color={theme.text} />
               </TouchableOpacity>
             </View>
 
             <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-              <Text style={styles.fieldLabel}>Group Name *</Text>
+              <Text style={[styles.fieldLabel, alignStyle]}>
+                {tr('messages_group_name_label', 'Group Name *')}
+              </Text>
               <TextInput
-                style={styles.input}
-                placeholder="e.g. Football & Match Discussions"
+                style={[styles.input, alignStyle]}
+                placeholder={tr(
+                  'messages_group_name_placeholder',
+                  'e.g. Football & Match Discussions'
+                )}
                 placeholderTextColor={theme.textSubtle}
                 value={newGroupName}
                 onChangeText={setNewGroupName}
               />
 
-              <Text style={styles.fieldLabel}>Description</Text>
+              <Text style={[styles.fieldLabel, alignStyle]}>
+                {tr('messages_group_desc_label', 'Description')}
+              </Text>
               <TextInput
-                style={styles.input}
-                placeholder="What is this group about?"
+                style={[styles.input, alignStyle]}
+                placeholder={tr('messages_group_desc_placeholder', 'What is this group about?')}
                 placeholderTextColor={theme.textSubtle}
                 value={newGroupDesc}
                 onChangeText={setNewGroupDesc}
               />
 
-              <Text style={styles.fieldLabel}>Sports (One, Multiple, or All)</Text>
-              <View style={styles.multiSportWrap}>
+              <Text style={[styles.fieldLabel, alignStyle]}>
+                {tr('messages_group_sports_label', 'Sports (One, Multiple, or All)')}
+              </Text>
+              <View style={[styles.multiSportWrap, rowDir]}>
                 {['All Sports', ...SPORT_OPTIONS].map(sp => {
                   const selected = newGroupSports.includes(sp);
                   return (
@@ -5887,15 +6432,17 @@ export default function MessagesScreen() {
                       onPress={() => toggleSportInMultiSelect(newGroupSports, sp, setNewGroupSports)}
                     >
                       <Text style={[styles.sportFilterChipText, selected && styles.sportFilterChipTextActive]}>
-                        {sp}
+                        {sp === 'All Sports' ? tr('messages_all_sports', 'All Sports') : sp}
                       </Text>
                     </TouchableOpacity>
                   );
                 })}
               </View>
 
-              <Text style={styles.fieldLabel}>Group Privacy</Text>
-              <View style={styles.privacyRow}>
+              <Text style={[styles.fieldLabel, alignStyle]}>
+                {tr('messages_group_privacy_label', 'Group Privacy')}
+              </Text>
+              <View style={[styles.privacyRow, rowDir]}>
                 <TouchableOpacity
                   style={[styles.privacyCard, newGroupAccess === 'public' && styles.privacyCardPublic]}
                   onPress={() => setNewGroupAccess('public')}
@@ -5908,9 +6455,11 @@ export default function MessagesScreen() {
                   <Text
                     style={[styles.privacyTitle, newGroupAccess === 'public' && { color: '#22C55E' }]}
                   >
-                    Public
+                    {tr('messages_privacy_public', 'Public')}
                   </Text>
-                  <Text style={styles.privacySub}>Anyone can join</Text>
+                  <Text style={styles.privacySub}>
+                    {tr('messages_privacy_public_sub', 'Anyone can join')}
+                  </Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
@@ -5928,9 +6477,11 @@ export default function MessagesScreen() {
                   <Text
                     style={[styles.privacyTitle, newGroupAccess === 'private' && { color: '#EAB308' }]}
                   >
-                    Private
+                    {tr('messages_privacy_private', 'Private')}
                   </Text>
-                  <Text style={styles.privacySub}>Admins approve requests</Text>
+                  <Text style={styles.privacySub}>
+                    {tr('messages_privacy_private_sub', 'Admins approve requests')}
+                  </Text>
                 </TouchableOpacity>
               </View>
 
@@ -5940,7 +6491,9 @@ export default function MessagesScreen() {
                 disabled={creatingGroup}
               >
                 <Text style={styles.primarySubmitBtnText}>
-                  {creatingGroup ? 'Creating...' : 'Create Group Chat'}
+                  {creatingGroup
+                    ? tr('messages_creating_group', 'Creating...')
+                    : tr('messages_create_group_chat_btn', 'Create Group Chat')}
                 </Text>
               </TouchableOpacity>
             </ScrollView>
@@ -5963,41 +6516,47 @@ export default function MessagesScreen() {
             {liveInRoomProfileUser && activeGroup ? (
               renderInRoomProfileView(
                 liveInRoomProfileUser,
-                'Back to Group',
+                tr('messages_back_to_group', 'Back to Group'),
                 () => setInRoomProfileUser(null)
               )
             ) : activeGroup && groupSettingsModalVisible && settingsGroup ? (
               <>
-                <View style={styles.fullScreenSettingsHeader}>
+                <View style={[styles.fullScreenSettingsHeader, rowDir]}>
                   <TouchableOpacity
                     style={styles.backIconBtn}
                     onPress={handleCloseGroupSettings}
                   >
-                    <Ionicons name="arrow-back" size={20} color={theme.text} />
+                    <Ionicons
+                      name={isRTL ? 'arrow-forward' : 'arrow-back'}
+                      size={20}
+                      color={theme.text}
+                    />
                   </TouchableOpacity>
 
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.eyebrow}>Group Management</Text>
-                    <Text style={styles.fullScreenSettingsTitle} numberOfLines={1}>
+                    <Text style={[styles.headerTitleSmall, alignStyle]}>
+                      {tr('messages_group_mgmt_eyebrow', 'Group Management')}
+                    </Text>
+                    <Text style={[styles.fullScreenSettingsTitle, alignStyle]} numberOfLines={1}>
                       {settingsGroup.name}
                     </Text>
                   </View>
 
                   <TouchableOpacity
-                    style={styles.closeFullScreenBtn}
+                    style={styles.closeProfileCircleBtn}
                     onPress={handleCloseGroupSettings}
                   >
-                    <Ionicons name="close" size={22} color={theme.text} />
+                    <Ionicons name="close" size={20} color="#FAFAFA" />
                   </TouchableOpacity>
                 </View>
 
-                <View style={styles.settingsPillsRow}>
+                <View style={[styles.settingsPillsRow, rowDir]}>
                   <TouchableOpacity
                     style={[styles.settingsPillBtn, groupSettingsSection === 'overview' && styles.settingsPillActive]}
                     onPress={() => setGroupSettingsSection('overview')}
                   >
                     <Text style={[styles.settingsPillText, groupSettingsSection === 'overview' && styles.settingsPillTextActive]}>
-                      Info & Wall
+                      {tr('messages_settings_info_wall', 'Info & Wall')}
                     </Text>
                   </TouchableOpacity>
 
@@ -6006,7 +6565,9 @@ export default function MessagesScreen() {
                     onPress={() => setGroupSettingsSection('boost')}
                   >
                     <Text style={[styles.settingsPillText, groupSettingsSection === 'boost' && styles.settingsPillTextActive]}>
-                      Boost ({settingsGroup.boostCount || 0})
+                      {tr('messages_settings_boost_count', 'Boost ({count})', {
+                        count: settingsGroup.boostCount || 0,
+                      })}
                     </Text>
                   </TouchableOpacity>
 
@@ -6015,7 +6576,9 @@ export default function MessagesScreen() {
                     onPress={() => setGroupSettingsSection('media')}
                   >
                     <Text style={[styles.settingsPillText, groupSettingsSection === 'media' && styles.settingsPillTextActive]}>
-                      Media ({groupMediaItems.length})
+                      {tr('messages_media_tab_count', 'Media ({count})', {
+                        count: groupMediaItems.length,
+                      })}
                     </Text>
                   </TouchableOpacity>
 
@@ -6024,7 +6587,9 @@ export default function MessagesScreen() {
                     onPress={() => setGroupSettingsSection('members')}
                   >
                     <Text style={[styles.settingsPillText, groupSettingsSection === 'members' && styles.settingsPillTextActive]}>
-                      People ({Array.from(new Set([...settingsGroup.admins, ...settingsGroup.members])).length})
+                      {tr('messages_settings_people_count', 'People ({count})', {
+                        count: Array.from(new Set([...settingsGroup.admins, ...settingsGroup.members])).length,
+                      })}
                     </Text>
                   </TouchableOpacity>
                 </View>
@@ -6036,7 +6601,7 @@ export default function MessagesScreen() {
                 >
                   {groupSettingsSection === 'overview' && (
                     <>
-                      <View style={styles.groupProfileEditRow}>
+                      <View style={[styles.groupProfileEditRow, rowDir]}>
                         <TouchableOpacity
                           style={styles.groupEditAvatarBox}
                           onPress={() => handlePickGroupAvatar(settingsGroup)}
@@ -6048,32 +6613,50 @@ export default function MessagesScreen() {
                           )}
                         </TouchableOpacity>
                         <View style={{ flex: 1 }}>
-                          <Text style={styles.cardTitle}>{settingsGroup.name}</Text>
-                          <Text style={styles.cardSubtitle}>
+                          <Text style={[styles.cardTitle, alignStyle]}>{settingsGroup.name}</Text>
+                          <Text style={[styles.cardSubtitle, alignStyle]}>
                             {isCurrentUserGroupAdmin(settingsGroup)
-                              ? 'Tap avatar to change group photo • Admins can edit details'
-                              : 'Only admins can change group photo, name, description & wallpaper'}
+                              ? tr(
+                                  'messages_admin_edit_hint',
+                                  'Tap avatar to change group photo • Admins can edit details'
+                                )
+                              : tr(
+                                  'messages_member_edit_hint',
+                                  'Only admins can change group photo, name, description & wallpaper'
+                                )}
                           </Text>
                         </View>
                       </View>
 
-                      <Text style={styles.fieldLabel}>Group Name</Text>
+                      <Text style={[styles.fieldLabel, alignStyle]}>
+                        {tr('messages_group_name_field', 'Group Name')}
+                      </Text>
                       <TextInput
-                        style={[styles.input, !isCurrentUserGroupAdmin(settingsGroup) && { opacity: 0.6 }]}
+                        style={[
+                          styles.input,
+                          alignStyle,
+                          !isCurrentUserGroupAdmin(settingsGroup) && { opacity: 0.6 },
+                        ]}
                         value={editGroupNameInput}
                         onChangeText={setEditGroupNameInput}
                         editable={isCurrentUserGroupAdmin(settingsGroup)}
-                        placeholder="Group name"
+                        placeholder={tr('messages_group_name_field', 'Group name')}
                         placeholderTextColor={theme.textSubtle}
                       />
 
-                      <Text style={styles.fieldLabel}>Group Description</Text>
+                      <Text style={[styles.fieldLabel, alignStyle]}>
+                        {tr('messages_group_desc_field', 'Group Description')}
+                      </Text>
                       <TextInput
-                        style={[styles.input, !isCurrentUserGroupAdmin(settingsGroup) && { opacity: 0.6 }]}
+                        style={[
+                          styles.input,
+                          alignStyle,
+                          !isCurrentUserGroupAdmin(settingsGroup) && { opacity: 0.6 },
+                        ]}
                         value={editGroupDescInput}
                         onChangeText={setEditGroupDescInput}
                         editable={isCurrentUserGroupAdmin(settingsGroup)}
-                        placeholder="Group description"
+                        placeholder={tr('messages_group_desc_field', 'Group description')}
                         placeholderTextColor={theme.textSubtle}
                       />
 
@@ -6084,18 +6667,23 @@ export default function MessagesScreen() {
                           disabled={savingGroupInfo}
                         >
                           <Text style={styles.primarySubmitBtnText}>
-                            {savingGroupInfo ? 'Saving...' : 'Save Group Details'}
+                            {savingGroupInfo
+                              ? tr('messages_saving_btn', 'Saving...')
+                              : tr('messages_save_group_details_btn', 'Save Group Details')}
                           </Text>
                         </TouchableOpacity>
                       )}
 
-                      <Text style={styles.sectionHeading}>
-                        Chat Background Image {getBoostStageInfo(settingsGroup.boostCount || 0).allowBackground ? '(Unlocked)' : '(Unlocks at Stage 2)'}
+                      <Text style={[styles.sectionHeading, alignStyle]}>
+                        {getBoostStageInfo(settingsGroup.boostCount || 0).allowBackground
+                          ? tr('messages_chat_bg_unlocked', 'Chat Background Image (Unlocked)')
+                          : tr('messages_chat_bg_stage2', 'Chat Background Image (Unlocks at Stage 2)')}
                       </Text>
-                      <View style={styles.wallpaperActionsRow}>
+                      <View style={[styles.wallpaperActionsRow, rowDir]}>
                         <TouchableOpacity
                           style={[
                             styles.wallpaperPrimaryBtn,
+                            rowDir,
                             (!isCurrentUserGroupAdmin(settingsGroup) ||
                               !getBoostStageInfo(settingsGroup.boostCount || 0).allowBackground) && { opacity: 0.5 },
                           ]}
@@ -6103,7 +6691,9 @@ export default function MessagesScreen() {
                         >
                           <Ionicons name="image-outline" size={16} color="#09090B" />
                           <Text style={styles.wallpaperPrimaryBtnText}>
-                            {settingsGroup.wallpaperUrl ? 'Change Background' : 'Set Background Image'}
+                            {settingsGroup.wallpaperUrl
+                              ? tr('messages_change_bg_btn', 'Change Background')
+                              : tr('messages_set_bg_btn', 'Set Background Image')}
                           </Text>
                         </TouchableOpacity>
 
@@ -6112,7 +6702,9 @@ export default function MessagesScreen() {
                             style={styles.wallpaperClearBtn}
                             onPress={() => handleClearGroupWallpaper(settingsGroup)}
                           >
-                            <Text style={styles.wallpaperClearBtnText}>Remove</Text>
+                            <Text style={styles.wallpaperClearBtnText}>
+                              {tr('messages_remove_btn', 'Remove')}
+                            </Text>
                           </TouchableOpacity>
                         )}
                       </View>
@@ -6127,33 +6719,41 @@ export default function MessagesScreen() {
 
                       {isCurrentUserGroupAdmin(settingsGroup) && (
                         <>
-                          <Text style={[styles.sectionHeading, { marginTop: 20 }]}>
-                            Pending Join Requests ({settingsGroup.pendingRequests.length})
+                          <Text style={[styles.sectionHeading, alignStyle, { marginTop: 20 }]}>
+                            {tr('messages_pending_requests_heading', 'Pending Join Requests ({count})', {
+                              count: settingsGroup.pendingRequests.length,
+                            })}
                           </Text>
 
                           {settingsGroup.pendingRequests.length === 0 ? (
-                            <Text style={styles.mutedNote}>No pending requests right now.</Text>
+                            <Text style={[styles.mutedNote, alignStyle]}>
+                              {tr('messages_no_pending_requests', 'No pending requests right now.')}
+                            </Text>
                           ) : (
                             settingsGroup.pendingRequests.map(reqUid => {
                               const reqUser = allUsers.find(u => u.uid === reqUid);
                               const reqName = getDisplayName(reqUser) || reqUid;
                               return (
-                                <View key={reqUid} style={styles.manageRow}>
+                                <View key={reqUid} style={[styles.manageRow, rowDir]}>
                                   <TouchableOpacity onPress={() => handleOpenUserProfile(reqUid, reqName)}>
-                                    <Text style={styles.cardTitle}>{reqName}</Text>
+                                    <Text style={[styles.cardTitle, alignStyle]}>{reqName}</Text>
                                   </TouchableOpacity>
-                                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                                  <View style={[rowDir, { gap: 8 }]}>
                                     <TouchableOpacity
                                       style={styles.approveBtn}
                                       onPress={() => handleApproveGroupRequest(settingsGroup, reqUid)}
                                     >
-                                      <Text style={styles.approveBtnText}>Approve</Text>
+                                      <Text style={styles.approveBtnText}>
+                                        {tr('messages_approve_btn', 'Approve')}
+                                      </Text>
                                     </TouchableOpacity>
                                     <TouchableOpacity
                                       style={styles.rejectBtn}
                                       onPress={() => handleRejectGroupRequest(settingsGroup, reqUid)}
                                     >
-                                      <Text style={styles.rejectBtnText}>Decline</Text>
+                                      <Text style={styles.rejectBtnText}>
+                                        {tr('messages_decline_btn', 'Decline')}
+                                      </Text>
                                     </TouchableOpacity>
                                   </View>
                                 </View>
@@ -6164,12 +6764,15 @@ export default function MessagesScreen() {
                       )}
 
                       <View style={styles.membershipActionsBox}>
-                        <Text style={styles.sectionHeading}>Group Membership</Text>
+                        <Text style={[styles.sectionHeading, alignStyle]}>
+                          {tr('messages_group_membership_heading', 'Group Membership')}
+                        </Text>
 
                         {isCurrentUserGroupMember(settingsGroup) && (
                           <TouchableOpacity
                             style={[
                               styles.leaveGroupBtn,
+                              rowDir,
                               leavingOrClosingGroup && { opacity: 0.6 },
                             ]}
                             onPress={() => handleLeaveGroup(settingsGroup)}
@@ -6177,7 +6780,9 @@ export default function MessagesScreen() {
                             activeOpacity={0.85}
                           >
                             <Ionicons name="exit-outline" size={18} color="#F97316" />
-                            <Text style={styles.leaveGroupBtnText}>Leave Group</Text>
+                            <Text style={styles.leaveGroupBtnText}>
+                              {tr('messages_leave_group_title', 'Leave Group')}
+                            </Text>
                           </TouchableOpacity>
                         )}
 
@@ -6185,6 +6790,7 @@ export default function MessagesScreen() {
                           <TouchableOpacity
                             style={[
                               styles.closeGroupBtn,
+                              rowDir,
                               leavingOrClosingGroup && { opacity: 0.6 },
                             ]}
                             onPress={() => handleCloseGroup(settingsGroup)}
@@ -6192,7 +6798,9 @@ export default function MessagesScreen() {
                             activeOpacity={0.85}
                           >
                             <Ionicons name="trash-outline" size={18} color="#EF4444" />
-                            <Text style={styles.closeGroupBtnText}>Close Group</Text>
+                            <Text style={styles.closeGroupBtnText}>
+                              {tr('messages_close_group_action', 'Close Group')}
+                            </Text>
                           </TouchableOpacity>
                         )}
                       </View>
@@ -6209,49 +6817,71 @@ export default function MessagesScreen() {
                     return (
                       <>
                         <View style={[styles.boostHeroCard, { borderColor: `${stageInfo.current.color}88` }]}>
-                          <View style={styles.boostHeroTop}>
+                          <View style={[styles.boostHeroTop, rowDir]}>
                             <View style={{ flex: 1 }}>
-                              <View style={[styles.boostStageChip, { backgroundColor: `${stageInfo.current.color}22`, borderColor: stageInfo.current.color }]}>
+                              <View
+                                style={[
+                                  styles.boostStageChip,
+                                  rowDir,
+                                  {
+                                    alignSelf: isRTL ? 'flex-end' : 'flex-start',
+                                    backgroundColor: `${stageInfo.current.color}22`,
+                                    borderColor: stageInfo.current.color,
+                                  },
+                                ]}
+                              >
                                 <Ionicons name="sparkles" size={12} color={stageInfo.current.color} />
                                 <Text style={[styles.boostStageChipText, { color: stageInfo.current.color }]}>
                                   {stageInfo.current.title}
                                 </Text>
                               </View>
-                              <Text style={styles.boostHeroSubtitle}>
+                              <Text style={[styles.boostHeroSubtitle, alignStyle]}>
                                 {stageInfo.current.exposureSummary}
                               </Text>
                             </View>
 
-                            <View style={styles.boostTotalBadge}>
+                            <View style={[styles.boostTotalBadge, rowDir]}>
                               <Ionicons name="rocket" size={15} color="#09090B" />
                               <Text style={styles.boostTotalBadgeText}>{currentCount}</Text>
                             </View>
                           </View>
 
-                          <View style={styles.boostStatsStrip}>
+                          <View style={[styles.boostStatsStrip, rowDir]}>
                             <View style={styles.boostStatBox}>
-                              <Text style={styles.boostStatLabel}>Capacity</Text>
+                              <Text style={styles.boostStatLabel}>
+                                {tr('messages_boost_capacity', 'Capacity')}
+                              </Text>
                               <Text style={styles.boostStatValue}>
-                                {memberCount}/{stageInfo.maxMembersLabel}
+                                {memberCount}/{stageInfo.maxMembers === null ? '∞' : stageInfo.maxMembersLabel}
                               </Text>
                             </View>
                             <View style={styles.boostStatDivider} />
                             <View style={styles.boostStatBox}>
-                              <Text style={styles.boostStatLabel}>Chat Wallpaper</Text>
+                              <Text style={styles.boostStatLabel}>
+                                {tr('messages_boost_wallpaper', 'Chat Wallpaper')}
+                              </Text>
                               <Text
                                 style={[
                                   styles.boostStatValue,
                                   { color: stageInfo.allowBackground ? '#22C55E' : theme.textMuted },
                                 ]}
                               >
-                                {stageInfo.allowBackground ? 'Unlocked' : 'Stage 2+'}
+                                {stageInfo.allowBackground
+                                  ? tr('messages_unlocked_label', 'Unlocked')
+                                  : tr('messages_stage2_plus_label', 'Stage 2+')}
                               </Text>
                             </View>
                             <View style={styles.boostStatDivider} />
                             <View style={styles.boostStatBox}>
-                              <Text style={styles.boostStatLabel}>Next Milestone</Text>
+                              <Text style={styles.boostStatLabel}>
+                                {tr('messages_boost_next_milestone', 'Next Milestone')}
+                              </Text>
                               <Text style={[styles.boostStatValue, { color: '#EAB308' }]}>
-                                {stageInfo.nextStage ? `+${stageInfo.boostsToNext} boosts` : 'Max Tier'}
+                                {stageInfo.nextStage
+                                  ? tr('messages_plus_boosts', '+{count} boosts', {
+                                      count: stageInfo.boostsToNext,
+                                    })
+                                  : tr('messages_max_tier_label', 'Max Tier')}
                               </Text>
                             </View>
                           </View>
@@ -6268,20 +6898,36 @@ export default function MessagesScreen() {
                             />
                           </View>
 
-                          <Text style={styles.boostProgressCaption}>
+                          <Text style={[styles.boostProgressCaption, alignStyle]}>
                             {stageInfo.nextStage
-                              ? `${stageInfo.progressPercent}% toward ${stageInfo.nextStage.title} (${
-                                  stageInfo.nextStage.maxMembers === null
-                                    ? 'Unlimited members'
-                                    : `Up to ${stageInfo.nextStage.maxMembers} members`
-                                })`
-                              : 'All boost stages unlocked — maximum group capacity & visibility active.'}
+                              ? tr(
+                                  'messages_progress_toward_stage',
+                                  '{pct}% toward {title} ({cap})',
+                                  {
+                                    pct: stageInfo.progressPercent,
+                                    title: stageInfo.nextStage.title,
+                                    cap:
+                                      stageInfo.nextStage.maxMembers === null
+                                        ? tr('messages_unlimited_members', 'Unlimited members')
+                                        : tr('messages_up_to_members', 'Up to {max} members', {
+                                            max: stageInfo.nextStage.maxMembers,
+                                          }),
+                                  }
+                                )
+                              : tr(
+                                  'messages_all_stages_unlocked',
+                                  'All boost stages unlocked — maximum group capacity & visibility active.'
+                                )}
                           </Text>
                         </View>
 
-                        <View style={styles.boostSectionHeaderRow}>
-                          <Text style={styles.sectionHeading}>Boost Packs</Text>
-                          <Text style={styles.boostSectionHint}>Instant group upgrade</Text>
+                        <View style={[styles.boostSectionHeaderRow, rowDir]}>
+                          <Text style={[styles.sectionHeading, alignStyle]}>
+                            {tr('messages_boost_packs_heading', 'Boost Packs')}
+                          </Text>
+                          <Text style={styles.boostSectionHint}>
+                            {tr('messages_instant_upgrade', 'Instant group upgrade')}
+                          </Text>
                         </View>
 
                         {BOOST_PACKAGES.map(pkg => (
@@ -6289,6 +6935,7 @@ export default function MessagesScreen() {
                             key={pkg.id}
                             style={[
                               styles.boostPackCard,
+                              rowDir,
                               { borderColor: `${pkg.accentColor}66` },
                               purchasingBoost && { opacity: 0.6 },
                             ]}
@@ -6309,8 +6956,8 @@ export default function MessagesScreen() {
                             </View>
 
                             <View style={{ flex: 1 }}>
-                              <View style={styles.boostPackTitleRow}>
-                                <Text style={styles.boostPackTitle}>{pkg.label}</Text>
+                              <View style={[styles.boostPackTitleRow, rowDir]}>
+                                <Text style={[styles.boostPackTitle, alignStyle]}>{pkg.label}</Text>
                                 <View
                                   style={[
                                     styles.packTagPill,
@@ -6325,7 +6972,7 @@ export default function MessagesScreen() {
                                   </Text>
                                 </View>
                               </View>
-                              <Text style={styles.boostPackPerk} numberOfLines={2}>
+                              <Text style={[styles.boostPackPerk, alignStyle]} numberOfLines={2}>
                                 {pkg.perk}
                               </Text>
                             </View>
@@ -6336,9 +6983,13 @@ export default function MessagesScreen() {
                           </TouchableOpacity>
                         ))}
 
-                        <View style={[styles.boostSectionHeaderRow, { marginTop: 14 }]}>
-                          <Text style={styles.sectionHeading}>Stages & Capacity Roadmap</Text>
-                          <Text style={styles.boostSectionHint}>6 Tiers</Text>
+                        <View style={[styles.boostSectionHeaderRow, rowDir, { marginTop: 14 }]}>
+                          <Text style={[styles.sectionHeading, alignStyle]}>
+                            {tr('messages_stages_roadmap_heading', 'Stages & Capacity Roadmap')}
+                          </Text>
+                          <Text style={styles.boostSectionHint}>
+                            {tr('messages_six_tiers', '6 Tiers')}
+                          </Text>
                         </View>
 
                         {BOOST_STAGES.map(st => {
@@ -6349,6 +7000,7 @@ export default function MessagesScreen() {
                               key={st.stage}
                               style={[
                                 styles.stageRoadmapCard,
+                                rowDir,
                                 {
                                   borderColor: isCurrentStage
                                     ? st.color
@@ -6379,23 +7031,30 @@ export default function MessagesScreen() {
                               </View>
 
                               <View style={{ flex: 1 }}>
-                                <View style={styles.stageTitleLine}>
+                                <View style={[styles.stageTitleLine, rowDir]}>
                                   <Text
                                     style={[
                                       styles.stageCardTitle,
+                                      alignStyle,
                                       { color: unlocked ? st.color : theme.textSecondary },
                                     ]}
                                   >
                                     {st.title}
                                   </Text>
                                   <Text style={styles.stageThresholdTag}>
-                                    {st.minBoosts === 0 ? '0+ boosts' : `${st.minBoosts}+ boosts`}
+                                    {st.minBoosts === 0
+                                      ? tr('messages_zero_plus_boosts', '0+ boosts')
+                                      : tr('messages_n_plus_boosts', '{count}+ boosts', {
+                                          count: st.minBoosts,
+                                        })}
                                   </Text>
                                 </View>
-                                <Text style={styles.stageCardSub}>
+                                <Text style={[styles.stageCardSub, alignStyle]}>
                                   {st.maxMembers === null
-                                    ? 'Unlimited members'
-                                    : `Up to ${st.maxMembers} members`}{' '}
+                                    ? tr('messages_unlimited_members', 'Unlimited members')
+                                    : tr('messages_up_to_members', 'Up to {max} members', {
+                                        max: st.maxMembers,
+                                      })}{' '}
 - {st.exposureSummary}
                                 </Text>
                               </View>
@@ -6414,13 +7073,20 @@ export default function MessagesScreen() {
 
                   {groupSettingsSection === 'media' && (
                     <>
-                      <Text style={styles.sectionHeading}>
-                        Media History ({groupMediaItems.length}) • Tap to open
+                      <Text style={[styles.sectionHeading, alignStyle]}>
+                        {tr('messages_group_media_history_hint', 'Media History ({count}) • Tap to open', {
+                          count: groupMediaItems.length,
+                        })}
                       </Text>
                       {groupMediaItems.length === 0 ? (
-                        <Text style={styles.mutedNote}>No photos or videos shared in this group yet.</Text>
+                        <Text style={[styles.mutedNote, alignStyle]}>
+                          {tr(
+                            'messages_no_media_group',
+                            'No photos or videos shared in this group yet.'
+                          )}
+                        </Text>
                       ) : (
-                        <View style={styles.mediaGrid}>
+                        <View style={[styles.mediaGrid, rowDir]}>
                           {groupMediaItems.map(media => (
                             <TouchableOpacity
                               key={media.id}
@@ -6452,7 +7118,7 @@ export default function MessagesScreen() {
                               ) : (
                                 <Image source={{ uri: media.uri }} style={styles.mediaTileImg} resizeMode="cover" />
                               )}
-                              <Text style={styles.mediaTileCaption} numberOfLines={1}>
+                              <Text style={[styles.mediaTileCaption, alignStyle]} numberOfLines={1}>
                                 {media.type === 'video' ? '🎬 ' : '🖼️ '}
                                 {media.senderName}
                               </Text>
@@ -6465,8 +7131,18 @@ export default function MessagesScreen() {
 
                   {groupSettingsSection === 'members' && (
                     <>
-                      <Text style={styles.sectionHeading}>
-                        Members & Admins ({Array.from(new Set([...settingsGroup.admins, ...settingsGroup.members])).length}/{getBoostStageInfo(settingsGroup.boostCount || 0).maxMembersLabel}) • Tap name for profile
+                      <Text style={[styles.sectionHeading, alignStyle]}>
+                        {tr(
+                          'messages_members_admins_heading',
+                          'Members & Admins ({count}/{max}) • Tap name for profile',
+                          {
+                            count: Array.from(new Set([...settingsGroup.admins, ...settingsGroup.members])).length,
+                            max:
+                              getBoostStageInfo(settingsGroup.boostCount || 0).maxMembers === null
+                                ? '∞'
+                                : getBoostStageInfo(settingsGroup.boostCount || 0).maxMembersLabel,
+                          }
+                        )}
                       </Text>
 
                       {Array.from(new Set([...settingsGroup.admins, ...settingsGroup.members])).map(mUid => {
@@ -6477,9 +7153,9 @@ export default function MessagesScreen() {
                         const canManageOther = isCurrentUserGroupAdmin(settingsGroup) && !isOwner;
 
                         return (
-                          <View key={mUid} style={styles.manageRow}>
+                          <View key={mUid} style={[styles.manageRow, rowDir]}>
                             <TouchableOpacity
-                              style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}
+                              style={[rowDir, { alignItems: 'center', gap: 10, flex: 1 }]}
                               onPress={() => handleOpenUserProfile(mUid, mName)}
                             >
                               <View style={styles.smallAvatar}>
@@ -6490,43 +7166,44 @@ export default function MessagesScreen() {
                                 )}
                               </View>
                               <View style={{ flex: 1 }}>
-                                <Text style={[styles.cardTitle, { color: getSenderNameColor(mUid) }]} numberOfLines={1}>
+                                <Text style={[styles.cardTitle, alignStyle]} numberOfLines={1}>
                                   {mName}
                                 </Text>
-                                <Text style={styles.cardSubtitle}>
-                                  {isOwner ? 'Group Creator (Protected)' : isAdmin ? 'Admin' : 'Member'}
+                                <Text style={[styles.cardSubtitle, alignStyle]}>
+                                  {isOwner
+                                    ? tr('messages_role_creator', 'Group Creator')
+                                    : isAdmin
+                                    ? tr('messages_role_admin', 'Group Admin')
+                                    : tr('messages_role_member', 'Member')}
                                 </Text>
                               </View>
                             </TouchableOpacity>
 
                             {canManageOther && (
-                              <View style={{ flexDirection: 'row', gap: 5 }}>
+                              <View style={[rowDir, { gap: 6 }]}>
                                 <TouchableOpacity
-                                  style={[styles.roleToggleBtn, isAdmin && styles.roleToggleBtnActive]}
+                                  style={[styles.adminRoleBtn, isAdmin && styles.adminRoleBtnActive]}
                                   onPress={() => handleToggleGroupAdmin(settingsGroup, mUid)}
                                 >
-                                  <Text
-                                    style={[
-                                      styles.roleToggleText,
-                                      isAdmin && { color: '#EF4444' },
-                                    ]}
-                                  >
-                                    {isAdmin ? 'Demote' : 'Admin'}
+                                  <Text style={[styles.adminRoleBtnText, isAdmin && { color: '#09090B' }]}>
+                                    {isAdmin
+                                      ? tr('messages_remove_admin_btn', 'Remove Admin')
+                                      : tr('messages_make_admin_btn', 'Make Admin')}
                                   </Text>
                                 </TouchableOpacity>
 
                                 <TouchableOpacity
-                                  style={styles.kickBtn}
+                                  style={styles.kickMiniBtn}
                                   onPress={() => handleKickUserFromGroup(settingsGroup, mUid)}
                                 >
-                                  <Text style={styles.kickBtnText}>Kick</Text>
+                                  <Ionicons name="walk-outline" size={15} color="#F97316" />
                                 </TouchableOpacity>
 
                                 <TouchableOpacity
-                                  style={styles.rejectBtn}
+                                  style={styles.banMiniBtn}
                                   onPress={() => handleBanUserFromGroup(settingsGroup, mUid)}
                                 >
-                                  <Text style={styles.rejectBtnText}>Ban</Text>
+                                  <Ionicons name="ban-outline" size={15} color="#EF4444" />
                                 </TouchableOpacity>
                               </View>
                             )}
@@ -6534,46 +7211,56 @@ export default function MessagesScreen() {
                         );
                       })}
 
-                      {isCurrentUserGroupAdmin(settingsGroup) && (settingsGroup.bannedUsers?.length || 0) > 0 && (
-                        <>
-                          <Text style={[styles.sectionHeading, { marginTop: 18 }]}>
-                            Banned Users ({settingsGroup.bannedUsers.length})
-                          </Text>
-                          {settingsGroup.bannedUsers.map(bUid => {
-                            const bUser = allUsers.find(u => u.uid === bUid);
-                            const bName = getDisplayName(bUser) || bUid;
-                            return (
-                              <View key={bUid} style={styles.manageRow}>
-                                <TouchableOpacity onPress={() => handleOpenUserProfile(bUid, bName)}>
-                                  <Text style={styles.cardTitle}>{bName}</Text>
-                                </TouchableOpacity>
-                                <TouchableOpacity
-                                  style={styles.approveBtn}
-                                  onPress={() => handleUnbanUserFromGroup(settingsGroup, bUid)}
-                                >
-                                  <Text style={styles.approveBtnText}>Unban</Text>
-                                </TouchableOpacity>
-                              </View>
-                            );
-                          })}
-                        </>
-                      )}
+                      {isCurrentUserGroupAdmin(settingsGroup) &&
+                        Array.isArray(settingsGroup.bannedUsers) &&
+                        settingsGroup.bannedUsers.length > 0 && (
+                          <>
+                            <Text style={[styles.sectionHeading, alignStyle, { marginTop: 22 }]}>
+                              {tr('messages_banned_users_heading', 'Banned Users ({count})', {
+                                count: settingsGroup.bannedUsers.length,
+                              })}
+                            </Text>
+                            {settingsGroup.bannedUsers.map(bUid => {
+                              const bUser = allUsers.find(u => u.uid === bUid);
+                              const bName = getDisplayName(bUser) || bUid;
+                              return (
+                                <View key={bUid} style={[styles.manageRow, rowDir]}>
+                                  <TouchableOpacity onPress={() => handleOpenUserProfile(bUid, bName)}>
+                                    <Text style={[styles.cardTitle, alignStyle]}>{bName}</Text>
+                                  </TouchableOpacity>
+                                  <TouchableOpacity
+                                    style={styles.unbanBtn}
+                                    onPress={() => handleUnbanUserFromGroup(settingsGroup, bUid)}
+                                  >
+                                    <Text style={styles.unbanBtnText}>
+                                      {tr('messages_unban_action', 'Unban')}
+                                    </Text>
+                                  </TouchableOpacity>
+                                </View>
+                              );
+                            })}
+                          </>
+                        )}
                     </>
                   )}
                 </ScrollView>
               </>
             ) : activeGroup ? (
               <>
-                <View style={styles.roomHeader}>
+                <View style={[styles.roomHeader, rowDir]}>
                   <TouchableOpacity
                     style={styles.backIconBtn}
                     onPress={closeAllChatRooms}
                   >
-                    <Ionicons name="arrow-back" size={20} color={theme.text} />
+                    <Ionicons
+                      name={isRTL ? 'arrow-forward' : 'arrow-back'}
+                      size={20}
+                      color={theme.text}
+                    />
                   </TouchableOpacity>
 
                   <TouchableOpacity
-                    style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}
+                    style={{ flex: 1 }}
                     onPress={() => {
                       if (isMemberInActiveGroup) {
                         handleOpenGroupSettings(activeGroup, 'overview');
@@ -6581,44 +7268,54 @@ export default function MessagesScreen() {
                     }}
                     activeOpacity={isMemberInActiveGroup ? 0.8 : 1}
                   >
-                    <View style={styles.groupHeaderAvatar}>
-                      {activeGroup.avatar ? (
-                        <Image source={{ uri: activeGroup.avatar }} style={styles.avatarImg} />
-                      ) : (
-                        <Text style={styles.avatarLetter}>
-                          {activeGroup.name?.[0]?.toUpperCase() || 'G'}
-                        </Text>
-                      )}
-                    </View>
-
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.roomTitle} numberOfLines={1}>
+                    <View style={[rowDir, { alignItems: 'center', gap: 6 }]}>
+                      <Text style={[styles.roomTitle, alignStyle]} numberOfLines={1}>
                         {activeGroup.name}
                       </Text>
-                      <Text style={styles.roomSubtitle}>
-                        {Array.from(new Set([...activeGroup.admins, ...activeGroup.members])).length}/{activeGroupStageInfo.maxMembersLabel} members • {activeGroup.boostCount || 0} boosts
-                        {isMemberInActiveGroup ? ' • Tap row for settings' : ' • Live preview'}
-                      </Text>
+                      <View
+                        style={[
+                          styles.boostBadgeSmall,
+                          rowDir,
+                          { borderColor: activeGroupStageInfo.current.color },
+                        ]}
+                      >
+                        <Ionicons name="rocket" size={10} color={activeGroupStageInfo.current.color} />
+                        <Text
+                          style={[
+                            styles.boostBadgeSmallText,
+                            { color: activeGroupStageInfo.current.color },
+                          ]}
+                        >
+                          {activeGroup.boostCount || 0} • {activeGroupStageInfo.current.shortBadge}
+                        </Text>
+                      </View>
                     </View>
-
-                    {isMemberInActiveGroup && (
-                      <Ionicons name="chevron-forward" size={18} color="#EAB308" />
-                    )}
                   </TouchableOpacity>
+
+                  {isMemberInActiveGroup && (
+                    <TouchableOpacity
+                      style={styles.backIconBtn}
+                      onPress={() => handleOpenGroupSettings(activeGroup, 'overview')}
+                    >
+                      <Ionicons name="options-outline" size={18} color="#EAB308" />
+                    </TouchableOpacity>
+                  )}
                 </View>
 
                 {activeGroup.pinnedMessage && (
                   <TouchableOpacity
-                    style={styles.pinnedBanner}
+                    style={[styles.pinnedBanner, rowDir]}
                     onPress={() => handleJumpToGroupMessage(activeGroup.pinnedMessage!.id)}
                     activeOpacity={0.85}
                   >
                     <Ionicons name="pin" size={14} color="#EAB308" />
                     <View style={{ flex: 1 }}>
-                      <Text style={styles.pinnedBannerTitle} numberOfLines={1}>
-                        Pinned by {activeGroup.pinnedMessage.senderName}
+                      <Text style={[styles.pinnedBannerTitle, alignStyle]} numberOfLines={1}>
+                        {tr('messages_pinned_by', 'Pinned by {name}', {
+                          name: activeGroup.pinnedMessage.senderName,
+                        })}
                       </Text>
-                      <Text style={styles.pinnedBannerText} numberOfLines={1}>
+                      <Text style={[styles.pinnedBannerText, alignStyle]} numberOfLines={1}>
                         {activeGroup.pinnedMessage.text}
                       </Text>
                     </View>
@@ -6633,404 +7330,450 @@ export default function MessagesScreen() {
                   </TouchableOpacity>
                 )}
 
-                <View style={{ flex: 1, overflow: 'hidden', borderRadius: 14, marginTop: 8 }}>
-                  {activeGroupWallpaper && activeGroupStageInfo.allowBackground ? (
-                    <ImageBackground
-                      source={{ uri: activeGroupWallpaper }}
-                      style={{ flex: 1 }}
-                      imageStyle={{ opacity: 0.25 }}
-                    >
-                      <ScrollView
-                        ref={(el: any) => {
-                          groupScrollRef.current = el;
-                        }}
-                        style={styles.messagesScroll}
-                        contentContainerStyle={{ paddingVertical: 12 }}
-                        showsVerticalScrollIndicator={false}
-                        keyboardShouldPersistTaps="handled"
-                      >
-                        {groupMessages.length === 0 ? (
-                          <Text style={styles.emptyChatHint}>No messages in this group yet.</Text>
-                        ) : (
-                          groupMessages.map(msg => {
-                            const isMe = msg.senderId === currentUserId;
-                            const canReplyMsg = !isMe;
-                            const senderObj = allUsers.find(u => u.uid === msg.senderId);
-                            const senderName = isMe
-                              ? getDisplayName(currentUser)
-                              : msg.senderName || getDisplayName(senderObj);
-                            const nameColor = getSenderNameColor(msg.senderId || senderName);
-                            const senderIsAdmin =
-                              !!msg.senderId &&
-                              (activeGroup.admins.includes(msg.senderId) ||
-                                activeGroup.creatorId === msg.senderId);
-                            const { imageUri, videoUri } = resolveMessageMedia(msg);
-                            const isHighlighted = highlightedMessageId === msg.id;
-                            const reactionEntries = Object.entries(msg.reactions || {}).filter(
-                              ([, uids]) => Array.isArray(uids) && uids.length > 0
-                            );
-                            const openGroupSheet = () =>
-                              setMessageActionSheet({
-                                scope: 'group',
-                                group: activeGroup,
-                                message: msg,
-                              });
+                {!isMemberInActiveGroup ? (
+                  <View style={styles.lockedGroupPanel}>
+                    <Ionicons
+                      name={activeGroup.accessMode === 'private' ? 'lock-closed' : 'people'}
+                      size={40}
+                      color={activeGroup.accessMode === 'private' ? '#EAB308' : '#22C55E'}
+                    />
+                    <Text style={[styles.lockedTitle, alignStyle]}>{activeGroup.name}</Text>
+                    <Text style={[styles.lockedSubtitle, alignStyle]}>
+                      {activeGroup.description ||
+                        tr('messages_group_chat_fallback', 'Group chat')}
+                    </Text>
+                    <Text style={styles.lockedMeta}>
+                      {activeGroup.accessMode === 'private'
+                        ? tr('messages_privacy_private', 'Private')
+                        : tr('messages_privacy_public', 'Public')}{' '}
+                      •{' '}
+                      {tr('messages_members_fraction', '{count}/{max} members', {
+                        count: Array.from(new Set([...activeGroup.admins, ...activeGroup.members])).length,
+                        max:
+                          activeGroupStageInfo.maxMembers === null
+                            ? '∞'
+                            : activeGroupStageInfo.maxMembersLabel,
+                      })}
+                    </Text>
 
-                            return (
-                              <SwipeableMessageBubble
-                                key={msg.id}
-                                isMe={isMe}
-                                canReply={canReplyMsg}
-                                styles={styles}
-                                onLayout={e => {
-                                  messageOffsetsRef.current[msg.id] = e.nativeEvent.layout.y;
-                                }}
-                                onTriggerReply={() =>
-                                  setGroupReplyTarget(buildReplyPayload(msg, senderName))
-                                }
-                              >
-                                <TouchableOpacity
-                                  activeOpacity={0.95}
-                                  onLongPress={openGroupSheet}
-                                  delayLongPress={260}
-                                  style={[styles.bubbleRow, isMe ? styles.bubbleRight : styles.bubbleLeft]}
-                                >
-                                  <View
-                                    style={[
-                                      styles.bubble,
-                                      isMe ? styles.bubbleMe : styles.bubbleOther,
-                                      isHighlighted && styles.highlightedBubble,
-                                    ]}
+                    <TouchableOpacity
+                      style={[
+                        styles.joinGroupBigBtn,
+                        activeGroup.accessMode === 'private'
+                          ? { backgroundColor: '#EAB308' }
+                          : { backgroundColor: '#22C55E' },
+                      ]}
+                      onPress={() => handleJoinOrRequestGroup(activeGroup)}
+                    >
+                      <Text style={styles.joinGroupBigBtnText}>
+                        {activeGroup.accessMode === 'public'
+                          ? tr('messages_join_group_btn', 'Join Group')
+                          : activeGroup.pendingRequests.includes(currentUserId)
+                          ? tr('messages_cancel_request_btn', 'Cancel Request')
+                          : tr('messages_request_join_btn', 'Request to Join')}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : (
+                  <>
+                    <View style={{ flex: 1, overflow: 'hidden', borderRadius: 14, marginTop: 8 }}>
+                      {activeGroupWallpaper ? (
+                        <ImageBackground
+                          source={{ uri: activeGroupWallpaper }}
+                          style={{ flex: 1 }}
+                          imageStyle={{ opacity: 0.25 }}
+                        >
+                          <ScrollView
+                            ref={(el: any) => {
+                              groupScrollRef.current = el;
+                            }}
+                            style={styles.messagesScroll}
+                            contentContainerStyle={{ paddingVertical: 12 }}
+                            showsVerticalScrollIndicator={false}
+                            keyboardShouldPersistTaps="handled"
+                          >
+                            {groupMessages.length === 0 ? (
+                              <Text style={styles.emptyChatHint}>
+                                {tr(
+                                  'messages_empty_group_room',
+                                  'No messages yet. Say hello to the group!'
+                                )}
+                              </Text>
+                            ) : (
+                              groupMessages.map(msg => {
+                                const isMe = msg.senderId === currentUserId;
+                                const canReplyMsg = !isMe;
+                                const { imageUri, videoUri } = resolveMessageMedia(msg);
+                                const isHighlighted = highlightedMessageId === msg.id;
+                                const senderUser = allUsers.find(u => u.uid === msg.senderId);
+                                const senderDisplay = isMe
+                                  ? getDisplayName(currentUser)
+                                  : msg.senderName || getDisplayName(senderUser) || 'Player';
+                                const senderNameColor = getSenderNameColor(msg.senderId || senderDisplay);
+                                const reactionEntries = Object.entries(msg.reactions || {}).filter(
+                                  ([, uids]) => Array.isArray(uids) && uids.length > 0
+                                );
+                                const openSheet = () =>
+                                  setMessageActionSheet({
+                                    scope: 'group',
+                                    group: activeGroup,
+                                    message: msg,
+                                  });
+
+                                return (
+                                  <SwipeableMessageBubble
+                                    key={msg.id}
+                                    isMe={isMe}
+                                    canReply={canReplyMsg}
+                                    styles={styles}
+                                    onLayout={e => {
+                                      messageOffsetsRef.current[msg.id] = e.nativeEvent.layout.y;
+                                    }}
+                                    onTriggerReply={() =>
+                                      setGroupReplyTarget(buildReplyPayload(msg, senderDisplay))
+                                    }
                                   >
                                     <TouchableOpacity
-                                      onPress={() => handleOpenUserProfile(msg.senderId, senderName)}
-                                      activeOpacity={0.75}
-                                      style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 3 }}
+                                      activeOpacity={0.95}
+                                      onLongPress={openSheet}
+                                      delayLongPress={260}
+                                      style={[styles.bubbleRow, isMe ? styles.bubbleRight : styles.bubbleLeft]}
                                     >
-                                      <Text
+                                      <View
                                         style={[
-                                          styles.senderTag,
-                                          { color: isMe ? '#09090B' : nameColor },
+                                          styles.bubble,
+                                          isMe ? styles.bubbleMe : styles.bubbleOther,
+                                          isHighlighted && styles.highlightedBubble,
                                         ]}
                                       >
-                                        {senderName}
-                                      </Text>
-                                      {senderIsAdmin && <Text style={styles.adminTag}>ADMIN</Text>}
+                                        {!isMe && (
+                                          <TouchableOpacity
+                                            onPress={() => handleOpenUserProfile(msg.senderId, senderDisplay)}
+                                            style={[rowDir, { alignItems: 'center', gap: 4, marginBottom: 3 }]}
+                                          >
+                                            <Text style={[styles.senderName, alignStyle, { color: senderNameColor }]}>
+                                              {senderDisplay}
+                                            </Text>
+                                            {senderUser?.isVip && (
+                                              <Ionicons name="checkmark-circle" size={12} color="#EAB308" />
+                                            )}
+                                          </TouchableOpacity>
+                                        )}
+                                        {msg.replyTo && (
+                                          <TouchableOpacity
+                                            activeOpacity={0.8}
+                                            onPress={() => handleJumpToGroupMessage(msg.replyTo!.messageId)}
+                                            style={[
+                                              styles.replyQuoteBox,
+                                              isMe ? styles.replyQuoteBoxMe : styles.replyQuoteBoxOther,
+                                            ]}
+                                          >
+                                            <Text
+                                              style={[
+                                                styles.replyQuoteAuthor,
+                                                alignStyle,
+                                                isMe && { color: '#09090B' },
+                                              ]}
+                                              numberOfLines={1}
+                                            >
+                                              {msg.replyTo.senderName}
+                                            </Text>
+                                            <Text
+                                              style={[
+                                                styles.replyQuoteText,
+                                                alignStyle,
+                                                isMe && { color: '#27272A' },
+                                              ]}
+                                              numberOfLines={2}
+                                            >
+                                              {msg.replyTo.text}
+                                            </Text>
+                                          </TouchableOpacity>
+                                        )}
+                                        {videoUri && (
+                                          <ChatVideoPreview
+                                            uri={videoUri}
+                                            style={styles.chatInlineVideo}
+                                            styles={styles}
+                                            onLongPress={openSheet}
+                                            onPress={() =>
+                                              handleOpenMediaLightbox({
+                                                uri: videoUri,
+                                                type: 'video',
+                                                caption: msg.text,
+                                                senderName: senderDisplay,
+                                              })
+                                            }
+                                          />
+                                        )}
+                                        {imageUri && (
+                                          <TouchableOpacity
+                                            activeOpacity={0.88}
+                                            onLongPress={openSheet}
+                                            delayLongPress={260}
+                                            onPress={() =>
+                                              handleOpenMediaLightbox({
+                                                uri: imageUri,
+                                                type: 'image',
+                                                caption: msg.text,
+                                                senderName: senderDisplay,
+                                              })
+                                            }
+                                          >
+                                            <Image
+                                              source={{ uri: imageUri }}
+                                              style={styles.chatInlineMedia}
+                                              resizeMode="cover"
+                                            />
+                                          </TouchableOpacity>
+                                        )}
+                                        {!!msg.text && (
+                                          <Text
+                                            style={[
+                                              styles.bubbleText,
+                                              alignStyle,
+                                              isMe && { color: '#09090B' },
+                                            ]}
+                                          >
+                                            {msg.text}
+                                            {msg.edited
+                                              ? ` (${tr('messages_edited_tag', 'edited')})`
+                                              : ''}
+                                          </Text>
+                                        )}
+                                        <Text style={[styles.bubbleTime, isMe && { color: '#27272A' }]}>
+                                          {formatTimeShort(msg.createdAt)}
+                                        </Text>
+
+                                        {reactionEntries.length > 0 && (
+                                          <View style={[styles.reactionsRow, rowDir]}>
+                                            {reactionEntries.map(([emoji, uids]) => {
+                                              const mine = uids.includes(currentUserId);
+                                              return (
+                                                <TouchableOpacity
+                                                  key={emoji}
+                                                  style={[styles.reactionChip, mine && styles.reactionChipMine]}
+                                                  onPress={() =>
+                                                    handleToggleEmojiReaction(
+                                                      { scope: 'group', groupId: activeGroup.id, message: msg },
+                                                      emoji
+                                                    )
+                                                  }
+                                                >
+                                                  <Text style={styles.reactionChipText}>
+                                                    {emoji} {uids.length}
+                                                  </Text>
+                                                </TouchableOpacity>
+                                              );
+                                            })}
+                                          </View>
+                                        )}
+                                      </View>
                                     </TouchableOpacity>
-                                    {msg.replyTo && (
-                                      <TouchableOpacity
-                                        activeOpacity={0.8}
-                                        onPress={() => handleJumpToGroupMessage(msg.replyTo!.messageId)}
-                                        style={[
-                                          styles.replyQuoteBox,
-                                          isMe ? styles.replyQuoteBoxMe : styles.replyQuoteBoxOther,
-                                        ]}
-                                      >
-                                        <Text
-                                          style={[
-                                            styles.replyQuoteAuthor,
-                                            {
-                                              color: isMe
-                                                ? '#09090B'
-                                                : getSenderNameColor(
-                                                    msg.replyTo.senderId || msg.replyTo.senderName
-                                                  ),
-                                            },
-                                          ]}
-                                          numberOfLines={1}
+                                  </SwipeableMessageBubble>
+                                );
+                              })
+                            )}
+                          </ScrollView>
+                        </ImageBackground>
+                      ) : (
+                        <ScrollView
+                          ref={(el: any) => {
+                            groupScrollRef.current = el;
+                          }}
+                          style={styles.messagesScroll}
+                          contentContainerStyle={{ paddingVertical: 12 }}
+                          showsVerticalScrollIndicator={false}
+                          keyboardShouldPersistTaps="handled"
+                        >
+                          {groupMessages.length === 0 ? (
+                            <Text style={styles.emptyChatHint}>
+                              {tr(
+                                'messages_empty_group_room',
+                                'No messages yet. Say hello to the group!'
+                              )}
+                            </Text>
+                          ) : (
+                            groupMessages.map(msg => {
+                              const isMe = msg.senderId === currentUserId;
+                              const canReplyMsg = !isMe;
+                              const { imageUri, videoUri } = resolveMessageMedia(msg);
+                              const isHighlighted = highlightedMessageId === msg.id;
+                              const senderUser = allUsers.find(u => u.uid === msg.senderId);
+                              const senderDisplay = isMe
+                                ? getDisplayName(currentUser)
+                                : msg.senderName || getDisplayName(senderUser) || 'Player';
+                              const senderNameColor = getSenderNameColor(msg.senderId || senderDisplay);
+                              const reactionEntries = Object.entries(msg.reactions || {}).filter(
+                                ([, uids]) => Array.isArray(uids) && uids.length > 0
+                              );
+                              const openSheet = () =>
+                                setMessageActionSheet({
+                                  scope: 'group',
+                                  group: activeGroup,
+                                  message: msg,
+                                });
+
+                              return (
+                                <SwipeableMessageBubble
+                                  key={msg.id}
+                                  isMe={isMe}
+                                  canReply={canReplyMsg}
+                                  styles={styles}
+                                  onLayout={e => {
+                                    messageOffsetsRef.current[msg.id] = e.nativeEvent.layout.y;
+                                  }}
+                                  onTriggerReply={() =>
+                                    setGroupReplyTarget(buildReplyPayload(msg, senderDisplay))
+                                  }
+                                >
+                                  <TouchableOpacity
+                                    activeOpacity={0.95}
+                                    onLongPress={openSheet}
+                                    delayLongPress={260}
+                                    style={[styles.bubbleRow, isMe ? styles.bubbleRight : styles.bubbleLeft]}
+                                  >
+                                    <View
+                                      style={[
+                                        styles.bubble,
+                                        isMe ? styles.bubbleMe : styles.bubbleOther,
+                                        isHighlighted && styles.highlightedBubble,
+                                      ]}
+                                    >
+                                      {!isMe && (
+                                        <TouchableOpacity
+                                          onPress={() => handleOpenUserProfile(msg.senderId, senderDisplay)}
+                                          style={[rowDir, { alignItems: 'center', gap: 4, marginBottom: 3 }]}
                                         >
-                                          {msg.replyTo.senderName}
-                                        </Text>
-                                        <Text
+                                          <Text style={[styles.senderName, alignStyle, { color: senderNameColor }]}>
+                                            {senderDisplay}
+                                          </Text>
+                                          {senderUser?.isVip && (
+                                            <Ionicons name="checkmark-circle" size={12} color="#EAB308" />
+                                          )}
+                                        </TouchableOpacity>
+                                      )}
+                                      {msg.replyTo && (
+                                        <TouchableOpacity
+                                          activeOpacity={0.8}
+                                          onPress={() => handleJumpToGroupMessage(msg.replyTo!.messageId)}
                                           style={[
-                                            styles.replyQuoteText,
-                                            isMe && { color: '#27272A' },
+                                            styles.replyQuoteBox,
+                                            isMe ? styles.replyQuoteBoxMe : styles.replyQuoteBoxOther,
                                           ]}
-                                          numberOfLines={2}
                                         >
-                                          {msg.replyTo.text}
-                                        </Text>
-                                      </TouchableOpacity>
-                                    )}
-                                    {videoUri && (
-                                      <ChatVideoPreview
-                                        uri={videoUri}
-                                        style={styles.chatInlineVideo}
-                                        styles={styles}
-                                        onLongPress={openGroupSheet}
-                                        onPress={() =>
-                                          handleOpenMediaLightbox({
-                                            uri: videoUri,
-                                            type: 'video',
-                                            caption: msg.text,
-                                            senderName,
-                                          })
-                                        }
-                                      />
-                                    )}
-                                    {imageUri && (
-                                      <TouchableOpacity
-                                        activeOpacity={0.88}
-                                        onLongPress={openGroupSheet}
-                                        delayLongPress={260}
-                                        onPress={() =>
-                                          handleOpenMediaLightbox({
-                                            uri: imageUri,
-                                            type: 'image',
-                                            caption: msg.text,
-                                            senderName,
-                                          })
-                                        }
-                                      >
-                                        <Image
-                                          source={{ uri: imageUri }}
-                                          style={styles.chatInlineMedia}
-                                          resizeMode="cover"
+                                          <Text
+                                            style={[
+                                              styles.replyQuoteAuthor,
+                                              alignStyle,
+                                              isMe && { color: '#09090B' },
+                                            ]}
+                                            numberOfLines={1}
+                                          >
+                                            {msg.replyTo.senderName}
+                                          </Text>
+                                          <Text
+                                            style={[
+                                              styles.replyQuoteText,
+                                              alignStyle,
+                                              isMe && { color: '#27272A' },
+                                            ]}
+                                            numberOfLines={2}
+                                          >
+                                            {msg.replyTo.text}
+                                          </Text>
+                                        </TouchableOpacity>
+                                      )}
+                                      {videoUri && (
+                                        <ChatVideoPreview
+                                          uri={videoUri}
+                                          style={styles.chatInlineVideo}
+                                          styles={styles}
+                                          onLongPress={openSheet}
+                                          onPress={() =>
+                                            handleOpenMediaLightbox({
+                                              uri: videoUri,
+                                              type: 'video',
+                                              caption: msg.text,
+                                              senderName: senderDisplay,
+                                            })
+                                          }
                                         />
-                                      </TouchableOpacity>
-                                    )}
-                                    {!!msg.text && (
-                                      <Text style={[styles.bubbleText, isMe && { color: '#09090B' }]}>
-                                        {msg.text}
-                                        {msg.edited ? ' (edited)' : ''}
-                                      </Text>
-                                    )}
-                                    <View style={styles.bubbleFooterRow}>
+                                      )}
+                                      {imageUri && (
+                                        <TouchableOpacity
+                                          activeOpacity={0.88}
+                                          onLongPress={openSheet}
+                                          delayLongPress={260}
+                                          onPress={() =>
+                                            handleOpenMediaLightbox({
+                                              uri: imageUri,
+                                              type: 'image',
+                                              caption: msg.text,
+                                              senderName: senderDisplay,
+                                            })
+                                          }
+                                        >
+                                          <Image
+                                            source={{ uri: imageUri }}
+                                            style={styles.chatInlineMedia}
+                                            resizeMode="cover"
+                                          />
+                                        </TouchableOpacity>
+                                      )}
+                                      {!!msg.text && (
+                                        <Text
+                                          style={[
+                                            styles.bubbleText,
+                                            alignStyle,
+                                            isMe && { color: '#09090B' },
+                                          ]}
+                                        >
+                                          {msg.text}
+                                          {msg.edited
+                                            ? ` (${tr('messages_edited_tag', 'edited')})`
+                                            : ''}
+                                        </Text>
+                                      )}
                                       <Text style={[styles.bubbleTime, isMe && { color: '#27272A' }]}>
                                         {formatTimeShort(msg.createdAt)}
                                       </Text>
+
+                                      {reactionEntries.length > 0 && (
+                                        <View style={[styles.reactionsRow, rowDir]}>
+                                          {reactionEntries.map(([emoji, uids]) => {
+                                            const mine = uids.includes(currentUserId);
+                                            return (
+                                              <TouchableOpacity
+                                                key={emoji}
+                                                style={[styles.reactionChip, mine && styles.reactionChipMine]}
+                                                onPress={() =>
+                                                  handleToggleEmojiReaction(
+                                                    { scope: 'group', groupId: activeGroup.id, message: msg },
+                                                    emoji
+                                                  )
+                                                }
+                                              >
+                                                <Text style={styles.reactionChipText}>
+                                                  {emoji} {uids.length}
+                                                </Text>
+                                              </TouchableOpacity>
+                                            );
+                                          })}
+                                        </View>
+                                      )}
                                     </View>
-
-                                    {reactionEntries.length > 0 && (
-                                      <View style={styles.reactionsRow}>
-                                        {reactionEntries.map(([emoji, uids]) => {
-                                          const mine = uids.includes(currentUserId);
-                                          return (
-                                            <TouchableOpacity
-                                              key={emoji}
-                                              style={[styles.reactionChip, mine && styles.reactionChipMine]}
-                                              onPress={() =>
-                                                handleToggleEmojiReaction(
-                                                  { scope: 'group', groupId: activeGroup.id, message: msg },
-                                                  emoji
-                                                )
-                                              }
-                                            >
-                                              <Text style={styles.reactionChipText}>
-                                                {emoji} {uids.length}
-                                              </Text>
-                                            </TouchableOpacity>
-                                          );
-                                        })}
-                                      </View>
-                                    )}
-                                  </View>
-                                </TouchableOpacity>
-                              </SwipeableMessageBubble>
-                            );
-                          })
-                        )}
-                      </ScrollView>
-                    </ImageBackground>
-                  ) : (
-                    <ScrollView
-                      ref={(el: any) => {
-                        groupScrollRef.current = el;
-                      }}
-                      style={styles.messagesScroll}
-                      contentContainerStyle={{ paddingVertical: 12 }}
-                      showsVerticalScrollIndicator={false}
-                      keyboardShouldPersistTaps="handled"
-                    >
-                      {groupMessages.length === 0 ? (
-                        <Text style={styles.emptyChatHint}>No messages in this group yet.</Text>
-                      ) : (
-                        groupMessages.map(msg => {
-                          const isMe = msg.senderId === currentUserId;
-                          const canReplyMsg = !isMe;
-                          const senderObj = allUsers.find(u => u.uid === msg.senderId);
-                          const senderName = isMe
-                            ? getDisplayName(currentUser)
-                            : msg.senderName || getDisplayName(senderObj);
-                          const nameColor = getSenderNameColor(msg.senderId || senderName);
-                          const senderIsAdmin =
-                            !!msg.senderId &&
-                            (activeGroup.admins.includes(msg.senderId) ||
-                              activeGroup.creatorId === msg.senderId);
-                          const { imageUri, videoUri } = resolveMessageMedia(msg);
-                          const isHighlighted = highlightedMessageId === msg.id;
-                          const reactionEntries = Object.entries(msg.reactions || {}).filter(
-                            ([, uids]) => Array.isArray(uids) && uids.length > 0
-                          );
-                          const openGroupSheet = () =>
-                            setMessageActionSheet({
-                              scope: 'group',
-                              group: activeGroup,
-                              message: msg,
-                            });
-
-                          return (
-                            <SwipeableMessageBubble
-                              key={msg.id}
-                              isMe={isMe}
-                              canReply={canReplyMsg}
-                              styles={styles}
-                              onLayout={e => {
-                                messageOffsetsRef.current[msg.id] = e.nativeEvent.layout.y;
-                              }}
-                              onTriggerReply={() =>
-                                setGroupReplyTarget(buildReplyPayload(msg, senderName))
-                              }
-                            >
-                              <TouchableOpacity
-                                activeOpacity={0.95}
-                                onLongPress={openGroupSheet}
-                                delayLongPress={260}
-                                style={[styles.bubbleRow, isMe ? styles.bubbleRight : styles.bubbleLeft]}
-                              >
-                                <View
-                                  style={[
-                                    styles.bubble,
-                                    isMe ? styles.bubbleMe : styles.bubbleOther,
-                                    isHighlighted && styles.highlightedBubble,
-                                  ]}
-                                >
-                                  <TouchableOpacity
-                                    onPress={() => handleOpenUserProfile(msg.senderId, senderName)}
-                                    activeOpacity={0.75}
-                                    style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 3 }}
-                                  >
-                                    <Text
-                                      style={[
-                                        styles.senderTag,
-                                        { color: isMe ? '#09090B' : nameColor },
-                                      ]}
-                                    >
-                                      {senderName}
-                                    </Text>
-                                    {senderIsAdmin && <Text style={styles.adminTag}>ADMIN</Text>}
                                   </TouchableOpacity>
-                                  {msg.replyTo && (
-                                    <TouchableOpacity
-                                      activeOpacity={0.8}
-                                      onPress={() => handleJumpToGroupMessage(msg.replyTo!.messageId)}
-                                      style={[
-                                        styles.replyQuoteBox,
-                                        isMe ? styles.replyQuoteBoxMe : styles.replyQuoteBoxOther,
-                                      ]}
-                                    >
-                                      <Text
-                                        style={[
-                                          styles.replyQuoteAuthor,
-                                          {
-                                            color: isMe
-                                              ? '#09090B'
-                                              : getSenderNameColor(
-                                                  msg.replyTo.senderId || msg.replyTo.senderName
-                                                ),
-                                          },
-                                        ]}
-                                        numberOfLines={1}
-                                      >
-                                        {msg.replyTo.senderName}
-                                      </Text>
-                                      <Text
-                                        style={[
-                                          styles.replyQuoteText,
-                                          isMe && { color: '#27272A' },
-                                        ]}
-                                        numberOfLines={2}
-                                      >
-                                        {msg.replyTo.text}
-                                      </Text>
-                                    </TouchableOpacity>
-                                  )}
-                                  {videoUri && (
-                                    <ChatVideoPreview
-                                      uri={videoUri}
-                                      style={styles.chatInlineVideo}
-                                      styles={styles}
-                                      onLongPress={openGroupSheet}
-                                      onPress={() =>
-                                        handleOpenMediaLightbox({
-                                          uri: videoUri,
-                                          type: 'video',
-                                          caption: msg.text,
-                                          senderName,
-                                        })
-                                      }
-                                    />
-                                  )}
-                                  {imageUri && (
-                                    <TouchableOpacity
-                                      activeOpacity={0.88}
-                                      onLongPress={openGroupSheet}
-                                      delayLongPress={260}
-                                      onPress={() =>
-                                        handleOpenMediaLightbox({
-                                          uri: imageUri,
-                                          type: 'image',
-                                          caption: msg.text,
-                                          senderName,
-                                        })
-                                      }
-                                    >
-                                      <Image
-                                        source={{ uri: imageUri }}
-                                        style={styles.chatInlineMedia}
-                                        resizeMode="cover"
-                                      />
-                                    </TouchableOpacity>
-                                  )}
-                                  {!!msg.text && (
-                                    <Text style={[styles.bubbleText, isMe && { color: '#09090B' }]}>
-                                      {msg.text}
-                                      {msg.edited ? ' (edited)' : ''}
-                                    </Text>
-                                  )}
-                                  <View style={styles.bubbleFooterRow}>
-                                    <Text style={[styles.bubbleTime, isMe && { color: '#27272A' }]}>
-                                      {formatTimeShort(msg.createdAt)}
-                                    </Text>
-                                  </View>
-
-                                  {reactionEntries.length > 0 && (
-                                    <View style={styles.reactionsRow}>
-                                      {reactionEntries.map(([emoji, uids]) => {
-                                        const mine = uids.includes(currentUserId);
-                                        return (
-                                          <TouchableOpacity
-                                            key={emoji}
-                                            style={[styles.reactionChip, mine && styles.reactionChipMine]}
-                                            onPress={() =>
-                                              handleToggleEmojiReaction(
-                                                { scope: 'group', groupId: activeGroup.id, message: msg },
-                                                emoji
-                                              )
-                                            }
-                                          >
-                                            <Text style={styles.reactionChipText}>
-                                              {emoji} {uids.length}
-                                            </Text>
-                                          </TouchableOpacity>
-                                        );
-                                      })}
-                                    </View>
-                                  )}
-                                </View>
-                              </TouchableOpacity>
-                            </SwipeableMessageBubble>
-                          );
-                        })
+                                </SwipeableMessageBubble>
+                              );
+                            })
+                          )}
+                        </ScrollView>
                       )}
-                    </ScrollView>
-                  )}
-                </View>
+                    </View>
 
-                {isMemberInActiveGroup ? (
-                  <>
                     {pendingGroupMedia && (
-                      <View style={styles.pendingMediaPreviewBox}>
+                      <View style={[styles.pendingMediaPreviewBox, rowDir]}>
                         {pendingGroupMedia.type === 'video' ? (
                           <ChatVideoPreview
                             uri={pendingGroupMedia.uri}
@@ -7045,11 +7788,13 @@ export default function MessagesScreen() {
                           />
                         )}
                         <View style={{ flex: 1 }}>
-                          <Text style={styles.pendingMediaTitle}>
-                            {pendingGroupMedia.type === 'video' ? 'Video attached' : 'Photo attached'}
+                          <Text style={[styles.pendingMediaTitle, alignStyle]}>
+                            {pendingGroupMedia.type === 'video'
+                              ? tr('messages_video_attached', 'Video attached')
+                              : tr('messages_photo_attached', 'Photo attached')}
                           </Text>
-                          <Text style={styles.pendingMediaSub}>
-                            Type a message below and press send
+                          <Text style={[styles.pendingMediaSub, alignStyle]}>
+                            {tr('messages_media_send_hint', 'Type a message below and press send')}
                           </Text>
                         </View>
                         <TouchableOpacity onPress={() => setPendingGroupMedia(null)}>
@@ -7059,13 +7804,15 @@ export default function MessagesScreen() {
                     )}
 
                     {groupReplyTarget && (
-                      <View style={styles.replyComposerBanner}>
+                      <View style={[styles.replyComposerBanner, rowDir]}>
                         <View style={styles.replyComposerAccentBar} />
                         <View style={{ flex: 1 }}>
-                          <Text style={styles.replyComposerTitle} numberOfLines={1}>
-                            Replying to {groupReplyTarget.senderName}
+                          <Text style={[styles.replyComposerTitle, alignStyle]} numberOfLines={1}>
+                            {tr('messages_replying_to', 'Replying to {name}', {
+                              name: groupReplyTarget.senderName,
+                            })}
                           </Text>
-                          <Text style={styles.replyComposerText} numberOfLines={1}>
+                          <Text style={[styles.replyComposerText, alignStyle]} numberOfLines={1}>
                             {groupReplyTarget.text}
                           </Text>
                         </View>
@@ -7078,7 +7825,7 @@ export default function MessagesScreen() {
                       </View>
                     )}
 
-                    <View style={styles.composerRow}>
+                    <View style={[styles.composerRow, rowDir]}>
                       <TouchableOpacity
                         style={[styles.mediaAttachBtn, sendingGroupMedia && { opacity: 0.5 }]}
                         onPress={() => handlePickGroupMediaDraft('image')}
@@ -7098,9 +7845,11 @@ export default function MessagesScreen() {
                       </TouchableOpacity>
 
                       <TextInput
-                        style={styles.composerInput}
+                        style={[styles.composerInput, alignStyle]}
                         placeholder={
-                          pendingGroupMedia ? 'Add text with media...' : 'Write a message...'
+                          pendingGroupMedia
+                            ? tr('messages_add_text_with_media', 'Add text with media...')
+                            : tr('messages_write_group_msg_placeholder', 'Message the group...')
                         }
                         placeholderTextColor={theme.textSubtle}
                         value={groupMessageInput}
@@ -7117,30 +7866,6 @@ export default function MessagesScreen() {
                       </TouchableOpacity>
                     </View>
                   </>
-                ) : (
-                  <View style={styles.joinFooterBox}>
-                    <Text style={styles.joinFooterHint}>
-                      Watching live messages • Join to send messages & open settings
-                    </Text>
-                    <TouchableOpacity
-                      style={styles.joinGroupPrimaryBtn}
-                      onPress={() => handleJoinOrRequestGroup(activeGroup)}
-                      activeOpacity={0.85}
-                    >
-                      <Ionicons
-                        name={activeGroup.accessMode === 'private' ? 'lock-closed' : 'enter'}
-                        size={17}
-                        color="#09090B"
-                      />
-                      <Text style={styles.joinGroupPrimaryBtnText}>
-                        {activeGroup.accessMode === 'private'
-                          ? activeGroup.pendingRequests.includes(currentUserId)
-                            ? 'Cancel Join Request'
-                            : 'Request to Join'
-                          : 'Join Group'}
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
                 )}
               </>
             ) : null}
@@ -7150,32 +7875,80 @@ export default function MessagesScreen() {
         </KeyboardAvoidingView>
       </Modal>
 
-      {/* Target User Followers / Following List Modal */}
+      {/* Player Profile Modal */}
       <Modal
-        visible={!!targetActiveModalList && !!liveProfileUser}
+        visible={!!liveProfileUser}
+        transparent
+        animationType="slide"
+        onRequestClose={handleCloseProfileModal}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.fullScreenSheet}>
+            {liveProfileUser && (
+              <>
+                {renderBrandTopHeader(
+                  tr('messages_player_profile_eyebrow', 'Player Profile'),
+                  handleCloseProfileModal
+                )}
+
+                {renderDiscoverStyleProfileBody(liveProfileUser, {
+                  followersCount: targetFollowersList.length,
+                  followingCount: targetFollowingList.length,
+                  postsList: liveProfilePosts,
+                  isAnyBlock: isProfileBlockedBidirectional,
+                  isBlockedByMe: blockedUsers.includes(liveProfileUser.uid),
+                  isBlockingMe:
+                    Array.isArray(liveProfileUser.blockedUsers) && currentUserId
+                      ? liveProfileUser.blockedUsers.includes(currentUserId)
+                      : false,
+                  onOpenFollowersList: () => setTargetActiveModalList('followers'),
+                  onOpenFollowingList: () => setTargetActiveModalList('following'),
+                  onOpenPost: postObj => setSelectedPostModal(postObj),
+                  onSecondaryActionPress: () => {
+                    const targetObj = liveProfileUser;
+                    handleCloseProfileModal();
+                    handleOpenPersonalChat(targetObj);
+                  },
+                  secondaryActionLabel: tr('messages_send_message_btn', 'Send Message'),
+                  secondaryActionIcon: 'chatbubble-ellipses-outline',
+                  isSecondaryOutline: false,
+                  showFollowButton: true,
+                })}
+              </>
+            )}
+          </View>
+        </View>
+      </Modal>
+
+      {/* Followers / Following Modal */}
+      <Modal
+        visible={!!targetActiveModalList}
         transparent
         animationType="slide"
         onRequestClose={() => setTargetActiveModalList(null)}
       >
-        <View style={styles.floatingOverlayCenter}>
-          <View style={styles.modalContentCenter}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>
-                {targetActiveModalList === 'followers' ? 'Followers 👥' : 'Following 🤝'}
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalSheet}>
+            <View style={[styles.modalHeader, rowDir]}>
+              <Text style={[styles.modalTitle, alignStyle]}>
+                {targetActiveModalList === 'followers'
+                  ? tr('messages_followers_modal_title', 'Followers 👥')
+                  : tr('messages_following_modal_title', 'Following 🤝')}
               </Text>
               <TouchableOpacity
+                style={styles.closeProfileCircleBtn}
                 onPress={() => setTargetActiveModalList(null)}
                 activeOpacity={0.8}
-                style={styles.closeFullScreenBtn}
               >
-                <Ionicons name="close" size={22} color={theme.text} />
+                <Ionicons name="close" size={20} color="#FAFAFA" />
               </TouchableOpacity>
             </View>
-
-            <ScrollView style={{ maxHeight: 380 }} showsVerticalScrollIndicator={false}>
+            <ScrollView showsVerticalScrollIndicator={false}>
               {(targetActiveModalList === 'followers' ? targetFollowersList : targetFollowingList)
                 .length === 0 ? (
-                <Text style={styles.mutedNote}>No users in this list yet.</Text>
+                <Text style={[styles.mutedNote, alignStyle]}>
+                  {tr('messages_empty_list', 'No users in this list yet.')}
+                </Text>
               ) : (
                 (targetActiveModalList === 'followers' ? targetFollowersList : targetFollowingList).map(
                   item => {
@@ -7183,7 +7956,7 @@ export default function MessagesScreen() {
                     return (
                       <TouchableOpacity
                         key={item.uid}
-                        style={styles.listItem}
+                        style={[styles.listItem, rowDir]}
                         onPress={() => {
                           setTargetActiveModalList(null);
                           handleOpenUserProfile(item.uid, itemName);
@@ -7200,18 +7973,23 @@ export default function MessagesScreen() {
                           )}
                         </View>
                         <View style={{ flex: 1 }}>
-                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                            <Text style={styles.cardTitle}>{itemName}</Text>
+                          <View style={[rowDir, { alignItems: 'center', gap: 4 }]}>
+                            <Text style={[styles.cardTitle, alignStyle]}>{itemName}</Text>
                             {item.isVip && (
                               <Ionicons name="checkmark-circle" size={14} color="#EAB308" />
                             )}
                           </View>
-                          <Text style={styles.cardSubtitle}>
-                            📍{normalizeCountry(item.country)}, {normalizeCity(item.city)} 
-                            {item.age ? ` | Age: ${item.age}` : ''}
+                          <Text style={[styles.cardSubtitle, ltrMetaStyle]} numberOfLines={1}>
+                            {`📍 ${normalizeCountry(item.country)}, ${normalizeCity(item.city)}${
+                              item.age ? ` | ${tr('messages_age_label', 'Age')}: ${item.age}` : ''
+                            }`}
                           </Text>
                         </View>
-                        <Ionicons name="chevron-forward" size={18} color={theme.textSubtle} />
+                        <Ionicons
+                          name={isRTL ? 'chevron-back' : 'chevron-forward'}
+                          size={18}
+                          color={theme.textSubtle}
+                        />
                       </TouchableOpacity>
                     );
                   }
@@ -7222,69 +8000,6 @@ export default function MessagesScreen() {
         </View>
       </Modal>
 
-      {/* Discover-Style Player Profile Modal */}
-      <Modal
-        visible={!!liveProfileUser && !targetActiveModalList && !selectedPostModal && !commentsModalPost}
-        transparent
-        animationType="slide"
-        onRequestClose={handleCloseProfileModal}
-      >
-        <View style={styles.floatingOverlayCenter}>
-          {!!liveProfileUser && (
-            <View style={styles.profileModalSheet}>
-              <View style={styles.modalHeader}>
-                <View>
-                  <Text style={styles.eyebrow}>Player Profile</Text>
-                  <Text style={styles.headerTitle}>
-                    World <Text style={styles.accent}>Sports</Text>
-                  </Text>
-                </View>
-
-                <TouchableOpacity
-                  style={styles.closeFullScreenBtn}
-                  onPress={handleCloseProfileModal}
-                  activeOpacity={0.8}
-                >
-                  <Ionicons name="close" size={22} color={theme.text} />
-                </TouchableOpacity>
-              </View>
-
-              {(() => {
-                const isBlockedByMe = blockedUsers.includes(liveProfileUser.uid);
-                const isBlockingMe =
-                  Array.isArray(liveProfileUser.blockedUsers) && currentUserId
-                    ? liveProfileUser.blockedUsers.includes(currentUserId)
-                    : false;
-                const anyBlock =
-                  liveProfileUser.uid !== currentUserId &&
-                  (isBlockedByMe || isBlockingMe || isProfileBlockedBidirectional);
-
-                return renderDiscoverStyleProfileBody(liveProfileUser, {
-                  followersCount: targetFollowersList.length,
-                  followingCount: targetFollowingList.length,
-                  postsList: liveProfilePosts,
-                  isAnyBlock: anyBlock,
-                  isBlockedByMe,
-                  isBlockingMe,
-                  onOpenFollowersList: () => setTargetActiveModalList('followers'),
-                  onOpenFollowingList: () => setTargetActiveModalList('following'),
-                  onOpenPost: postObj => setSelectedPostModal(postObj),
-                  onSecondaryActionPress: () => {
-                    const targetObj = liveProfileUser;
-                    handleCloseProfileModal();
-                    handleOpenPersonalChat(targetObj);
-                  },
-                  secondaryActionLabel: 'Send Message',
-                  secondaryActionIcon: 'chatbubble-ellipses-outline',
-                  isSecondaryOutline: false,
-                  showFollowButton: true,
-                });
-              })()}
-            </View>
-          )}
-        </View>
-      </Modal>
-
       {/* Post Detail Modal */}
       <Modal
         visible={!!selectedPostModal}
@@ -7292,21 +8007,23 @@ export default function MessagesScreen() {
         animationType="slide"
         onRequestClose={() => setSelectedPostModal(null)}
       >
-        <View style={styles.floatingOverlayCenter}>
-          {!!selectedPostModal && (
-            <View style={styles.profileModalSheet}>
-              <View style={styles.modalHeader}>
-                <Text style={styles.modalTitle}>Post Details 📷</Text>
-                <TouchableOpacity
-                  onPress={() => setSelectedPostModal(null)}
-                  activeOpacity={0.8}
-                  style={styles.closeFullScreenBtn}
-                >
-                  <Ionicons name="close" size={22} color={theme.text} />
-                </TouchableOpacity>
-              </View>
+        <View style={styles.modalOverlay}>
+          <View style={styles.fullScreenSheet}>
+            <View style={[styles.modalHeader, rowDir]}>
+              <Text style={[styles.modalTitle, alignStyle]}>
+                {tr('messages_post_details_title', 'Post Details 📷')}
+              </Text>
+              <TouchableOpacity
+                style={styles.closeProfileCircleBtn}
+                onPress={() => setSelectedPostModal(null)}
+                activeOpacity={0.8}
+              >
+                <Ionicons name="close" size={20} color="#FAFAFA" />
+              </TouchableOpacity>
+            </View>
 
-              {renderDiscoverStylePostDetailBody(
+            {selectedPostModal &&
+              renderDiscoverStylePostDetailBody(
                 allPosts.find(p => p.id === selectedPostModal.id) || selectedPostModal,
                 !selectedPostModal || !!commentsModalPost || !!lightboxMedia,
                 (uid, name) => {
@@ -7318,8 +8035,7 @@ export default function MessagesScreen() {
                   setCommentsModalPost(postObj);
                 }
               )}
-            </View>
-          )}
+          </View>
         </View>
       </Modal>
 
@@ -7330,78 +8046,75 @@ export default function MessagesScreen() {
         animationType="slide"
         onRequestClose={() => setCommentsModalPost(null)}
       >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.floatingOverlayCenter}
-        >
-          {!!commentsModalPost && (
-            <View style={styles.profileModalSheet}>
-              <View style={styles.modalHeader}>
-                <Text style={styles.modalTitle}>Comments 💬</Text>
-                <TouchableOpacity
-                  onPress={() => setCommentsModalPost(null)}
-                  activeOpacity={0.8}
-                  style={styles.closeFullScreenBtn}
-                >
-                  <Ionicons name="close" size={22} color={theme.text} />
-                </TouchableOpacity>
-              </View>
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalSheet}>
+            <View style={[styles.modalHeader, rowDir]}>
+              <Text style={[styles.modalTitle, alignStyle]}>
+                {tr('messages_comments_modal_title', 'Comments 💬')}
+              </Text>
+              <TouchableOpacity
+                style={styles.closeProfileCircleBtn}
+                onPress={() => setCommentsModalPost(null)}
+                activeOpacity={0.8}
+              >
+                <Ionicons name="close" size={20} color="#FAFAFA" />
+              </TouchableOpacity>
+            </View>
 
-              {renderDiscoverStyleCommentsBody(commentsModalPost, (uid, name) => {
+            {commentsModalPost &&
+              renderDiscoverStyleCommentsBody(commentsModalPost, (uid, name) => {
                 setCommentsModalPost(null);
+                setSelectedPostModal(null);
                 handleOpenUserProfile(uid, name);
               })}
-            </View>
-          )}
-        </KeyboardAvoidingView>
+          </View>
+        </View>
       </Modal>
 
-      {/* Fullscreen Media Lightbox Modal (Outside Chat Rooms) */}
+      {/* Fullscreen Media Lightbox Modal */}
       <Modal
         visible={!!lightboxMedia}
         transparent
         animationType="fade"
         onRequestClose={handleCloseOuterLightbox}
       >
-        {!!lightboxMedia && (
-          <View style={styles.floatingLightbox}>
-            <View style={styles.lightboxTopBar}>
-              <TouchableOpacity
-                style={styles.closeFullScreenBtn}
-                onPress={handleCloseOuterLightbox}
-              >
-                <Ionicons name="close" size={24} color="#FAFAFA" />
-              </TouchableOpacity>
-            </View>
-
-            <View style={styles.lightboxBody}>
-              {lightboxMedia.type === 'video' ? (
-                <FullscreenMediaPlayer
-                  key={lightboxMedia.uri}
-                  uri={lightboxMedia.uri}
-                  styles={styles}
-                />
-              ) : (
-                <Image
-                  source={{ uri: lightboxMedia.uri }}
-                  style={styles.lightboxImage}
-                  resizeMode="contain"
-                />
-              )}
-            </View>
-
-            <View style={styles.lightboxBottomCaptionCard}>
-              {!!lightboxMedia.senderName && (
-                <Text style={styles.lightboxSender}>{lightboxMedia.senderName}</Text>
-              )}
-              <Text style={styles.lightboxBottomCaptionText}>
-                {lightboxMedia.caption?.trim()
-                  ? lightboxMedia.caption
-                  : 'No additional text attached'}
-              </Text>
-            </View>
+        <View style={styles.lightboxBackdrop}>
+          <View style={[styles.lightboxTopBar, rowDir]}>
+            <TouchableOpacity
+              style={styles.closeProfileCircleBtn}
+              onPress={handleCloseOuterLightbox}
+            >
+              <Ionicons name="close" size={20} color="#FAFAFA" />
+            </TouchableOpacity>
           </View>
-        )}
+
+          <View style={styles.lightboxBody}>
+            {lightboxMedia?.type === 'video' ? (
+              <FullscreenMediaPlayer
+                key={lightboxMedia.uri}
+                uri={lightboxMedia.uri}
+                styles={styles}
+              />
+            ) : lightboxMedia?.uri ? (
+              <Image
+                source={{ uri: lightboxMedia.uri }}
+                style={styles.lightboxImage}
+                resizeMode="contain"
+              />
+            ) : null}
+          </View>
+
+          <View style={styles.lightboxBottomCaptionCard}>
+            {!!lightboxMedia?.senderName && (
+              <Text style={[styles.lightboxSender, alignStyle]}>{lightboxMedia.senderName}</Text>
+            )}
+            <Text style={[styles.lightboxBottomCaptionText, alignStyle]}>
+              {lightboxMedia?.caption?.trim()
+                ? lightboxMedia.caption
+                : tr('messages_no_extra_text', 'No additional text attached')}
+            </Text>
+          </View>
+        </View>
       </Modal>
     </View>
   );
@@ -7410,7 +8123,8 @@ export default function MessagesScreen() {
 const createStyles = (
   theme: ReturnType<typeof getMessagesTheme>,
   topSafePadding: number,
-  roomTopSafePadding: number
+  roomTopSafePadding: number,
+  isRTL: boolean
 ) =>
   StyleSheet.create({
     container: {
@@ -7419,72 +8133,88 @@ const createStyles = (
       paddingTop: topSafePadding,
     },
     header: {
+      paddingHorizontal: 18,
+      paddingBottom: 10,
+      justifyContent: 'space-between',
+      alignItems: 'center',
+    },
+    headerRow: {
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
-      paddingBottom: 12,
-      marginBottom: 14,
-      borderBottomWidth: 1,
-      borderBottomColor: theme.border,
+      paddingHorizontal: 18,
+      paddingBottom: 10,
     },
-    eyebrow: {
+    headerTitleSmall: {
       color: '#EAB308',
-      fontSize: 11,
-      fontWeight: '800',
-      letterSpacing: 0.5,
-      marginBottom: 2,
+      fontSize: 12,
+      fontWeight: '700',
+      textTransform: 'uppercase',
+      letterSpacing: 1,
     },
     headerTitle: {
-      color: theme.text,
       fontSize: 24,
       fontWeight: '900',
       fontStyle: 'italic',
+      color: theme.text,
+    },
+    eyebrow: {
+      color: '#EAB308',
+      fontSize: 12,
+      fontWeight: '700',
+      textTransform: 'uppercase',
       letterSpacing: 1,
     },
     accent: {
       color: '#EAB308',
     },
+    closeProfileCircleBtn: {
+      width: 34,
+      height: 34,
+      borderRadius: 17,
+      backgroundColor: theme.surfaceAlt,
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
     subTabsRow: {
       flexDirection: 'row',
-      marginHorizontal: 20,
+      marginHorizontal: 18,
       marginBottom: 12,
       backgroundColor: theme.surface,
-      borderRadius: 14,
+      borderRadius: 12,
       padding: 4,
       borderWidth: 1,
       borderColor: theme.border,
-      gap: 6,
     },
     subTabBtn: {
       flex: 1,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
-      gap: 6,
-      paddingVertical: 10,
-      borderRadius: 10,
+      paddingVertical: 8,
+      borderRadius: 9,
+      gap: 5,
     },
     subTabBtnActive: {
       backgroundColor: '#EAB308',
     },
     subTabText: {
       color: theme.textMuted,
-      fontSize: 13,
+      fontSize: 12,
       fontWeight: '700',
     },
     subTabTextActive: {
       color: '#09090B',
-      fontWeight: '800',
     },
     tabBody: {
       flex: 1,
-      paddingHorizontal: 20,
+      paddingHorizontal: 18,
     },
     searchActionRow: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 10,
-      marginBottom: 10,
+      marginBottom: 12,
     },
     searchBox: {
       flex: 1,
@@ -7492,16 +8222,25 @@ const createStyles = (
       alignItems: 'center',
       backgroundColor: theme.surface,
       borderRadius: 12,
-      borderWidth: 1,
-      borderColor: theme.border,
       paddingHorizontal: 12,
       height: 44,
+      borderWidth: 1,
+      borderColor: theme.border,
       gap: 8,
     },
     searchInput: {
       flex: 1,
       color: theme.text,
       fontSize: 14,
+      paddingVertical: 0,
+    },
+    iconActionBtn: {
+      width: 44,
+      height: 44,
+      borderRadius: 12,
+      backgroundColor: '#EAB308',
+      alignItems: 'center',
+      justifyContent: 'center',
     },
     filterBtn: {
       width: 44,
@@ -7510,8 +8249,8 @@ const createStyles = (
       backgroundColor: theme.surface,
       borderWidth: 1,
       borderColor: theme.border,
-      justifyContent: 'center',
       alignItems: 'center',
+      justifyContent: 'center',
       position: 'relative',
     },
     filterBtnActive: {
@@ -7522,43 +8261,38 @@ const createStyles = (
       position: 'absolute',
       top: 7,
       right: 7,
-      width: 8,
-      height: 8,
+      width: 7,
+      height: 7,
       borderRadius: 4,
       backgroundColor: '#22C55E',
-    },
-    iconActionBtn: {
-      width: 44,
-      height: 44,
-      borderRadius: 12,
-      backgroundColor: '#EAB308',
-      justifyContent: 'center',
-      alignItems: 'center',
     },
     filterDrawerCard: {
       backgroundColor: theme.surface,
       borderRadius: 14,
+      padding: 12,
       borderWidth: 1,
       borderColor: theme.border,
-      padding: 12,
       marginBottom: 10,
     },
     filterDrawerHeader: {
-      flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
-      marginBottom: 10,
+      marginBottom: 8,
     },
     filterDrawerTitle: {
-      color: theme.textSecondary,
+      color: theme.text,
       fontSize: 12,
       fontWeight: '700',
-      flex: 1,
     },
     filterResetText: {
       color: '#EAB308',
       fontSize: 12,
-      fontWeight: '800',
+      fontWeight: '700',
+    },
+    pinHelperText: {
+      color: theme.textSubtle,
+      fontSize: 11,
+      marginBottom: 6,
     },
     multiSportWrap: {
       flexDirection: 'row',
@@ -7569,10 +8303,10 @@ const createStyles = (
     sportFilterChip: {
       paddingHorizontal: 11,
       paddingVertical: 7,
-      borderRadius: 999,
-      backgroundColor: theme.surfaceAlt,
+      borderRadius: 20,
+      backgroundColor: theme.surface,
       borderWidth: 1,
-      borderColor: theme.borderSubtle,
+      borderColor: theme.border,
     },
     sportFilterChipActive: {
       backgroundColor: '#EAB308',
@@ -7585,127 +8319,6 @@ const createStyles = (
     },
     sportFilterChipTextActive: {
       color: '#09090B',
-      fontWeight: '800',
-    },
-    pinHelperText: {
-      color: theme.textSubtle,
-      fontSize: 11,
-      marginBottom: 8,
-    },
-    compactScopeRow: {
-      flexDirection: 'row',
-      backgroundColor: theme.surface,
-      borderRadius: 12,
-      padding: 3,
-      borderWidth: 1,
-      borderColor: theme.border,
-      marginBottom: 10,
-      gap: 4,
-    },
-    compactScopeBtn: {
-      flex: 1,
-      paddingVertical: 7,
-      borderRadius: 9,
-      alignItems: 'center',
-    },
-    compactScopeBtnActive: {
-      backgroundColor: '#EAB308',
-    },
-    compactScopeText: {
-      color: theme.textMuted,
-      fontSize: 12,
-      fontWeight: '700',
-    },
-    compactScopeTextActive: {
-      color: '#09090B',
-      fontWeight: '800',
-    },
-    countrySubheader: {
-      color: '#EAB308',
-      fontSize: 13,
-      fontWeight: '800',
-      marginBottom: 8,
-    },
-    leaderboardSortRow: {
-      flexDirection: 'row',
-      gap: 8,
-      marginBottom: 10,
-    },
-    sortPillBtn: {
-      flex: 1,
-      paddingVertical: 8,
-      borderRadius: 10,
-      backgroundColor: theme.surface,
-      borderWidth: 1,
-      borderColor: theme.border,
-      alignItems: 'center',
-    },
-    sortPillBtnActive: {
-      backgroundColor: '#EAB308',
-      borderColor: '#EAB308',
-    },
-    sortPillText: {
-      color: theme.textMuted,
-      fontSize: 12,
-      fontWeight: '700',
-    },
-    sortPillTextActive: {
-      color: '#09090B',
-      fontWeight: '800',
-    },
-    leaderboardHeaderBar: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      paddingHorizontal: 10,
-      paddingBottom: 6,
-      borderBottomWidth: 1,
-      borderBottomColor: theme.border,
-      marginBottom: 8,
-    },
-    lbColText: {
-      color: theme.textSubtle,
-      fontSize: 11,
-      fontWeight: '800',
-    },
-    leaderboardRowCard: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      backgroundColor: theme.surface,
-      borderRadius: 14,
-      padding: 10,
-      marginBottom: 8,
-      borderWidth: 1,
-      borderColor: theme.border,
-      gap: 8,
-    },
-    lbRankNum: {
-      fontSize: 13,
-      fontWeight: '900',
-    },
-    lbGroupLogoBox: {
-      width: 38,
-      height: 38,
-      borderRadius: 11,
-      backgroundColor: '#EAB30822',
-      borderWidth: 1,
-      borderColor: '#EAB30866',
-      justifyContent: 'center',
-      alignItems: 'center',
-      overflow: 'hidden',
-    },
-    lbGroupLogoLetter: {
-      color: '#EAB308',
-      fontSize: 15,
-      fontWeight: '800',
-    },
-    lbMetricValue: {
-      color: theme.text,
-      fontSize: 12,
-      fontWeight: '800',
-    },
-    lbStageSub: {
-      color: theme.textSubtle,
-      fontSize: 10,
       fontWeight: '700',
     },
     listCard: {
@@ -7720,45 +8333,37 @@ const createStyles = (
       gap: 12,
     },
     pinnedListCard: {
-      borderColor: '#EAB30899',
+      borderColor: '#EAB308',
       backgroundColor: theme.pinnedCardBg,
     },
     avatarCircle: {
-      width: 46,
-      height: 46,
-      borderRadius: 23,
-      backgroundColor: '#EAB30822',
+      width: 48,
+      height: 48,
+      borderRadius: 24,
+      backgroundColor: theme.surfaceAlt,
       borderWidth: 1,
-      borderColor: '#EAB30855',
-      justifyContent: 'center',
+      borderColor: theme.borderSubtle,
       alignItems: 'center',
+      justifyContent: 'center',
       overflow: 'hidden',
     },
     smallAvatar: {
       width: 36,
       height: 36,
       borderRadius: 18,
-      backgroundColor: '#EAB30822',
-      borderWidth: 1,
-      borderColor: '#EAB30855',
-      justifyContent: 'center',
+      backgroundColor: theme.surfaceAlt,
       alignItems: 'center',
-      overflow: 'hidden',
-    },
-    groupHeaderAvatar: {
-      width: 36,
-      height: 36,
-      borderRadius: 11,
-      backgroundColor: '#EAB30822',
-      borderWidth: 1,
-      borderColor: '#EAB30866',
       justifyContent: 'center',
-      alignItems: 'center',
       overflow: 'hidden',
     },
     avatarImg: {
       width: '100%',
       height: '100%',
+    },
+    avatarImage: {
+      width: '100%',
+      height: '100%',
+      resizeMode: 'cover',
     },
     avatarLetter: {
       color: '#EAB308',
@@ -7769,7 +8374,7 @@ const createStyles = (
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
-      marginBottom: 3,
+      marginBottom: 2,
       gap: 6,
     },
     cardTitle: {
@@ -7777,42 +8382,27 @@ const createStyles = (
       fontSize: 15,
       fontWeight: '700',
     },
-    timeLabel: {
-      color: theme.textSubtle,
-      fontSize: 11,
-      fontWeight: '600',
+    cardSubtitle: {
+      color: theme.textMuted,
+      fontSize: 13,
     },
     groupSportsSubtitle: {
       color: '#EAB308',
       fontSize: 11,
-      fontWeight: '700',
+      fontWeight: '600',
       marginBottom: 2,
     },
-    cardSubtitle: {
-      color: theme.textMuted,
-      fontSize: 13,
+    timeLabel: {
+      color: theme.textSubtle,
+      fontSize: 11,
     },
     groupBadgeIcon: {
       width: 46,
       height: 46,
       borderRadius: 14,
       borderWidth: 1,
+      alignItems: 'center',
       justifyContent: 'center',
-      alignItems: 'center',
-    },
-    boostBadgeSmall: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 3,
-      paddingHorizontal: 6,
-      paddingVertical: 2,
-      borderRadius: 999,
-      borderWidth: 1,
-      backgroundColor: theme.surfaceAlt,
-    },
-    boostBadgeSmallText: {
-      fontSize: 10,
-      fontWeight: '800',
     },
     groupMetaRow: {
       flexDirection: 'row',
@@ -7828,38 +8418,171 @@ const createStyles = (
     },
     pendingPill: {
       backgroundColor: '#EAB30822',
-      paddingHorizontal: 7,
-      paddingVertical: 2,
       borderRadius: 6,
+      paddingHorizontal: 6,
+      paddingVertical: 2,
     },
     pendingPillText: {
       color: '#EAB308',
+      fontSize: 10,
+      fontWeight: '700',
+    },
+    boostBadgeSmall: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 3,
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+      borderRadius: 999,
+      backgroundColor: theme.surfaceAlt,
+      borderWidth: 1,
+    },
+    boostBadgeSmallText: {
+      fontSize: 10,
+      fontWeight: '800',
+    },
+    compactScopeRow: {
+      flexDirection: 'row',
+      backgroundColor: theme.surface,
+      borderRadius: 11,
+      padding: 3,
+      borderWidth: 1,
+      borderColor: theme.border,
+      marginBottom: 8,
+    },
+    compactScopeBtn: {
+      flex: 1,
+      paddingVertical: 7,
+      borderRadius: 8,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    compactScopeBtnActive: {
+      backgroundColor: '#EAB308',
+    },
+    compactScopeText: {
+      color: theme.textMuted,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    compactScopeTextActive: {
+      color: '#09090B',
+    },
+    countrySubheader: {
+      color: theme.text,
+      fontSize: 16,
+      fontWeight: '800',
+      marginBottom: 6,
+    },
+    leaderboardSortRow: {
+      flexDirection: 'row',
+      gap: 7,
+      marginBottom: 8,
+    },
+    sortPillBtn: {
+      flex: 1,
+      paddingVertical: 7,
+      borderRadius: 9,
+      backgroundColor: theme.surface,
+      borderWidth: 1,
+      borderColor: theme.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    sortPillBtnActive: {
+      backgroundColor: '#EAB308',
+      borderColor: '#EAB308',
+    },
+    sortPillText: {
+      color: theme.textMuted,
       fontSize: 11,
       fontWeight: '700',
     },
-    emptyCard: {
-      backgroundColor: theme.surface,
-      borderRadius: 16,
+    sortPillTextActive: {
+      color: '#09090B',
+    },
+    leaderboardHeaderBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      backgroundColor: theme.surfaceAlt,
+      borderRadius: 10,
       borderWidth: 1,
       borderColor: theme.border,
-      padding: 28,
+      marginBottom: 8,
+    },
+    lbColText: {
+      color: theme.textSubtle,
+      fontSize: 10,
+      fontWeight: '800',
+      textTransform: 'uppercase',
+    },
+    leaderboardRowCard: {
+      flexDirection: 'row',
       alignItems: 'center',
-      marginTop: 18,
+      backgroundColor: theme.surface,
+      borderRadius: 13,
+      paddingHorizontal: 10,
+      paddingVertical: 11,
+      marginBottom: 8,
+      borderWidth: 1,
+      borderColor: theme.border,
+      gap: 8,
+    },
+    lbRankNum: {
+      fontSize: 13,
+      fontWeight: '900',
+    },
+    lbGroupLogoBox: {
+      width: 38,
+      height: 38,
+      borderRadius: 11,
+      backgroundColor: theme.surfaceAlt,
+      borderWidth: 1,
+      borderColor: theme.borderSubtle,
+      alignItems: 'center',
+      justifyContent: 'center',
+      overflow: 'hidden',
+    },
+    lbGroupLogoLetter: {
+      color: '#EAB308',
+      fontSize: 14,
+      fontWeight: '800',
+    },
+    lbMetricValue: {
+      color: theme.text,
+      fontSize: 12,
+      fontWeight: '800',
+    },
+    lbStageSub: {
+      color: theme.textSubtle,
+      fontSize: 10,
+      fontWeight: '700',
+      marginTop: 1,
+    },
+    emptyCard: {
+      marginTop: 24,
+      backgroundColor: theme.surface,
+      borderRadius: 16,
+      padding: 24,
+      alignItems: 'center',
+      borderWidth: 1,
+      borderColor: theme.border,
+      gap: 8,
     },
     emptyTitle: {
       color: theme.text,
       fontSize: 16,
       fontWeight: '700',
-      marginTop: 10,
-      marginBottom: 4,
     },
     emptySub: {
       color: theme.textMuted,
       fontSize: 13,
       textAlign: 'center',
-      marginBottom: 14,
     },
     emptyPrimaryBtn: {
+      marginTop: 8,
       backgroundColor: '#EAB308',
       paddingHorizontal: 18,
       paddingVertical: 10,
@@ -7867,8 +8590,8 @@ const createStyles = (
     },
     emptyPrimaryBtnText: {
       color: '#09090B',
-      fontSize: 13,
       fontWeight: '800',
+      fontSize: 13,
     },
     modalOverlay: {
       flex: 1,
@@ -7879,137 +8602,25 @@ const createStyles = (
       flex: 1,
       backgroundColor: theme.bg,
       paddingTop: roomTopSafePadding,
-      paddingHorizontal: 20,
-      paddingBottom: 16,
-    },
-    modalSheet: {
-      backgroundColor: theme.surface,
-      borderTopLeftRadius: 24,
-      borderTopRightRadius: 24,
-      padding: 20,
-      maxHeight: '88%',
-      borderTopWidth: 1,
-      borderColor: theme.border,
+      paddingHorizontal: 18,
     },
     roomSheet: {
       flex: 1,
       backgroundColor: theme.bg,
       paddingTop: roomTopSafePadding,
-      paddingHorizontal: 16,
-      paddingBottom: 14,
+      paddingHorizontal: 14,
+      paddingBottom: 10,
     },
-    newChatHeroBanner: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 12,
+    modalSheet: {
       backgroundColor: theme.surface,
-      borderRadius: 16,
-      borderWidth: 1,
+      borderTopLeftRadius: 22,
+      borderTopRightRadius: 22,
+      paddingHorizontal: 18,
+      paddingTop: 18,
+      paddingBottom: 26,
+      maxHeight: '88%',
+      borderTopWidth: 1,
       borderColor: theme.border,
-      padding: 14,
-      marginBottom: 12,
-    },
-    newChatHeroIconBox: {
-      width: 40,
-      height: 40,
-      borderRadius: 12,
-      backgroundColor: '#EAB308',
-      justifyContent: 'center',
-      alignItems: 'center',
-    },
-    newChatHeroTitle: {
-      color: theme.text,
-      fontSize: 16,
-      fontWeight: '800',
-      marginBottom: 2,
-    },
-    newChatHeroSub: {
-      color: theme.textMuted,
-      fontSize: 12,
-    },
-    compactSearchBox: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      backgroundColor: theme.surface,
-      borderRadius: 14,
-      borderWidth: 1,
-      borderColor: '#EAB30855',
-      paddingHorizontal: 12,
-      height: 44,
-      gap: 8,
-      marginBottom: 14,
-    },
-    compactSearchInput: {
-      flex: 1,
-      color: theme.text,
-      fontSize: 13,
-    },
-    newChatUserCard: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      backgroundColor: theme.surface,
-      borderRadius: 16,
-      borderWidth: 1,
-      borderColor: theme.border,
-      padding: 12,
-      marginBottom: 10,
-      gap: 12,
-    },
-    newChatAvatarBox: {
-      width: 48,
-      height: 48,
-      borderRadius: 24,
-      backgroundColor: '#EAB30822',
-      borderWidth: 1,
-      borderColor: '#EAB30866',
-      justifyContent: 'center',
-      alignItems: 'center',
-      overflow: 'hidden',
-    },
-    newChatUserName: {
-      color: theme.text,
-      fontSize: 15,
-      fontWeight: '800',
-    },
-    newChatMetaRow: {
-      marginTop: 4,
-    },
-    newChatMetaText: {
-      color: theme.textMuted,
-      fontSize: 12,
-      fontWeight: '600',
-    },
-    newChatStartBadge: {
-      width: 34,
-      height: 34,
-      borderRadius: 17,
-      backgroundColor: '#EAB308',
-      justifyContent: 'center',
-      alignItems: 'center',
-    },
-    fullScreenSettingsHeader: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 10,
-      paddingBottom: 12,
-      borderBottomWidth: 1,
-      borderBottomColor: theme.border,
-      marginBottom: 14,
-    },
-    fullScreenSettingsTitle: {
-      color: theme.text,
-      fontSize: 18,
-      fontWeight: '800',
-    },
-    closeFullScreenBtn: {
-      width: 38,
-      height: 38,
-      borderRadius: 19,
-      backgroundColor: theme.surfaceAlt,
-      borderWidth: 1,
-      borderColor: theme.borderSubtle,
-      justifyContent: 'center',
-      alignItems: 'center',
     },
     modalHeader: {
       flexDirection: 'row',
@@ -8022,379 +8633,108 @@ const createStyles = (
       fontSize: 18,
       fontWeight: '800',
     },
-    roomHeader: {
+    compactSearchBox: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 10,
-      paddingBottom: 10,
-      borderBottomWidth: 1,
-      borderBottomColor: theme.border,
-    },
-    backIconBtn: {
-      width: 36,
-      height: 36,
-      borderRadius: 18,
       backgroundColor: theme.surface,
-      borderWidth: 1,
-      borderColor: theme.border,
-      justifyContent: 'center',
-      alignItems: 'center',
-    },
-    roomTitle: {
-      color: theme.text,
-      fontSize: 16,
-      fontWeight: '800',
-    },
-    roomSubtitle: {
-      color: theme.textMuted,
-      fontSize: 11,
-      marginTop: 1,
-    },
-    pinnedBanner: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 8,
-      backgroundColor: theme.pinnedBg,
-      borderWidth: 1,
-      borderColor: '#EAB30866',
       borderRadius: 12,
       paddingHorizontal: 12,
-      paddingVertical: 8,
-      marginTop: 8,
-    },
-    pinnedBannerTitle: {
-      color: '#EAB308',
-      fontSize: 11,
-      fontWeight: '800',
-    },
-    pinnedBannerText: {
-      color: theme.textSecondary,
-      fontSize: 12,
-      marginTop: 1,
-    },
-    messagesScroll: {
-      flex: 1,
-    },
-    emptyChatHint: {
-      color: theme.textSubtle,
-      textAlign: 'center',
-      marginTop: 36,
-      fontSize: 13,
-    },
-    swipeWrapper: {
-      position: 'relative',
-      marginBottom: 10,
-      maxWidth: '84%',
-    },
-    swipeAnimatedBubble: {
-      maxWidth: '100%',
-    },
-    swipeReplyIconLeft: {
-      position: 'absolute',
-      left: -30,
-      top: '50%',
-      marginTop: -13,
-      width: 26,
-      height: 26,
-      borderRadius: 13,
-      backgroundColor: '#EAB308',
-      justifyContent: 'center',
-      alignItems: 'center',
-    },
-    swipeReplyIconRight: {
-      position: 'absolute',
-      right: -30,
-      top: '50%',
-      marginTop: -13,
-      width: 26,
-      height: 26,
-      borderRadius: 13,
-      backgroundColor: '#EAB308',
-      justifyContent: 'center',
-      alignItems: 'center',
-    },
-    bubbleRow: {
-      maxWidth: '100%',
-    },
-    bubbleLeft: {
-      alignSelf: 'flex-start',
-    },
-    bubbleRight: {
-      alignSelf: 'flex-end',
-    },
-    bubble: {
-      borderRadius: 16,
-      paddingHorizontal: 13,
-      paddingVertical: 9,
-      borderWidth: 1,
-    },
-    bubbleMe: {
-      backgroundColor: '#EAB308',
-      borderColor: '#FACC15',
-    },
-    bubbleOther: {
-      backgroundColor: theme.surface,
-      borderColor: theme.border,
-    },
-    highlightedBubble: {
-      borderColor: '#38BDF8',
-      borderWidth: 2,
-    },
-    replyQuoteBox: {
-      borderLeftWidth: 3,
-      borderRadius: 8,
-      paddingHorizontal: 8,
-      paddingVertical: 5,
-      marginBottom: 6,
-    },
-    replyQuoteBoxMe: {
-      backgroundColor: 'rgba(9,9,11,0.12)',
-      borderLeftColor: '#09090B',
-    },
-    replyQuoteBoxOther: {
-      backgroundColor: theme.surfaceAlt,
-      borderLeftColor: '#EAB308',
-    },
-    replyQuoteAuthor: {
-      fontSize: 11,
-      fontWeight: '800',
-      marginBottom: 1,
-    },
-    replyQuoteText: {
-      color: theme.textMuted,
-      fontSize: 11,
-    },
-    senderTag: {
-      fontSize: 11,
-      fontWeight: '800',
-    },
-    adminTag: {
-      color: '#EAB308',
-      fontSize: 10,
-      fontWeight: '900',
-      backgroundColor: '#EAB30822',
-      paddingHorizontal: 5,
-      paddingVertical: 1,
-      borderRadius: 4,
-    },
-    chatInlineMedia: {
-      width: 210,
-      height: 150,
-      borderRadius: 12,
-      marginBottom: 6,
-      backgroundColor: theme.surfaceAlt,
-    },
-    chatInlineVideo: {
-      width: 210,
-      height: 150,
-      borderRadius: 12,
-      marginBottom: 6,
-    },
-    videoPreviewCard: {
-      backgroundColor: '#000',
-      justifyContent: 'center',
-      alignItems: 'center',
-      overflow: 'hidden',
-      position: 'relative',
-    },
-    videoPlayCircle: {
-      width: 42,
       height: 42,
-      borderRadius: 21,
-      backgroundColor: 'rgba(234,179,8,0.92)',
-      justifyContent: 'center',
-      alignItems: 'center',
+      borderWidth: 1,
+      borderColor: theme.border,
+      gap: 8,
+      marginBottom: 12,
     },
-    bubbleText: {
+    compactSearchInput: {
+      flex: 1,
       color: theme.text,
-      fontSize: 14,
-      lineHeight: 19,
+      fontSize: 13,
+      paddingVertical: 0,
     },
-    bubbleFooterRow: {
+    newChatUserCard: {
       flexDirection: 'row',
       alignItems: 'center',
-      justifyContent: 'flex-end',
-      marginTop: 4,
+      backgroundColor: theme.surface,
+      borderRadius: 14,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      marginBottom: 9,
+      borderWidth: 1,
+      borderColor: theme.border,
+      gap: 11,
     },
-    bubbleTime: {
-      color: theme.textSubtle,
-      fontSize: 10,
-      textAlign: 'right',
-    },
-    reactionsRow: {
-      flexDirection: 'row',
-      flexWrap: 'wrap',
-      gap: 5,
-      marginTop: 6,
-    },
-    reactionChip: {
+    newChatAvatarBox: {
+      width: 44,
+      height: 44,
+      borderRadius: 22,
       backgroundColor: theme.surfaceAlt,
       borderWidth: 1,
       borderColor: theme.borderSubtle,
-      borderRadius: 999,
-      paddingHorizontal: 7,
-      paddingVertical: 2,
+      alignItems: 'center',
+      justifyContent: 'center',
+      overflow: 'hidden',
     },
-    reactionChipMine: {
-      borderColor: '#EAB308',
-      backgroundColor: '#EAB30822',
-    },
-    reactionChipText: {
+    newChatUserName: {
       color: theme.text,
-      fontSize: 11,
+      fontSize: 15,
       fontWeight: '700',
     },
-    pendingMediaPreviewBox: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 10,
-      backgroundColor: theme.surface,
-      borderWidth: 1,
-      borderColor: '#EAB30866',
-      borderRadius: 12,
-      padding: 8,
-      marginTop: 8,
+    newChatMetaRow: {
+      marginTop: 3,
+      gap: 4,
     },
-    pendingMediaThumb: {
-      width: 50,
-      height: 50,
-      borderRadius: 8,
-      backgroundColor: theme.surfaceAlt,
-    },
-    pendingMediaTitle: {
-      color: theme.text,
-      fontSize: 12,
-      fontWeight: '800',
-    },
-    pendingMediaSub: {
+    newChatMetaText: {
       color: theme.textMuted,
-      fontSize: 11,
-      marginTop: 1,
+      fontSize: 12,
+      fontWeight: '500',
     },
-    replyComposerBanner: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 10,
-      backgroundColor: theme.surface,
-      borderWidth: 1,
-      borderColor: theme.border,
-      borderRadius: 12,
-      paddingHorizontal: 10,
-      paddingVertical: 7,
-      marginTop: 8,
-    },
-    replyComposerAccentBar: {
-      width: 3,
-      height: 28,
-      borderRadius: 2,
+    newChatStartBadge: {
+      width: 34,
+      height: 34,
+      borderRadius: 17,
       backgroundColor: '#EAB308',
-    },
-    replyComposerTitle: {
-      color: '#EAB308',
-      fontSize: 11,
-      fontWeight: '800',
-    },
-    replyComposerText: {
-      color: theme.textMuted,
-      fontSize: 12,
-      marginTop: 1,
-    },
-    composerRow: {
-      flexDirection: 'row',
-      alignItems: 'flex-end',
-      gap: 7,
-      paddingTop: 8,
-      borderTopWidth: 1,
-      borderTopColor: theme.border,
-    },
-    mediaAttachBtn: {
-      width: 38,
-      height: 42,
-      borderRadius: 12,
-      backgroundColor: theme.surface,
-      borderWidth: 1,
-      borderColor: theme.border,
-      justifyContent: 'center',
       alignItems: 'center',
+      justifyContent: 'center',
     },
-    composerInput: {
-      flex: 1,
-      backgroundColor: theme.surface,
-      borderRadius: 14,
-      borderWidth: 1,
-      borderColor: theme.border,
-      paddingHorizontal: 12,
+    listItem: {
+      flexDirection: 'row',
+      alignItems: 'center',
       paddingVertical: 10,
-      color: theme.text,
-      fontSize: 14,
-      maxHeight: 100,
-    },
-    sendBtn: {
-      width: 42,
-      height: 42,
-      borderRadius: 14,
-      backgroundColor: '#EAB308',
-      justifyContent: 'center',
-      alignItems: 'center',
-    },
-    joinFooterBox: {
-      backgroundColor: theme.surface,
-      borderWidth: 1,
-      borderColor: theme.border,
-      borderRadius: 14,
-      padding: 12,
-      marginTop: 8,
-      gap: 8,
-    },
-    joinFooterHint: {
-      color: theme.textMuted,
-      fontSize: 12,
-      textAlign: 'center',
-    },
-    joinGroupPrimaryBtn: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: 7,
-      backgroundColor: '#EAB308',
-      borderRadius: 12,
-      paddingVertical: 12,
-    },
-    joinGroupPrimaryBtnText: {
-      color: '#09090B',
-      fontSize: 14,
-      fontWeight: '800',
+      borderBottomWidth: 1,
+      borderBottomColor: theme.borderSubtle,
+      gap: 12,
     },
     fieldLabel: {
       color: theme.textSecondary,
-      fontSize: 13,
+      fontSize: 12,
       fontWeight: '700',
       marginBottom: 6,
-      marginTop: 10,
+      marginTop: 6,
     },
     input: {
       backgroundColor: theme.surfaceAlt,
+      color: theme.text,
       borderRadius: 12,
-      borderWidth: 1,
-      borderColor: theme.borderSubtle,
       paddingHorizontal: 14,
       paddingVertical: 11,
-      color: theme.text,
+      borderWidth: 1,
+      borderColor: theme.borderSubtle,
       fontSize: 14,
+      marginBottom: 8,
     },
     privacyRow: {
       flexDirection: 'row',
       gap: 10,
       marginTop: 4,
+      marginBottom: 14,
     },
     privacyCard: {
       flex: 1,
       backgroundColor: theme.surfaceAlt,
       borderRadius: 12,
+      padding: 12,
       borderWidth: 1,
       borderColor: theme.borderSubtle,
-      padding: 12,
-      alignItems: 'center',
       gap: 4,
     },
     privacyCardPublic: {
@@ -8413,33 +8753,369 @@ const createStyles = (
     privacySub: {
       color: theme.textMuted,
       fontSize: 11,
-      textAlign: 'center',
     },
     primarySubmitBtn: {
       backgroundColor: '#EAB308',
       borderRadius: 12,
       paddingVertical: 13,
       alignItems: 'center',
-      marginTop: 16,
+      marginTop: 6,
     },
     primarySubmitBtnText: {
       color: '#09090B',
-      fontSize: 15,
+      fontSize: 14,
+      fontWeight: '800',
+    },
+    roomHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      paddingBottom: 10,
+      borderBottomWidth: 1,
+      borderBottomColor: theme.borderSubtle,
+    },
+    backIconBtn: {
+      width: 36,
+      height: 36,
+      borderRadius: 10,
+      backgroundColor: theme.surface,
+      borderWidth: 1,
+      borderColor: theme.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    roomTitle: {
+      color: theme.text,
+      fontSize: 16,
+      fontWeight: '800',
+    },
+    pinnedBanner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      backgroundColor: theme.pinnedBg,
+      borderWidth: 1,
+      borderColor: '#EAB30855',
+      borderRadius: 10,
+      paddingHorizontal: 10,
+      paddingVertical: 7,
+      marginTop: 8,
+    },
+    pinnedBannerTitle: {
+      color: '#EAB308',
+      fontSize: 11,
+      fontWeight: '800',
+    },
+    pinnedBannerText: {
+      color: theme.textSecondary,
+      fontSize: 12,
+    },
+    messagesScroll: {
+      flex: 1,
+    },
+    emptyChatHint: {
+      color: theme.textSubtle,
+      textAlign: 'center',
+      marginTop: 40,
+      fontSize: 13,
+    },
+    swipeWrapper: {
+      position: 'relative',
+      marginBottom: 8,
+      maxWidth: '84%',
+    },
+    swipeAnimatedBubble: {
+      maxWidth: '100%',
+    },
+    swipeReplyIconLeft: {
+      position: 'absolute',
+      left: -30,
+      top: '50%',
+      marginTop: -13,
+      width: 26,
+      height: 26,
+      borderRadius: 13,
+      backgroundColor: '#EAB308',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    swipeReplyIconRight: {
+      position: 'absolute',
+      right: -30,
+      top: '50%',
+      marginTop: -13,
+      width: 26,
+      height: 26,
+      borderRadius: 13,
+      backgroundColor: '#EAB308',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    bubbleRow: {
+      maxWidth: '100%',
+    },
+    bubbleLeft: {
+      alignSelf: 'flex-start',
+    },
+    bubbleRight: {
+      alignSelf: 'flex-end',
+    },
+    bubble: {
+      borderRadius: 14,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+    },
+    bubbleMe: {
+      backgroundColor: '#EAB308',
+    },
+    bubbleOther: {
+      backgroundColor: theme.surfaceAlt,
+      borderWidth: 1,
+      borderColor: theme.borderSubtle,
+    },
+    highlightedBubble: {
+      borderColor: '#EAB308',
+      borderWidth: 2,
+    },
+    senderName: {
+      fontSize: 11,
+      fontWeight: '700',
+    },
+    replyQuoteBox: {
+      borderRadius: 9,
+      paddingHorizontal: 9,
+      paddingVertical: 6,
+      marginBottom: 6,
+      borderLeftWidth: 3,
+    },
+    replyQuoteBoxMe: {
+      backgroundColor: 'rgba(9, 9, 11, 0.14)',
+      borderLeftColor: '#09090B',
+    },
+    replyQuoteBoxOther: {
+      backgroundColor: theme.surfaceDeep,
+      borderLeftColor: '#EAB308',
+    },
+    replyQuoteAuthor: {
+      color: '#EAB308',
+      fontSize: 11,
+      fontWeight: '800',
+      marginBottom: 1,
+    },
+    replyQuoteText: {
+      color: theme.textSecondary,
+      fontSize: 11,
+    },
+    replyComposerBanner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: theme.surface,
+      borderRadius: 12,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+      marginTop: 6,
+      borderWidth: 1,
+      borderColor: theme.border,
+      gap: 8,
+    },
+    replyComposerAccentBar: {
+      width: 3,
+      height: 30,
+      borderRadius: 2,
+      backgroundColor: '#EAB308',
+    },
+    replyComposerTitle: {
+      color: '#EAB308',
+      fontSize: 11,
+      fontWeight: '800',
+    },
+    replyComposerText: {
+      color: theme.textSecondary,
+      fontSize: 12,
+    },
+    chatInlineMedia: {
+      width: 210,
+      height: 150,
+      borderRadius: 10,
+      marginBottom: 6,
+      backgroundColor: theme.surfaceDeep,
+    },
+    chatInlineVideo: {
+      width: 210,
+      height: 150,
+      borderRadius: 10,
+      marginBottom: 6,
+    },
+    videoPreviewCard: {
+      backgroundColor: '#09090B',
+      alignItems: 'center',
+      justifyContent: 'center',
+      overflow: 'hidden',
+    },
+    videoPlayCircle: {
+      width: 42,
+      height: 42,
+      borderRadius: 21,
+      backgroundColor: '#EAB308',
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingLeft: 2,
+    },
+    bubbleText: {
+      color: theme.text,
+      fontSize: 14,
+      lineHeight: 19,
+    },
+    bubbleTime: {
+      color: theme.textSubtle,
+      fontSize: 10,
+      marginTop: 3,
+      alignSelf: 'flex-end',
+    },
+    reactionsRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 5,
+      marginTop: 6,
+    },
+    reactionChip: {
+      backgroundColor: theme.surface,
+      borderRadius: 10,
+      paddingHorizontal: 7,
+      paddingVertical: 2,
+      borderWidth: 1,
+      borderColor: theme.borderSubtle,
+    },
+    reactionChipMine: {
+      borderColor: '#EAB308',
+      backgroundColor: theme.pinnedBg,
+    },
+    reactionChipText: {
+      color: theme.text,
+      fontSize: 11,
+      fontWeight: '700',
+    },
+    pendingMediaPreviewBox: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: theme.surface,
+      borderRadius: 12,
+      padding: 8,
+      marginTop: 6,
+      borderWidth: 1,
+      borderColor: theme.border,
+      gap: 10,
+    },
+    pendingMediaThumb: {
+      width: 48,
+      height: 48,
+      borderRadius: 8,
+    },
+    pendingMediaTitle: {
+      color: theme.text,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    pendingMediaSub: {
+      color: theme.textMuted,
+      fontSize: 11,
+    },
+    composerRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-end',
+      gap: 7,
+      paddingTop: 8,
+    },
+    mediaAttachBtn: {
+      width: 38,
+      height: 42,
+      borderRadius: 12,
+      backgroundColor: theme.surface,
+      borderWidth: 1,
+      borderColor: theme.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    composerInput: {
+      flex: 1,
+      backgroundColor: theme.surface,
+      color: theme.text,
+      borderRadius: 14,
+      paddingHorizontal: 14,
+      paddingVertical: 10,
+      maxHeight: 100,
+      borderWidth: 1,
+      borderColor: theme.border,
+      fontSize: 14,
+    },
+    sendBtn: {
+      width: 42,
+      height: 42,
+      borderRadius: 14,
+      backgroundColor: '#EAB308',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    lockedGroupPanel: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: 24,
+      gap: 10,
+    },
+    lockedTitle: {
+      color: theme.text,
+      fontSize: 20,
+      fontWeight: '800',
+    },
+    lockedSubtitle: {
+      color: theme.textMuted,
+      fontSize: 13,
+      textAlign: 'center',
+    },
+    lockedMeta: {
+      color: theme.textSubtle,
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    joinGroupBigBtn: {
+      marginTop: 10,
+      paddingHorizontal: 24,
+      paddingVertical: 12,
+      borderRadius: 12,
+    },
+    joinGroupBigBtnText: {
+      color: '#09090B',
+      fontWeight: '800',
+      fontSize: 14,
+    },
+    fullScreenSettingsHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingBottom: 12,
+      borderBottomWidth: 1,
+      borderBottomColor: theme.borderSubtle,
+      gap: 10,
+    },
+    fullScreenSettingsTitle: {
+      color: theme.text,
+      fontSize: 18,
       fontWeight: '800',
     },
     settingsPillsRow: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       gap: 6,
       marginBottom: 14,
     },
     settingsPillBtn: {
-      flex: 1,
-      paddingVertical: 8,
+      paddingHorizontal: 10,
+      paddingVertical: 7,
       borderRadius: 10,
-      backgroundColor: theme.surfaceAlt,
+      backgroundColor: theme.surface,
       borderWidth: 1,
-      borderColor: theme.borderSubtle,
-      alignItems: 'center',
+      borderColor: theme.border,
     },
     settingsPillActive: {
       backgroundColor: '#EAB308',
@@ -8452,43 +9128,43 @@ const createStyles = (
     },
     settingsPillTextActive: {
       color: '#09090B',
-      fontWeight: '800',
     },
     groupProfileEditRow: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 12,
-      backgroundColor: theme.surfaceAlt,
+      backgroundColor: theme.surface,
       padding: 12,
       borderRadius: 14,
       borderWidth: 1,
-      borderColor: theme.borderSubtle,
-      marginBottom: 6,
+      borderColor: theme.border,
+      marginBottom: 12,
     },
     groupEditAvatarBox: {
-      width: 56,
-      height: 56,
-      borderRadius: 16,
-      backgroundColor: theme.surface,
+      width: 58,
+      height: 58,
+      borderRadius: 18,
+      backgroundColor: theme.surfaceAlt,
       borderWidth: 1,
-      borderColor: '#EAB30866',
-      justifyContent: 'center',
+      borderColor: '#EAB308',
       alignItems: 'center',
+      justifyContent: 'center',
       overflow: 'hidden',
     },
     sectionHeading: {
-      color: '#EAB308',
-      fontSize: 13,
+      color: theme.text,
+      fontSize: 14,
       fontWeight: '800',
       marginBottom: 8,
     },
     mutedNote: {
-      color: theme.textMuted,
-      fontSize: 13,
+      color: theme.textSubtle,
+      fontSize: 12,
       marginBottom: 10,
     },
     wallpaperActionsRow: {
       flexDirection: 'row',
+      alignItems: 'center',
       gap: 10,
       marginBottom: 10,
     },
@@ -8497,55 +9173,92 @@ const createStyles = (
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
-      gap: 7,
+      gap: 6,
       backgroundColor: '#EAB308',
-      borderRadius: 11,
-      paddingVertical: 11,
+      paddingVertical: 10,
+      borderRadius: 10,
     },
     wallpaperPrimaryBtnText: {
       color: '#09090B',
-      fontSize: 13,
       fontWeight: '800',
+      fontSize: 12,
     },
     wallpaperClearBtn: {
       paddingHorizontal: 14,
-      justifyContent: 'center',
-      borderRadius: 11,
+      paddingVertical: 10,
+      borderRadius: 10,
       backgroundColor: theme.surfaceAlt,
       borderWidth: 1,
       borderColor: theme.borderSubtle,
     },
     wallpaperClearBtnText: {
       color: theme.textSecondary,
-      fontSize: 12,
       fontWeight: '700',
+      fontSize: 12,
     },
     wallpaperPreview: {
       width: '100%',
-      height: 150,
+      height: 130,
       borderRadius: 12,
+      marginBottom: 10,
       borderWidth: 1,
-      borderColor: theme.borderSubtle,
-      marginBottom: 12,
+      borderColor: theme.border,
+    },
+    membershipActionsBox: {
+      marginTop: 22,
+      paddingTop: 14,
+      borderTopWidth: 1,
+      borderTopColor: theme.borderSubtle,
+      gap: 10,
+    },
+    leaveGroupBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      backgroundColor: '#F9731618',
+      borderWidth: 1,
+      borderColor: '#F97316',
+      borderRadius: 12,
+      paddingVertical: 12,
+    },
+    leaveGroupBtnText: {
+      color: '#F97316',
+      fontSize: 13,
+      fontWeight: '800',
+    },
+    closeGroupBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      backgroundColor: '#EF444418',
+      borderWidth: 1,
+      borderColor: '#EF4444',
+      borderRadius: 12,
+      paddingVertical: 12,
+    },
+    closeGroupBtnText: {
+      color: '#EF4444',
+      fontSize: 13,
+      fontWeight: '800',
     },
     boostHeroCard: {
-      backgroundColor: theme.surfaceAlt,
+      backgroundColor: theme.surface,
       borderRadius: 16,
-      borderWidth: 1,
       padding: 14,
+      borderWidth: 1,
       marginBottom: 14,
     },
     boostHeroTop: {
       flexDirection: 'row',
-      justifyContent: 'space-between',
       alignItems: 'flex-start',
+      justifyContent: 'space-between',
       gap: 10,
-      marginBottom: 12,
     },
     boostStageChip: {
       flexDirection: 'row',
       alignItems: 'center',
-      alignSelf: 'flex-start',
       gap: 5,
       paddingHorizontal: 9,
       paddingVertical: 4,
@@ -8554,21 +9267,21 @@ const createStyles = (
       marginBottom: 6,
     },
     boostStageChipText: {
-      fontSize: 12,
+      fontSize: 11,
       fontWeight: '800',
     },
     boostHeroSubtitle: {
-      color: theme.textSecondary,
+      color: theme.textMuted,
       fontSize: 12,
       lineHeight: 17,
     },
     boostTotalBadge: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 4,
+      gap: 5,
       backgroundColor: '#EAB308',
-      paddingHorizontal: 10,
-      paddingVertical: 6,
+      paddingHorizontal: 11,
+      paddingVertical: 7,
       borderRadius: 12,
     },
     boostTotalBadgeText: {
@@ -8579,13 +9292,14 @@ const createStyles = (
     boostStatsStrip: {
       flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: theme.surface,
+      backgroundColor: theme.surfaceAlt,
       borderRadius: 12,
+      paddingVertical: 10,
+      paddingHorizontal: 6,
+      marginTop: 12,
+      marginBottom: 12,
       borderWidth: 1,
       borderColor: theme.borderSubtle,
-      paddingVertical: 9,
-      paddingHorizontal: 6,
-      marginBottom: 12,
     },
     boostStatBox: {
       flex: 1,
@@ -8609,14 +9323,14 @@ const createStyles = (
     },
     progressBarTrack: {
       height: 8,
-      borderRadius: 999,
-      backgroundColor: theme.surface,
+      borderRadius: 4,
+      backgroundColor: theme.surfaceAlt,
       overflow: 'hidden',
       marginBottom: 7,
     },
     progressBarFill: {
       height: '100%',
-      borderRadius: 999,
+      borderRadius: 4,
     },
     boostProgressCaption: {
       color: theme.textMuted,
@@ -8625,39 +9339,40 @@ const createStyles = (
     },
     boostSectionHeaderRow: {
       flexDirection: 'row',
-      justifyContent: 'space-between',
       alignItems: 'center',
+      justifyContent: 'space-between',
       marginBottom: 8,
     },
     boostSectionHint: {
       color: theme.textSubtle,
       fontSize: 11,
-      fontWeight: '700',
+      fontWeight: '600',
     },
     boostPackCard: {
       flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: theme.surfaceAlt,
+      justifyContent: 'space-between',
+      backgroundColor: theme.surface,
       borderRadius: 14,
-      borderWidth: 1,
       padding: 12,
-      marginBottom: 10,
-      gap: 11,
+      marginBottom: 9,
+      borderWidth: 1,
+      gap: 10,
     },
     boostPackIconBadge: {
       width: 40,
       height: 40,
       borderRadius: 12,
       borderWidth: 1,
-      justifyContent: 'center',
       alignItems: 'center',
+      justifyContent: 'center',
     },
     boostPackTitleRow: {
       flexDirection: 'row',
       alignItems: 'center',
+      flexWrap: 'wrap',
       gap: 6,
       marginBottom: 3,
-      flexWrap: 'wrap',
     },
     boostPackTitle: {
       color: theme.text,
@@ -8665,10 +9380,10 @@ const createStyles = (
       fontWeight: '800',
     },
     packTagPill: {
-      borderWidth: 1,
       paddingHorizontal: 7,
       paddingVertical: 2,
       borderRadius: 999,
+      borderWidth: 1,
     },
     boostPackTagText: {
       fontSize: 10,
@@ -8686,16 +9401,16 @@ const createStyles = (
     },
     boostBuyPillText: {
       color: '#09090B',
-      fontSize: 13,
       fontWeight: '900',
+      fontSize: 12,
     },
     stageRoadmapCard: {
       flexDirection: 'row',
       alignItems: 'center',
-      borderRadius: 14,
-      borderWidth: 1,
+      borderRadius: 13,
       padding: 11,
       marginBottom: 8,
+      borderWidth: 1,
       gap: 10,
     },
     stageTierBadge: {
@@ -8703,8 +9418,8 @@ const createStyles = (
       height: 34,
       borderRadius: 10,
       borderWidth: 1,
-      justifyContent: 'center',
       alignItems: 'center',
+      justifyContent: 'center',
     },
     stageTierBadgeText: {
       fontSize: 12,
@@ -8712,8 +9427,8 @@ const createStyles = (
     },
     stageTitleLine: {
       flexDirection: 'row',
-      justifyContent: 'space-between',
       alignItems: 'center',
+      justifyContent: 'space-between',
       gap: 6,
       marginBottom: 2,
     },
@@ -8724,7 +9439,7 @@ const createStyles = (
     },
     stageThresholdTag: {
       color: theme.textSubtle,
-      fontSize: 11,
+      fontSize: 10,
       fontWeight: '700',
     },
     stageCardSub: {
@@ -8735,37 +9450,32 @@ const createStyles = (
     mediaGrid: {
       flexDirection: 'row',
       flexWrap: 'wrap',
-      gap: 10,
+      gap: 8,
     },
     mediaTile: {
-      width: '48%',
-      backgroundColor: theme.surfaceAlt,
-      borderRadius: 12,
-      borderWidth: 1,
-      borderColor: theme.borderSubtle,
+      width: '31.5%',
+      backgroundColor: theme.surface,
+      borderRadius: 10,
       overflow: 'hidden',
+      borderWidth: 1,
+      borderColor: theme.border,
     },
     mediaTileImg: {
       width: '100%',
-      height: 118,
-      backgroundColor: theme.surface,
+      height: 92,
     },
     mediaTileCaption: {
       color: theme.textSecondary,
-      fontSize: 11,
-      fontWeight: '600',
-      padding: 7,
+      fontSize: 10,
+      padding: 5,
     },
     manageRow: {
       flexDirection: 'row',
-      justifyContent: 'space-between',
       alignItems: 'center',
-      backgroundColor: theme.surfaceAlt,
-      borderRadius: 12,
-      borderWidth: 1,
-      borderColor: theme.borderSubtle,
-      padding: 10,
-      marginBottom: 8,
+      justifyContent: 'space-between',
+      paddingVertical: 9,
+      borderBottomWidth: 1,
+      borderBottomColor: theme.borderSubtle,
       gap: 8,
     },
     approveBtn: {
@@ -8776,249 +9486,140 @@ const createStyles = (
     },
     approveBtnText: {
       color: '#09090B',
-      fontSize: 12,
       fontWeight: '800',
+      fontSize: 11,
     },
     rejectBtn: {
-      backgroundColor: '#EF444422',
-      borderWidth: 1,
-      borderColor: '#EF4444',
-      paddingHorizontal: 9,
+      backgroundColor: theme.surfaceAlt,
+      paddingHorizontal: 10,
       paddingVertical: 6,
       borderRadius: 8,
+      borderWidth: 1,
+      borderColor: theme.borderSubtle,
     },
     rejectBtnText: {
-      color: '#EF4444',
+      color: theme.textSecondary,
+      fontWeight: '700',
       fontSize: 11,
-      fontWeight: '800',
     },
-    kickBtn: {
-      backgroundColor: '#F9731622',
-      borderWidth: 1,
-      borderColor: '#F97316',
+    adminRoleBtn: {
+      backgroundColor: theme.surfaceAlt,
       paddingHorizontal: 9,
       paddingVertical: 6,
       borderRadius: 8,
-    },
-    kickBtnText: {
-      color: '#F97316',
-      fontSize: 11,
-      fontWeight: '800',
-    },
-    roleToggleBtn: {
-      backgroundColor: theme.surface,
       borderWidth: 1,
       borderColor: '#EAB308',
-      paddingHorizontal: 9,
-      paddingVertical: 6,
-      borderRadius: 8,
     },
-    roleToggleBtnActive: {
-      borderColor: '#EF4444',
+    adminRoleBtnActive: {
+      backgroundColor: '#EAB308',
     },
-    roleToggleText: {
+    adminRoleBtnText: {
       color: '#EAB308',
-      fontSize: 11,
-      fontWeight: '800',
+      fontWeight: '700',
+      fontSize: 10,
     },
-    membershipActionsBox: {
-      marginTop: 22,
-      paddingTop: 16,
-      borderTopWidth: 1,
-      borderTopColor: theme.borderSubtle,
-      gap: 10,
-    },
-    leaveGroupBtn: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: 8,
+    kickMiniBtn: {
+      width: 30,
+      height: 30,
+      borderRadius: 8,
       backgroundColor: '#F9731618',
       borderWidth: 1,
       borderColor: '#F97316',
-      borderRadius: 12,
-      paddingVertical: 12,
-    },
-    leaveGroupBtnText: {
-      color: '#F97316',
-      fontSize: 14,
-      fontWeight: '800',
-    },
-    closeGroupBtn: {
-      flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
-      gap: 8,
+    },
+    banMiniBtn: {
+      width: 30,
+      height: 30,
+      borderRadius: 8,
       backgroundColor: '#EF444418',
       borderWidth: 1,
       borderColor: '#EF4444',
-      borderRadius: 12,
-      paddingVertical: 12,
+      alignItems: 'center',
+      justifyContent: 'center',
     },
-    closeGroupBtnText: {
-      color: '#EF4444',
-      fontSize: 14,
+    unbanBtn: {
+      backgroundColor: '#22C55E22',
+      borderWidth: 1,
+      borderColor: '#22C55E',
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      borderRadius: 8,
+    },
+    unbanBtnText: {
+      color: '#22C55E',
       fontWeight: '800',
-    },
-    actionSheetBackdrop: {
-      flex: 1,
-      backgroundColor: theme.sheetBackdrop,
-      justifyContent: 'flex-end',
-    },
-    actionSheetBox: {
-      backgroundColor: theme.surface,
-      borderTopLeftRadius: 22,
-      borderTopRightRadius: 22,
-      borderTopWidth: 1,
-      borderColor: theme.border,
-      padding: 18,
-      paddingBottom: 28,
-    },
-    actionSheetLabel: {
-      color: theme.textMuted,
-      fontSize: 12,
-      fontWeight: '700',
-      marginBottom: 8,
-    },
-    emojiPickerScroll: {
-      maxHeight: 46,
-      marginBottom: 12,
-    },
-    emojiPickerRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 8,
-      paddingRight: 8,
-    },
-    emojiChoiceBtn: {
-      width: 40,
-      height: 40,
-      borderRadius: 12,
-      backgroundColor: theme.surfaceAlt,
-      borderWidth: 1,
-      borderColor: theme.borderSubtle,
-      justifyContent: 'center',
-      alignItems: 'center',
-    },
-    emojiChoiceBtnSelected: {
-      borderColor: '#EAB308',
-      backgroundColor: '#EAB30828',
-    },
-    emojiChoiceText: {
-      fontSize: 20,
-    },
-    actionRowBtn: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 10,
-      paddingVertical: 12,
-      borderTopWidth: 1,
-      borderTopColor: theme.border,
-    },
-    actionRowBtnText: {
-      color: theme.text,
-      fontSize: 14,
-      fontWeight: '700',
-    },
-    floatingOverlayCenter: {
-      flex: 1,
-      backgroundColor: theme.centerOverlay,
-      justifyContent: 'center',
-      padding: 16,
-    },
-    modalContentCenter: {
-      backgroundColor: theme.surface,
-      borderRadius: 20,
-      padding: 20,
-      borderWidth: 1,
-      borderColor: theme.border,
-    },
-    profileModalSheet: {
-      backgroundColor: theme.surface,
-      borderRadius: 20,
-      padding: 20,
-      maxHeight: '88%',
-      minHeight: 360,
-      borderWidth: 1,
-      borderColor: theme.border,
-      flex: 1,
+      fontSize: 11,
     },
     profileCenterHeader: {
       alignItems: 'center',
-      marginBottom: 16,
+      paddingVertical: 8,
     },
     profileAvatarLg: {
-      width: 82,
-      height: 82,
-      borderRadius: 41,
-      backgroundColor: theme.surfaceAlt,
+      width: 84,
+      height: 84,
+      borderRadius: 42,
+      backgroundColor: theme.surface,
       borderWidth: 2,
       borderColor: '#EAB308',
-      justifyContent: 'center',
       alignItems: 'center',
-      marginBottom: 10,
+      justifyContent: 'center',
       overflow: 'hidden',
-    },
-    avatarImage: {
-      width: '100%',
-      height: '100%',
     },
     profileAvatarLgText: {
       color: '#EAB308',
-      fontSize: 32,
-      fontWeight: 'bold',
+      fontSize: 30,
+      fontWeight: '800',
     },
     profileModalName: {
       color: theme.text,
-      fontSize: 21,
-      fontWeight: 'bold',
-      marginBottom: 4,
+      fontSize: 20,
+      fontWeight: '800',
     },
-    profileSportsRow: {
+    sportsTagsRow: {
       flexDirection: 'row',
       flexWrap: 'wrap',
       justifyContent: 'center',
       gap: 6,
-      marginVertical: 6,
+      marginTop: 8,
+      marginBottom: 8,
     },
-    profileSportPill: {
-      backgroundColor: theme.surfaceAlt,
-      borderRadius: 999,
+    sportTagChip: {
+      backgroundColor: theme.surface,
+      borderWidth: 1,
+      borderColor: '#EAB308',
       paddingHorizontal: 10,
       paddingVertical: 4,
-      borderWidth: 1,
-      borderColor: theme.borderSubtle,
+      borderRadius: 12,
     },
-    profileSportPillText: {
+    sportTagText: {
       color: '#EAB308',
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: 11,
+      fontWeight: '700',
     },
     profileMetaLine: {
       color: theme.textMuted,
-      fontSize: 12,
-      marginTop: 4,
-      textAlign: 'center',
+      fontSize: 13,
+      marginBottom: 4,
     },
     profileStatsBar: {
       flexDirection: 'row',
-      justifyContent: 'space-around',
-      alignItems: 'center',
-      backgroundColor: theme.surfaceAlt,
+      backgroundColor: theme.surface,
       borderRadius: 14,
       paddingVertical: 12,
+      marginTop: 10,
       marginBottom: 14,
       borderWidth: 1,
-      borderColor: theme.borderSubtle,
+      borderColor: theme.border,
     },
     profileStatItem: {
-      alignItems: 'center',
       flex: 1,
+      alignItems: 'center',
     },
     profileStatNum: {
       color: theme.text,
-      fontSize: 17,
-      fontWeight: 'bold',
+      fontSize: 16,
+      fontWeight: '800',
     },
     profileStatLabel: {
       color: theme.textMuted,
@@ -9030,43 +9631,45 @@ const createStyles = (
       borderRadius: 12,
       paddingVertical: 12,
       alignItems: 'center',
+      justifyContent: 'center',
     },
     profileFollowingBtnAlt: {
-      backgroundColor: theme.surfaceAlt,
+      backgroundColor: theme.surface,
       borderWidth: 1,
       borderColor: '#EAB308',
     },
     profileFollowBtnText: {
       color: '#09090B',
+      fontWeight: '800',
       fontSize: 14,
-      fontWeight: 'bold',
     },
     profilePrimaryBtn: {
-      backgroundColor: '#EAB308',
-      borderRadius: 12,
-      paddingVertical: 12,
-      paddingHorizontal: 16,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
-      gap: 8,
+      gap: 6,
+      backgroundColor: theme.surface,
+      borderWidth: 1,
+      borderColor: theme.border,
+      borderRadius: 12,
+      paddingVertical: 12,
     },
     profilePrimaryBtnText: {
-      color: '#09090B',
-      fontSize: 14,
-      fontWeight: '800',
+      color: theme.text,
+      fontSize: 13,
+      fontWeight: '700',
     },
     profileBlockBtn: {
-      alignSelf: 'flex-start',
       flexDirection: 'row',
       alignItems: 'center',
+      justifyContent: 'center',
       gap: 4,
-      paddingHorizontal: 9,
-      paddingVertical: 5,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
       borderRadius: 8,
-      backgroundColor: '#EF444415',
+      backgroundColor: '#EF444414',
       borderWidth: 1,
-      borderColor: '#EF444455',
+      borderColor: '#EF444466',
     },
     profileBlockBtnText: {
       color: '#EF4444',
@@ -9074,24 +9677,26 @@ const createStyles = (
       fontWeight: '700',
     },
     privateAccountBox: {
-      backgroundColor: theme.surfaceAlt,
-      borderRadius: 14,
+      backgroundColor: theme.surface,
+      borderRadius: 16,
       padding: 24,
       alignItems: 'center',
       borderWidth: 1,
-      borderColor: theme.borderSubtle,
+      borderColor: theme.border,
       marginTop: 8,
     },
     privateAccountTitle: {
       color: theme.text,
       fontSize: 16,
-      fontWeight: 'bold',
-      marginBottom: 4,
+      fontWeight: '800',
+      marginBottom: 6,
+      textAlign: 'center',
     },
     privateAccountText: {
       color: theme.textMuted,
       fontSize: 13,
       textAlign: 'center',
+      lineHeight: 19,
     },
     postsSectionHeader: {
       flexDirection: 'row',
@@ -9100,22 +9705,23 @@ const createStyles = (
       marginBottom: 10,
     },
     profileSectionTitle: {
-      color: '#EAB308',
-      fontSize: 14,
-      fontWeight: 'bold',
+      color: theme.text,
+      fontSize: 15,
+      fontWeight: '800',
     },
     emptyPostsBox: {
-      backgroundColor: theme.surfaceAlt,
+      backgroundColor: theme.surface,
       borderRadius: 14,
       padding: 24,
       alignItems: 'center',
       borderWidth: 1,
-      borderColor: theme.borderSubtle,
+      borderColor: theme.border,
+      gap: 8,
     },
     emptyPostsText: {
-      color: theme.textMuted,
+      color: theme.textSubtle,
       fontSize: 13,
-      marginTop: 8,
+      textAlign: 'center',
     },
     postsGrid: {
       flexDirection: 'row',
@@ -9123,60 +9729,60 @@ const createStyles = (
       gap: 8,
     },
     postThumbnailBox: {
-      width: (width - 88) / 3,
-      height: (width - 88) / 3,
+      width: '31.5%',
+      aspectRatio: 1,
       borderRadius: 10,
       overflow: 'hidden',
-      backgroundColor: theme.surfaceAlt,
+      backgroundColor: theme.surface,
       borderWidth: 1,
-      borderColor: theme.borderSubtle,
+      borderColor: theme.border,
     },
     postThumbnailImage: {
       width: '100%',
       height: '100%',
+      resizeMode: 'cover',
     },
     videoBadgeOverlay: {
       position: 'absolute',
       top: 6,
       right: 6,
       backgroundColor: 'rgba(0,0,0,0.65)',
+      padding: 4,
       borderRadius: 6,
-      padding: 3,
     },
     postDetailCard: {
-      backgroundColor: theme.surfaceAlt,
-      borderRadius: 14,
+      backgroundColor: theme.surface,
+      borderRadius: 16,
       padding: 14,
       borderWidth: 1,
-      borderColor: theme.borderSubtle,
+      borderColor: theme.border,
     },
     postDetailHeader: {
       flexDirection: 'row',
       alignItems: 'center',
-      marginBottom: 10,
       gap: 10,
+      marginBottom: 10,
     },
     postDetailAvatarBox: {
-      width: 36,
-      height: 36,
-      borderRadius: 18,
-      backgroundColor: '#EAB308',
-      justifyContent: 'center',
+      width: 38,
+      height: 38,
+      borderRadius: 19,
+      backgroundColor: theme.surfaceAlt,
       alignItems: 'center',
+      justifyContent: 'center',
       overflow: 'hidden',
     },
     postDetailAvatarPlaceholder: {
-      width: 36,
-      height: 36,
-      borderRadius: 18,
-      backgroundColor: theme.surface,
-      justifyContent: 'center',
+      width: '100%',
+      height: '100%',
       alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: theme.surfaceAlt,
     },
     postDetailAvatarPlaceholderText: {
       color: '#EAB308',
-      fontSize: 14,
-      fontWeight: 'bold',
+      fontSize: 15,
+      fontWeight: '800',
     },
     postDetailUserInfo: {
       flex: 1,
@@ -9184,20 +9790,18 @@ const createStyles = (
     postDetailUserName: {
       color: theme.text,
       fontSize: 14,
-      fontWeight: 'bold',
+      fontWeight: '700',
     },
     postSportBadge: {
-      backgroundColor: theme.surface,
+      backgroundColor: '#EAB30822',
+      borderRadius: 8,
       paddingHorizontal: 8,
       paddingVertical: 3,
-      borderRadius: 8,
-      borderWidth: 1,
-      borderColor: theme.borderSubtle,
     },
     postSportBadgeText: {
       color: '#EAB308',
       fontSize: 11,
-      fontWeight: '600',
+      fontWeight: '700',
     },
     postDetailTime: {
       color: theme.textSubtle,
@@ -9210,25 +9814,33 @@ const createStyles = (
       color: theme.textSecondary,
       fontSize: 14,
       lineHeight: 20,
-      marginBottom: 12,
+      marginBottom: 10,
     },
     postDetailMediaBox: {
       width: '100%',
-      height: 280,
+      height: 290,
       borderRadius: 12,
       overflow: 'hidden',
-      backgroundColor: '#000',
+      backgroundColor: theme.surfaceDeep,
       marginBottom: 12,
     },
     postDetailMediaContent: {
       width: '100%',
       height: '100%',
     },
+    doubleTapHeartBadge: {
+      position: 'absolute',
+      top: '50%',
+      left: '50%',
+      marginTop: -28,
+      marginLeft: -28,
+      opacity: 0.92,
+    },
     postDetailActionsRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      justifyContent: 'space-around',
-      paddingTop: 10,
+      gap: 20,
+      paddingTop: 6,
       borderTopWidth: 1,
       borderTopColor: theme.borderSubtle,
     },
@@ -9245,23 +9857,22 @@ const createStyles = (
     },
     commentRow: {
       flexDirection: 'row',
-      gap: 8,
+      alignItems: 'flex-start',
+      gap: 10,
       marginBottom: 12,
     },
     commentAvatar: {
-      width: 28,
-      height: 28,
-      borderRadius: 14,
+      width: 30,
+      height: 30,
+      borderRadius: 15,
     },
     commentAvatarPlaceholder: {
-      width: 28,
-      height: 28,
-      borderRadius: 14,
+      width: 30,
+      height: 30,
+      borderRadius: 15,
       backgroundColor: theme.surfaceAlt,
-      justifyContent: 'center',
       alignItems: 'center',
-      borderWidth: 1,
-      borderColor: '#EAB30866',
+      justifyContent: 'center',
     },
     commentBubble: {
       flex: 1,
@@ -9274,7 +9885,7 @@ const createStyles = (
     commentUser: {
       color: '#EAB308',
       fontSize: 12,
-      fontWeight: 'bold',
+      fontWeight: '700',
     },
     commentTimeText: {
       color: theme.textSubtle,
@@ -9289,78 +9900,125 @@ const createStyles = (
       flexDirection: 'row',
       alignItems: 'center',
       gap: 8,
-      paddingTop: 10,
+      paddingTop: 8,
       borderTopWidth: 1,
-      borderTopColor: theme.border,
+      borderTopColor: theme.borderSubtle,
     },
     commentInput: {
       flex: 1,
       backgroundColor: theme.surfaceAlt,
-      borderRadius: 12,
-      paddingHorizontal: 14,
-      paddingVertical: 10,
       color: theme.text,
-      fontSize: 13,
+      borderRadius: 12,
+      paddingHorizontal: 12,
+      paddingVertical: 9,
       borderWidth: 1,
       borderColor: theme.borderSubtle,
+      fontSize: 13,
     },
     commentSendBtn: {
-      backgroundColor: '#EAB308',
       width: 38,
       height: 38,
       borderRadius: 12,
+      backgroundColor: '#EAB308',
+      alignItems: 'center',
       justifyContent: 'center',
-      alignItems: 'center',
     },
-    listItem: {
+    actionSheetBackdrop: {
+      flex: 1,
+      backgroundColor: theme.sheetBackdrop,
+      justifyContent: 'flex-end',
+    },
+    actionSheetBox: {
+      backgroundColor: theme.surface,
+      borderTopLeftRadius: 20,
+      borderTopRightRadius: 20,
+      padding: 16,
+      borderTopWidth: 1,
+      borderColor: theme.border,
+    },
+    actionSheetLabel: {
+      color: theme.textMuted,
+      fontSize: 12,
+      fontWeight: '700',
+      marginBottom: 8,
+    },
+    emojiPickerScroll: {
+      marginBottom: 12,
+    },
+    emojiPickerRow: {
       flexDirection: 'row',
-      alignItems: 'center',
+      gap: 8,
+      paddingVertical: 2,
+    },
+    emojiChoiceBtn: {
+      width: 40,
+      height: 40,
+      borderRadius: 20,
       backgroundColor: theme.surfaceAlt,
-      borderRadius: 12,
-      padding: 12,
-      marginBottom: 10,
       borderWidth: 1,
       borderColor: theme.borderSubtle,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    emojiChoiceBtnSelected: {
+      borderColor: '#EAB308',
+      backgroundColor: theme.pinnedBg,
+    },
+    emojiChoiceText: {
+      fontSize: 19,
+    },
+    actionRowBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
       gap: 10,
+      paddingVertical: 12,
+      borderTopWidth: 1,
+      borderTopColor: theme.borderSubtle,
+    },
+    actionRowBtnText: {
+      color: theme.text,
+      fontSize: 14,
+      fontWeight: '600',
     },
     floatingLightbox: {
       flex: 1,
-      backgroundColor: '#050507',
-      justifyContent: 'space-between',
+      backgroundColor: '#09090B',
       paddingTop: roomTopSafePadding,
       paddingBottom: 24,
       paddingHorizontal: 16,
+      justifyContent: 'space-between',
+    },
+    lightboxBackdrop: {
+      flex: 1,
+      backgroundColor: '#09090B',
+      paddingTop: roomTopSafePadding,
+      paddingBottom: 24,
+      paddingHorizontal: 16,
+      justifyContent: 'space-between',
     },
     lightboxTopBar: {
       flexDirection: 'row',
       justifyContent: 'flex-end',
-      alignItems: 'center',
-      marginBottom: 8,
     },
     lightboxBody: {
       flex: 1,
-      justifyContent: 'center',
       alignItems: 'center',
+      justifyContent: 'center',
     },
     lightboxImage: {
-      width: '100%',
-      height: '82%',
-      borderRadius: 14,
+      width: width - 32,
+      height: '72%',
     },
     lightboxVideo: {
-      width: '100%',
-      height: '72%',
-      borderRadius: 14,
-      backgroundColor: '#000',
+      width: width - 32,
+      height: 360,
     },
     lightboxBottomCaptionCard: {
-      backgroundColor: 'rgba(20, 20, 25, 0.94)',
-      borderWidth: 1,
-      borderColor: '#2E2E38',
+      backgroundColor: '#121215',
       borderRadius: 14,
-      paddingHorizontal: 14,
-      paddingVertical: 11,
-      marginTop: 10,
+      padding: 12,
+      borderWidth: 1,
+      borderColor: '#27272A',
     },
     lightboxSender: {
       color: '#EAB308',
@@ -9370,7 +10028,7 @@ const createStyles = (
     },
     lightboxBottomCaptionText: {
       color: '#FAFAFA',
-      fontSize: 14,
-      lineHeight: 20,
+      fontSize: 13,
+      lineHeight: 18,
     },
   });

@@ -1,6 +1,14 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import React, {
+  createContext,
+  useContext,
+  useState,
+  useEffect,
+  useCallback,
+  useMemo,
+  useRef,
+} from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { doc, updateDoc, onSnapshot } from 'firebase/firestore';
+import { doc, setDoc, onSnapshot } from 'firebase/firestore';
 import { db } from '../firebase';
 import {
   DEFAULT_LANGUAGE,
@@ -11,6 +19,17 @@ import {
 import { TRANSLATIONS } from '../i18n/translations';
 
 const STORAGE_LANG_KEY = '@world_sports_app_language';
+
+function normalizeLanguageCode(raw?: string | null): LanguageCode | null {
+  if (!raw) return null;
+  const cleaned = raw.trim();
+  const exact = SUPPORTED_LANGUAGES.find(l => l.code === cleaned);
+  if (exact) return exact.code;
+
+  const base = cleaned.split('-')[0].toLowerCase();
+  const partial = SUPPORTED_LANGUAGES.find(l => l.code.toLowerCase() === base);
+  return partial ? partial.code : null;
+}
 
 function formatTranslation(
   langCode: LanguageCode,
@@ -55,6 +74,7 @@ const LanguageContext = createContext<LanguageContextValue>({
 export function LanguageProvider({ children }: { children: React.ReactNode }) {
   const [language, setLanguageState] = useState<LanguageCode>(DEFAULT_LANGUAGE);
   const [currentUserId, setCurrentUserId] = useState<string>('');
+  const lastLocalChangeRef = useRef<number>(0);
 
   useEffect(() => {
     let mounted = true;
@@ -67,11 +87,8 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
 
         if (!mounted) return;
 
-        if (savedLang && SUPPORTED_LANGUAGES.some(l => l.code === savedLang)) {
-          setLanguageState(savedLang as LanguageCode);
-        } else {
-          setLanguageState(DEFAULT_LANGUAGE);
-        }
+        const normalized = normalizeLanguageCode(savedLang);
+        setLanguageState(normalized || DEFAULT_LANGUAGE);
 
         if (savedEmail) {
           const uid = savedEmail.toLowerCase().replace(/[^a-z0-9]/g, '_');
@@ -91,9 +108,12 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
     if (!currentUserId) return;
     const unsub = onSnapshot(doc(db, 'users', currentUserId), snap => {
       if (!snap.exists()) return;
+      // Ignore stale snapshot updates right after a local language change
+      if (Date.now() - lastLocalChangeRef.current < 3000) return;
+
       const data = snap.data() as { language?: string };
-      if (data.language && SUPPORTED_LANGUAGES.some(l => l.code === data.language)) {
-        const remoteLang = data.language as LanguageCode;
+      const remoteLang = normalizeLanguageCode(data.language);
+      if (remoteLang) {
         setLanguageState(prev => (prev !== remoteLang ? remoteLang : prev));
         AsyncStorage.setItem(STORAGE_LANG_KEY, remoteLang).catch(() => {});
       }
@@ -102,17 +122,22 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
   }, [currentUserId]);
 
   const setLanguage = useCallback(async (code: LanguageCode) => {
-    if (!SUPPORTED_LANGUAGES.some(l => l.code === code)) return;
+    const normalized = normalizeLanguageCode(code);
+    if (!normalized) return;
 
-    setLanguageState(code);
+    lastLocalChangeRef.current = Date.now();
+    setLanguageState(normalized);
 
     try {
-      await AsyncStorage.setItem(STORAGE_LANG_KEY, code);
+      await AsyncStorage.setItem(STORAGE_LANG_KEY, normalized);
 
       const savedEmail = await AsyncStorage.getItem('@saved_user_email');
       if (savedEmail) {
         const uid = savedEmail.toLowerCase().replace(/[^a-z0-9]/g, '_');
-        await updateDoc(doc(db, 'users', uid), { language: code }).catch(() => {});
+        setCurrentUserId(prev => (prev !== uid ? uid : prev));
+        await setDoc(doc(db, 'users', uid), { language: normalized }, { merge: true }).catch(
+          () => {}
+        );
       }
     } catch (e) {
       console.error('Error persisting language:', e);
