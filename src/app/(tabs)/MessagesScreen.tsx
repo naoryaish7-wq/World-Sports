@@ -1031,6 +1031,7 @@ export default function MessagesScreen() {
   const [leavingOrClosingGroup, setLeavingOrClosingGroup] = useState(false);
 
   const [profileModalUser, setProfileModalUser] = useState<UserProfile | null>(null);
+  const [profileReturnAfterPost, setProfileReturnAfterPost] = useState<UserProfile | null>(null);
   const [targetActiveModalList, setTargetActiveModalList] = useState<'followers' | 'following' | null>(null);
   const [selectedPostModal, setSelectedPostModal] = useState<UserPostSummary | null>(null);
   const [commentsModalPost, setCommentsModalPost] = useState<UserPostSummary | null>(null);
@@ -1163,6 +1164,7 @@ export default function MessagesScreen() {
     setEditingMessageTarget(null);
     setEditMessageDraft('');
     setSelectedPostModal(null);
+    setProfileReturnAfterPost(null);
     setCommentsModalPost(null);
     setTargetActiveModalList(null);
     setLightboxMedia(null);
@@ -1834,19 +1836,15 @@ export default function MessagesScreen() {
             style: 'destructive',
             onPress: async () => {
               try {
-                const payload = {
-                  reporterId: currentUserId,
-                  reporterName: getDisplayName(currentUser) || 'Player',
-                  reportedUserId: postItem.userId || '',
-                  reportedUserName: ownerName,
+                // Keep post reports in the existing Firestore `reports` collection.
+                // The separate `postReports` collection is not part of the existing flow
+                // and can be rejected by Firestore Security Rules before `reports` is written.
+                await addDoc(collection(db, 'reports'), {
                   postId: postItem.id,
-                  postCaption: postItem.caption || postItem.text || '',
-                  source: 'post_detail',
-                  status: 'open',
+                  reporterId: currentUserId,
                   createdAt: serverTimestamp(),
-                };
-                await addDoc(collection(db, 'postReports'), payload);
-                await addDoc(collection(db, 'reports'), payload);
+                  status: 'pending',
+                });
                 Alert.alert(
                   tr('messages_report_sent_title', 'Report Sent'),
                   tr('messages_report_sent_body', 'Thank you. This post has been reported for review.')
@@ -4068,6 +4066,19 @@ export default function MessagesScreen() {
       Array.isArray(profileTarget.sports) && profileTarget.sports.length > 0
         ? profileTarget.sports
         : [profileTarget.sport || 'Football'];
+    const getProfileSportIcon = (sport: string): keyof typeof Ionicons.glyphMap => {
+      const clean = (sport || '').toLowerCase();
+      if (clean.includes('basket')) return 'basketball-outline';
+      if (clean.includes('tennis')) return 'tennisball-outline';
+      return 'football-outline';
+    };
+    const getProfileSportLabel = (sport: string) => {
+      const clean = (sport || '').trim().toLowerCase();
+      if (clean === 'football' || clean === 'soccer') return tr('sport_football', 'Football');
+      if (clean === 'basketball') return tr('sport_basketball', 'Basketball');
+      if (clean === 'tennis') return tr('sport_tennis', 'Tennis');
+      return sport;
+    };
     const isMe = !!currentUserId && profileTarget.uid === currentUserId;
     const isFollowing =
       Array.isArray(profileTarget.followers) &&
@@ -4082,12 +4093,13 @@ export default function MessagesScreen() {
       <ScrollView
         style={{ flex: 1 }}
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingBottom: 36 }}
+        contentContainerStyle={{ paddingBottom: 40, paddingHorizontal: 2 }}
         nestedScrollEnabled={true}
       >
-        <View style={styles.profileCenterHeader}>
+        {/* Same complete profile header as HomeScreen */}
+        <View style={styles.homeProfileHeader}>
           <TouchableOpacity
-            style={styles.profileAvatarLg}
+            style={styles.homeProfileAvatar}
             activeOpacity={0.75}
             onPress={() => {
               if (profileTarget.avatar && !options.isAnyBlock) {
@@ -4100,16 +4112,16 @@ export default function MessagesScreen() {
             }}
           >
             {profileTarget.avatar && !options.isAnyBlock ? (
-              <Image source={{ uri: profileTarget.avatar }} style={styles.avatarImage} />
+              <Image source={{ uri: profileTarget.avatar }} style={styles.homeProfileAvatarImage} />
             ) : (
-              <Text style={styles.profileAvatarLgText}>
+              <Text style={styles.homeProfileAvatarText}>
                 {pName[0]?.toUpperCase() || 'P'}
               </Text>
             )}
           </TouchableOpacity>
 
-          <View style={[rowDir, { alignItems: 'center', gap: 6, marginTop: 12 }]}>
-            <Text style={styles.profileModalName}>{pName}</Text>
+          <View style={[rowDir, { alignItems: 'center', gap: 6, marginTop: 4 }]}>
+            <Text style={styles.homeProfileName}>{pName}</Text>
             {profileTarget.isVip && (
               <Ionicons name="checkmark-circle" size={18} color="#EAB308" />
             )}
@@ -4119,96 +4131,80 @@ export default function MessagesScreen() {
           </View>
 
           {!options.isAnyBlock && (
-            <>
-              <View style={[styles.sportsTagsRow, rowDir]}>
-                {sportsArr.map((sp, idx) => (
-                  <View key={idx} style={styles.sportTagChip}>
-                    <Text style={styles.sportTagText}>{sp}</Text>
-                  </View>
-                ))}
-              </View>
+            <View style={[styles.homeProfileSportsRow, rowDir]}>
+              {sportsArr.map((sp, idx) => (
+                <View key={`${sp}-${idx}`} style={styles.homeProfileSportTag}>
+                  <Ionicons name={getProfileSportIcon(sp)} size={12} color="#EAB308" />
+                  <Text style={styles.homeProfileSportText}>{getProfileSportLabel(sp)}</Text>
+                </View>
+              ))}
+            </View>
+          )}
 
-              <Text style={[styles.profileMetaLine, { writingDirection: 'ltr', textAlign: 'center' }]}>
-                {`📍 ${normalizeCountry(profileTarget.country)}, ${normalizeCity(profileTarget.city)} | ${tr('messages_age_label', 'Age')}: ${profileTarget.age || 20}`}
-              </Text>
-            </>
+          {!options.isAnyBlock && (
+            <Text style={styles.homeProfileMeta}>
+              {`📍 ${normalizeCountry(profileTarget.country)}, ${normalizeCity(profileTarget.city)} | ${tr('messages_age_label', 'Age')}: ${profileTarget.age || 20}`}
+            </Text>
           )}
         </View>
 
+        {/* HomeScreen-style three-column statistics, including yellow numbers */}
         {!options.isAnyBlock && (
-          <View style={styles.profileStatsBar}>
+          <View style={styles.homeProfileStatsRow}>
             <TouchableOpacity
-              style={styles.profileStatItem}
+              style={styles.homeProfileStatBox}
               activeOpacity={canSeePosts ? 0.8 : 1}
               onPress={() => {
-                if (!canSeePosts) return;
-                options.onOpenFollowersList();
+                if (canSeePosts) options.onOpenFollowersList();
               }}
             >
-              <Text style={styles.profileStatNum}>{options.followersCount}</Text>
-              <Text style={styles.profileStatLabel}>
-                {tr('messages_followers_label', 'Followers')}
-              </Text>
+              <Text style={styles.homeProfileStatNumber}>{options.followersCount}</Text>
+              <Text style={styles.homeProfileStatLabel}>{tr('messages_followers_label', 'Followers')}</Text>
             </TouchableOpacity>
-
-            <View style={{ width: 1, backgroundColor: theme.border }} />
 
             <TouchableOpacity
-              style={styles.profileStatItem}
+              style={styles.homeProfileStatBox}
               activeOpacity={canSeePosts ? 0.8 : 1}
               onPress={() => {
-                if (!canSeePosts) return;
-                options.onOpenFollowingList();
+                if (canSeePosts) options.onOpenFollowingList();
               }}
             >
-              <Text style={styles.profileStatNum}>{options.followingCount}</Text>
-              <Text style={styles.profileStatLabel}>
-                {tr('messages_following_label', 'Following')}
-              </Text>
+              <Text style={styles.homeProfileStatNumber}>{options.followingCount}</Text>
+              <Text style={styles.homeProfileStatLabel}>{tr('messages_following_label', 'Following')}</Text>
             </TouchableOpacity>
 
-            <View style={{ width: 1, backgroundColor: theme.border }} />
-
-            <View style={styles.profileStatItem}>
-              <Text style={styles.profileStatNum}>{options.postsList.length}</Text>
-              <Text style={styles.profileStatLabel}>
-                {tr('messages_posts_label', 'Posts')}
-              </Text>
+            <View style={styles.homeProfileStatBox}>
+              <Text style={styles.homeProfileStatNumber}>{options.postsList.length}</Text>
+              <Text style={styles.homeProfileStatLabel}>{tr('messages_posts_label', 'Posts')}</Text>
             </View>
           </View>
         )}
 
         {!isMe && currentUserId && (
-          <View style={{ marginBottom: 16, gap: 10 }}>
+          <View style={styles.homeProfileActions}>
             {!options.isAnyBlock && (
               <View style={[rowDir, { gap: 10 }]}>
                 {options.showFollowButton !== false && (
                   <TouchableOpacity
                     style={[
-                      styles.profileFollowBtn,
-                      { flex: 1 },
-                      isFollowing && styles.profileFollowingBtnAlt,
-                      hasRequested && {
-                        backgroundColor: theme.surfaceAlt,
-                        borderWidth: 1,
-                        borderColor: theme.border,
-                      },
+                      styles.homeProfileFollowBtn,
+                      isFollowing && styles.homeProfileFollowingBtn,
+                      hasRequested && styles.homeProfileRequestedBtn,
                     ]}
                     onPress={() => handleToggleFollowInProfileModal(profileTarget)}
                     activeOpacity={0.85}
                   >
                     <Text
                       style={[
-                        styles.profileFollowBtnText,
-                        isFollowing && { color: '#EAB308' },
-                        hasRequested && { color: theme.text },
+                        styles.homeProfileFollowText,
+                        (isFollowing || hasRequested) && styles.homeProfileFollowTextAlt,
                       ]}
                     >
                       {isFollowing
                         ? tr('messages_following_btn', 'Following ✓')
                         : hasRequested
                         ? tr('messages_requested_btn', 'Requested ⏳')
-                        : tr('messages_follow_player_btn', 'Follow')}
+                        : tr('messages_follow_player_btn', 'Follow Player')}
                     </Text>
                   </TouchableOpacity>
                 )}
@@ -4216,20 +4212,8 @@ export default function MessagesScreen() {
                 {options.onSecondaryActionPress && options.secondaryActionLabel && (
                   <TouchableOpacity
                     style={[
-                      styles.profilePrimaryBtn,
-                      rowDir,
-                      { flex: 1 },
-                      options.isSecondaryOutline
-                        ? {
-                            backgroundColor: theme.surfaceAlt,
-                            borderWidth: 1,
-                            borderColor: '#EAB308',
-                          }
-                        : {
-                            backgroundColor: theme.surface,
-                            borderWidth: 1,
-                            borderColor: theme.border,
-                          },
+                      styles.homeProfileSecondaryBtn,
+                      options.isSecondaryOutline && styles.homeProfileSecondaryOutline,
                     ]}
                     onPress={options.onSecondaryActionPress}
                     activeOpacity={0.85}
@@ -4238,13 +4222,13 @@ export default function MessagesScreen() {
                       <Ionicons
                         name={options.secondaryActionIcon}
                         size={16}
-                        color={options.isSecondaryOutline ? '#EAB308' : theme.text}
+                        color={options.isSecondaryOutline ? '#EAB308' : '#FAFAFA'}
                       />
                     )}
                     <Text
                       style={[
-                        styles.profilePrimaryBtnText,
-                        { color: options.isSecondaryOutline ? '#EAB308' : theme.text },
+                        styles.homeProfileSecondaryText,
+                        options.isSecondaryOutline && { color: '#EAB308' },
                       ]}
                     >
                       {options.secondaryActionLabel}
@@ -4257,13 +4241,10 @@ export default function MessagesScreen() {
             {!options.isBlockingMe && (
               <TouchableOpacity
                 style={[
-                  styles.profileBlockBtn,
+                  styles.homeProfileBlockBtn,
                   rowDir,
                   { alignSelf: isRTL ? 'flex-end' : 'flex-start' },
-                  options.isBlockedByMe && {
-                    backgroundColor: theme.surfaceAlt,
-                    borderColor: theme.borderSubtle,
-                  },
+                  options.isBlockedByMe && styles.homeProfileUnblockBtn,
                 ]}
                 onPress={() => handleToggleBlockInProfileModal(profileTarget)}
                 activeOpacity={0.85}
@@ -4271,12 +4252,12 @@ export default function MessagesScreen() {
                 <Ionicons
                   name={options.isBlockedByMe ? 'person-add-outline' : 'ban-outline'}
                   size={12}
-                  color={options.isBlockedByMe ? theme.text : '#EF4444'}
+                  color={options.isBlockedByMe ? '#FAFAFA' : '#EF4444'}
                 />
                 <Text
                   style={[
-                    styles.profileBlockBtnText,
-                    options.isBlockedByMe && { color: theme.text },
+                    styles.homeProfileBlockText,
+                    options.isBlockedByMe && { color: '#FAFAFA' },
                   ]}
                 >
                   {options.isBlockedByMe
@@ -4289,85 +4270,79 @@ export default function MessagesScreen() {
         )}
 
         {options.isAnyBlock ? (
-          <View style={styles.privateAccountBox}>
+          <View style={styles.homeProfilePrivateBox}>
             <Ionicons name="ban" size={40} color="#EF4444" style={{ marginBottom: 8 }} />
-            <Text style={styles.privateAccountTitle}>
+            <Text style={styles.homeProfilePrivateTitle}>
               {options.isBlockedByMe
                 ? tr('messages_user_blocked_title', 'You Blocked This User')
                 : tr('messages_content_unavailable_title', 'Content Unavailable')}
             </Text>
-            <Text style={styles.privateAccountText}>
+            <Text style={styles.homeProfilePrivateText}>
               {options.isBlockedByMe
                 ? tr('messages_blocked_user_hint', 'Unblock this user to view their profile or posts.')
                 : tr('messages_cannot_view_profile_hint', 'You cannot view this profile.')}
             </Text>
           </View>
         ) : !canSeePosts ? (
-          <View style={styles.privateAccountBox}>
+          <View style={styles.homeProfilePrivateBox}>
             <Ionicons name="lock-closed" size={40} color="#EAB308" style={{ marginBottom: 8 }} />
-            <Text style={styles.privateAccountTitle}>
-              {tr('messages_private_account_title', 'This Account is Private 🔒')}
+            <Text style={styles.homeProfilePrivateTitle}>
+              {tr('messages_private_account_title', 'This Account is Private')}
             </Text>
-            <Text style={styles.privateAccountText}>
+            <Text style={styles.homeProfilePrivateText}>
               {tr('messages_private_account_hint', 'Follow this account to see their photos and videos.')}
             </Text>
           </View>
         ) : (
           <>
-            <View style={[styles.postsSectionHeader, rowDir]}>
+            <View style={[styles.homeProfilePostsHeader, rowDir]}>
               <Ionicons name="grid-outline" size={18} color="#EAB308" />
-              <Text style={styles.profileSectionTitle}>
-                {tr('messages_player_posts', 'Player Posts')}
-              </Text>
+              <Text style={styles.homeProfilePostsTitle}>{tr('messages_player_posts', 'Player Posts')}</Text>
             </View>
 
             {options.postsList.length === 0 ? (
-              <View style={styles.emptyPostsBox}>
-                <Ionicons name="images-outline" size={32} color={theme.textSubtle} />
-                <Text style={styles.emptyPostsText}>
+              <View style={styles.homeProfileEmptyPosts}>
+                <Ionicons name="images-outline" size={32} color="#71717A" />
+                <Text style={styles.homeProfileEmptyPostsText}>
                   {tr('messages_no_posts_shared', 'No posts shared yet by this user.')}
                 </Text>
               </View>
             ) : (
-              <View style={[styles.postsGrid, rowDir]}>
-                {options.postsList.map(p => {
-                  const resolved = resolvePostMedia(p);
-                  if (!resolved.uri) return null;
+              <View style={[styles.homeProfilePostsGrid, rowDir]}>
+                {options.postsList.map(post => {
+                  const resolved = resolvePostMedia(post);
                   const isVid = resolved.type === 'video';
-
                   return (
                     <TouchableOpacity
-                      key={p.id}
-                      style={styles.postThumbnailBox}
+                      key={post.id}
+                      style={styles.homeProfilePostThumb}
                       activeOpacity={0.75}
                       onPress={() =>
                         options.onOpenPost({
-                          ...p,
-                          imageUrl: resolved.uri!,
-                          mediaType: resolved.type,
+                          ...post,
+                          imageUrl: resolved.uri || undefined,
+                          mediaType: isVid ? 'video' : post.mediaType,
                         })
                       }
                     >
-                      {isVid ? (
-                        <View
-                          style={[
-                            styles.postThumbnailImage,
-                            { backgroundColor: '#000', position: 'relative' },
-                          ]}
-                        >
-                          <ProfileVideoThumbnail
-                            uri={resolved.uri!}
-                            style={styles.postThumbnailImage}
-                          />
-                          <View style={styles.videoBadgeOverlay}>
+                      {resolved.uri && !isVid ? (
+                        <Image source={{ uri: resolved.uri }} style={styles.homeProfilePostImage} />
+                      ) : isVid ? (
+                        <View style={[styles.homeProfilePostImage, { backgroundColor: '#121215', position: 'relative' }]}>
+                          {!!resolved.uri && (
+                            <ProfileVideoThumbnail uri={resolved.uri} style={styles.homeProfilePostImage} />
+                          )}
+                          <View style={styles.homeProfileVideoBadge}>
                             <Ionicons name="play" size={14} color="#FAFAFA" />
                           </View>
                         </View>
                       ) : (
-                        <Image
-                          source={{ uri: resolved.uri! }}
-                          style={styles.postThumbnailImage}
-                        />
+                        <View style={styles.homeProfileTextPost}>
+                          <Ionicons name="document-text-outline" size={22} color="#EAB308" />
+                          <Text style={styles.homeProfileTextPostText} numberOfLines={5}>
+                            {post.caption || post.text || tr('messages_text_post_fallback', 'Text post')}
+                          </Text>
+                        </View>
                       )}
                     </TouchableOpacity>
                   );
@@ -4949,7 +4924,9 @@ export default function MessagesScreen() {
           <Text style={[styles.headerTitleSmall, alignStyle]}>
             {tr('messages_header_eyebrow', 'Messages')}
           </Text>
-          <Text style={[styles.headerTitle, alignStyle]}>World Sports</Text>
+          <Text style={styles.headerTitle}>
+            World <Text style={{ color: "#FACC15" }}>Sports</Text>
+          </Text>
         </View>
       </View>
 
@@ -7882,14 +7859,23 @@ export default function MessagesScreen() {
         animationType="slide"
         onRequestClose={handleCloseProfileModal}
       >
-        <View style={styles.modalOverlay}>
-          <View style={styles.fullScreenSheet}>
+        <View style={styles.homeProfileModalOverlay}>
+          <View style={styles.homeProfileModalCard}>
             {liveProfileUser && (
               <>
-                {renderBrandTopHeader(
-                  tr('messages_player_profile_eyebrow', 'Player Profile'),
-                  handleCloseProfileModal
-                )}
+                <View style={[styles.homeProfileModalHeader, rowDir]}>
+                  <View style={{ alignItems: isRTL ? 'flex-end' : 'flex-start' }}>
+                    <Text style={styles.homeProfileEyebrow}>{tr('messages_player_profile_eyebrow', 'Player Profile')}</Text>
+                    <Text style={styles.homeProfileBrand}>World <Text style={{ color: '#EAB308' }}>Sports</Text></Text>
+                  </View>
+                  <TouchableOpacity
+                    style={styles.homeProfileCloseBtn}
+                    onPress={handleCloseProfileModal}
+                    activeOpacity={0.8}
+                  >
+                    <Ionicons name="close" size={22} color="#FAFAFA" />
+                  </TouchableOpacity>
+                </View>
 
                 {renderDiscoverStyleProfileBody(liveProfileUser, {
                   followersCount: targetFollowersList.length,
@@ -7903,7 +7889,13 @@ export default function MessagesScreen() {
                       : false,
                   onOpenFollowersList: () => setTargetActiveModalList('followers'),
                   onOpenFollowingList: () => setTargetActiveModalList('following'),
-                  onOpenPost: postObj => setSelectedPostModal(postObj),
+                  onOpenPost: postObj => {
+                    // Switch from the profile modal to the post modal.
+                    // Keeping both React Native Modals visible can leave the post behind the profile on Android.
+                    setProfileReturnAfterPost(liveProfileUser);
+                    setProfileModalUser(null);
+                    setSelectedPostModal(postObj);
+                  },
                   onSecondaryActionPress: () => {
                     const targetObj = liveProfileUser;
                     handleCloseProfileModal();
@@ -8005,7 +7997,11 @@ export default function MessagesScreen() {
         visible={!!selectedPostModal}
         transparent
         animationType="slide"
-        onRequestClose={() => setSelectedPostModal(null)}
+        onRequestClose={() => {
+          setSelectedPostModal(null);
+          if (profileReturnAfterPost) setProfileModalUser(profileReturnAfterPost);
+          setProfileReturnAfterPost(null);
+        }}
       >
         <View style={styles.modalOverlay}>
           <View style={styles.fullScreenSheet}>
@@ -8015,7 +8011,11 @@ export default function MessagesScreen() {
               </Text>
               <TouchableOpacity
                 style={styles.closeProfileCircleBtn}
-                onPress={() => setSelectedPostModal(null)}
+                onPress={() => {
+                  setSelectedPostModal(null);
+                  if (profileReturnAfterPost) setProfileModalUser(profileReturnAfterPost);
+                  setProfileReturnAfterPost(null);
+                }}
                 activeOpacity={0.8}
               >
                 <Ionicons name="close" size={20} color="#FAFAFA" />
@@ -8028,6 +8028,7 @@ export default function MessagesScreen() {
                 !selectedPostModal || !!commentsModalPost || !!lightboxMedia,
                 (uid, name) => {
                   setSelectedPostModal(null);
+                  setProfileReturnAfterPost(null);
                   handleOpenUserProfile(uid, name);
                 },
                 postObj => {
@@ -8044,7 +8045,11 @@ export default function MessagesScreen() {
         visible={!!commentsModalPost}
         transparent
         animationType="slide"
-        onRequestClose={() => setCommentsModalPost(null)}
+        onRequestClose={() => {
+          setCommentsModalPost(null);
+          if (profileReturnAfterPost) setProfileModalUser(profileReturnAfterPost);
+          setProfileReturnAfterPost(null);
+        }}
       >
         <View style={styles.modalOverlay}>
           <View style={styles.modalSheet}>
@@ -8054,7 +8059,11 @@ export default function MessagesScreen() {
               </Text>
               <TouchableOpacity
                 style={styles.closeProfileCircleBtn}
-                onPress={() => setCommentsModalPost(null)}
+                onPress={() => {
+                setCommentsModalPost(null);
+                if (profileReturnAfterPost) setProfileModalUser(profileReturnAfterPost);
+                setProfileReturnAfterPost(null);
+              }}
                 activeOpacity={0.8}
               >
                 <Ionicons name="close" size={20} color="#FAFAFA" />
@@ -8065,6 +8074,7 @@ export default function MessagesScreen() {
               renderDiscoverStyleCommentsBody(commentsModalPost, (uid, name) => {
                 setCommentsModalPost(null);
                 setSelectedPostModal(null);
+                setProfileReturnAfterPost(null);
                 handleOpenUserProfile(uid, name);
               })}
           </View>
@@ -9550,6 +9560,227 @@ const createStyles = (
       color: '#22C55E',
       fontWeight: '800',
       fontSize: 11,
+    },
+    // Exact HomeScreen profile visual language (black surfaces, yellow accents, compact 3-column post grid).
+    homeProfileModalOverlay: {
+      flex: 1,
+      backgroundColor: 'rgba(0,0,0,0.82)',
+      justifyContent: 'center',
+      alignItems: 'center',
+      paddingHorizontal: 14,
+      paddingVertical: 24,
+    },
+    homeProfileModalCard: {
+      width: '100%',
+      maxWidth: 420,
+      height: '88%',
+      backgroundColor: '#09090B',
+      borderRadius: 28,
+      padding: 20,
+      borderWidth: 1,
+      borderColor: '#27272A',
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 8 },
+      shadowOpacity: 0.5,
+      shadowRadius: 16,
+      elevation: 12,
+      overflow: 'hidden',
+    },
+    homeProfileModalHeader: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginBottom: 20,
+    },
+    homeProfileEyebrow: {
+      color: '#EAB308',
+      fontSize: 11,
+      fontWeight: '800',
+      letterSpacing: 1,
+      textTransform: 'uppercase',
+    },
+    homeProfileBrand: {
+      color: '#FAFAFA',
+      fontSize: 20,
+      fontWeight: '900',
+    },
+    homeProfileCloseBtn: {
+      width: 38,
+      height: 38,
+      borderRadius: 19,
+      backgroundColor: '#18181B',
+      borderWidth: 1,
+      borderColor: '#27272A',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    homeProfileHeader: {
+      alignItems: 'center',
+      marginBottom: 16,
+      paddingHorizontal: 20,
+    },
+    homeProfileAvatar: {
+      width: 84,
+      height: 84,
+      borderRadius: 42,
+      backgroundColor: '#18181B',
+      borderWidth: 2,
+      borderColor: '#EAB308',
+      justifyContent: 'center',
+      alignItems: 'center',
+      marginBottom: 10,
+      overflow: 'hidden',
+    },
+    homeProfileAvatarImage: { width: '100%', height: '100%' },
+    homeProfileAvatarText: { color: '#EAB308', fontSize: 32, fontWeight: 'bold' },
+    homeProfileName: { color: '#FAFAFA', fontSize: 20, fontWeight: '900' },
+    homeProfileSportsRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      justifyContent: 'center',
+      gap: 6,
+      marginVertical: 8,
+    },
+    homeProfileSportTag: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      backgroundColor: '#18181B',
+      borderWidth: 1,
+      borderColor: '#EAB308',
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+      borderRadius: 10,
+    },
+    homeProfileSportText: { color: '#EAB308', fontSize: 11, fontWeight: '700' },
+    homeProfileMeta: {
+      color: '#A1A1AA',
+      fontSize: 12,
+      marginTop: 4,
+      textAlign: 'center',
+    },
+    homeProfileStatsRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-around',
+      backgroundColor: '#18181B',
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: '#27272A',
+      padding: 14,
+      marginBottom: 16,
+    },
+    homeProfileStatBox: { flex: 1, alignItems: 'center' },
+    homeProfileStatNumber: { color: '#EAB308', fontSize: 18, fontWeight: '900' },
+    homeProfileStatLabel: { color: '#A1A1AA', fontSize: 12, marginTop: 2, fontWeight: '600' },
+    homeProfileActions: { marginBottom: 16, gap: 10 },
+    homeProfileFollowBtn: {
+      flex: 1,
+      backgroundColor: '#EAB308',
+      borderRadius: 12,
+      height: 44,
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    homeProfileFollowText: { color: '#09090B', fontWeight: '900', fontSize: 13 },
+    homeProfileFollowingBtn: { backgroundColor: '#18181B', borderWidth: 1, borderColor: '#EAB308' },
+    homeProfileRequestedBtn: { backgroundColor: '#18181B', borderWidth: 1, borderColor: '#27272A' },
+    homeProfileFollowTextAlt: { color: '#EAB308' },
+    homeProfileSecondaryBtn: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+      backgroundColor: '#18181B',
+      borderWidth: 1,
+      borderColor: '#27272A',
+      borderRadius: 12,
+      height: 44,
+    },
+    homeProfileSecondaryOutline: { borderColor: '#EAB308' },
+    homeProfileSecondaryText: { color: '#FAFAFA', fontSize: 13, fontWeight: '700' },
+    homeProfileBlockBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      alignSelf: 'center',
+      gap: 4,
+      backgroundColor: '#18181B',
+      borderWidth: 1,
+      borderColor: '#EF4444',
+      borderRadius: 8,
+      height: 26,
+      paddingHorizontal: 10,
+    },
+    homeProfileUnblockBtn: { borderColor: '#27272A' },
+    homeProfileBlockText: { color: '#EF4444', fontWeight: '700', fontSize: 10 },
+    homeProfilePrivateBox: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingVertical: 40,
+      paddingHorizontal: 20,
+      backgroundColor: '#18181B',
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: '#27272A',
+      marginTop: 10,
+    },
+    homeProfilePrivateTitle: { color: '#FAFAFA', fontSize: 16, fontWeight: 'bold', marginBottom: 6 },
+    homeProfilePrivateText: { color: '#A1A1AA', fontSize: 12, textAlign: 'center', lineHeight: 18 },
+    homeProfilePostsHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      marginBottom: 12,
+      gap: 6,
+      borderTopWidth: 1,
+      borderTopColor: '#27272A',
+      paddingTop: 14,
+    },
+    homeProfilePostsTitle: { color: '#FAFAFA', fontSize: 15, fontWeight: '700' },
+    homeProfileEmptyPosts: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingVertical: 30,
+      backgroundColor: '#18181B',
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: '#27272A',
+    },
+    homeProfileEmptyPostsText: { color: '#71717A', fontSize: 12, marginTop: 6 },
+    homeProfilePostsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 2 },
+    homeProfilePostThumb: {
+      width: (width * 0.85) / 3 - 4,
+      height: (width * 0.85) / 3 - 4,
+      backgroundColor: '#121215',
+      borderRadius: 8,
+      overflow: 'hidden',
+    },
+    homeProfilePostImage: { width: '100%', height: '100%' },
+    homeProfileTextPost: {
+      width: '100%',
+      height: '100%',
+      backgroundColor: '#18181B',
+      justifyContent: 'center',
+      alignItems: 'center',
+      padding: 8,
+    },
+    homeProfileTextPostText: {
+      color: '#E4E4E7',
+      fontSize: 10,
+      lineHeight: 14,
+      textAlign: 'center',
+      marginTop: 5,
+    },
+    homeProfileVideoBadge: {
+      position: 'absolute',
+      top: 6,
+      right: 6,
+      backgroundColor: 'rgba(0,0,0,0.6)',
+      borderRadius: 10,
+      width: 22,
+      height: 22,
+      justifyContent: 'center',
+      alignItems: 'center',
     },
     profileCenterHeader: {
       alignItems: 'center',

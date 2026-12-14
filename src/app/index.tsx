@@ -1,11 +1,12 @@
-import React, { useState, useEffect } from 'react';
-import { StyleSheet, Text, View, TextInput, TouchableOpacity, ScrollView, Alert, KeyboardAvoidingView, Platform, Modal, FlatList, Dimensions, ActivityIndicator, Image } from 'react-native';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { StyleSheet, Text, View, TextInput, TouchableOpacity, ScrollView, Alert, KeyboardAvoidingView, Platform, Modal, FlatList, Dimensions, ActivityIndicator, Image, I18nManager } from 'react-native';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { sendEmailVerification, signOut, GoogleAuthProvider, signInWithCredential } from 'firebase/auth';
 import { db, auth } from '../firebase';
 import { router } from 'expo-router';
 import { Ionicons, FontAwesome } from '@expo/vector-icons';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
 import Constants, { ExecutionEnvironment } from 'expo-constants';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -52,6 +53,38 @@ const calculateAge = (birthDateString: string) => {
 
 export default function LoginScreen() {
   const { login, register, user, loading: authLoading } = useAuth();
+  const { language, isRTL: contextIsRTL, t } = useLanguage();
+  const isRTL = Boolean(contextIsRTL || language === 'he' || language === 'ar' || I18nManager.isRTL);
+
+  const tr = useCallback(
+    (key: string, fallback: string, params?: Record<string, string | number>): string => {
+      const translated = t(key, params);
+      let result = translated && translated !== key ? translated : fallback;
+      if (params) {
+        Object.entries(params).forEach(([paramKey, paramValue]) => {
+          result = result.replace(
+            new RegExp(`\\{\\{\\s*${paramKey}\\s*\\}\\}`, 'g'),
+            String(paramValue)
+          );
+        });
+      }
+      return result;
+    },
+    [t]
+  );
+
+  const rtlRow = useMemo(
+    () => ({ flexDirection: (isRTL ? 'row-reverse' : 'row') as 'row' | 'row-reverse' }),
+    [isRTL]
+  );
+
+  const rtlTextAlign = useMemo(
+    () => ({
+      textAlign: (isRTL ? 'right' : 'left') as 'right' | 'left',
+      writingDirection: (isRTL ? 'rtl' : 'ltr') as 'rtl' | 'ltr',
+    }),
+    [isRTL]
+  );
 
   const [isLoginMode, setIsLoginMode] = useState(false);
   const [name, setName] = useState('');
@@ -111,12 +144,18 @@ export default function LoginScreen() {
     const cleanEmail = email.trim().toLowerCase();
 
     if (!emailRegex.test(cleanEmail)) {
-      Alert.alert('Invalid Email', 'Please enter a valid email address.');
+      Alert.alert(
+        tr('login_invalidEmailTitle', 'Invalid Email'),
+        tr('login_invalidEmailBody', 'Please enter a valid email address.')
+      );
       return;
     }
 
     if (!password || password.length < 6) {
-      Alert.alert('Password Required', 'Please enter a password of at least 6 characters.');
+      Alert.alert(
+        tr('login_passwordRequiredTitle', 'Password Required'),
+        tr('login_passwordRequiredBody', 'Please enter a password of at least 6 characters.')
+      );
       return;
     }
 
@@ -132,18 +171,24 @@ export default function LoginScreen() {
           await signOut(auth);
 
           Alert.alert(
-            'Email Not Verified ⚠️',
-            'Please check your inbox and click the verification link before logging in.',
+            tr('login_emailNotVerifiedTitle', 'Email Not Verified ⚠️'),
+            tr('login_emailNotVerifiedBody', 'Please check your inbox and click the verification link before logging in.'),
             [
-              { text: 'Cancel', style: 'cancel' },
+              { text: tr('cancel', 'Cancel'), style: 'cancel' },
               {
-                text: 'Resend Email',
+                text: tr('login_resendEmailBtn', 'Resend Email'),
                 onPress: async () => {
                   try {
                     await sendEmailVerification(currentUser);
-                    Alert.alert('Sent', 'Verification link has been resent to your email.');
+                    Alert.alert(
+                      tr('login_verificationSentTitle', 'Sent'),
+                      tr('login_verificationSentBody', 'Verification link has been resent to your email.')
+                    );
                   } catch (e: any) {
-                    Alert.alert('Error', 'You can only request a new verification email after a short wait.');
+                    Alert.alert(
+                      tr('error', 'Error'),
+                      tr('login_resendCooldownError', 'You can only request a new verification email after a short wait.')
+                    );
                   }
                 }
               }
@@ -161,31 +206,46 @@ export default function LoginScreen() {
         router.replace('/(tabs)/home');
       } catch (error: any) {
         console.error(error);
-        Alert.alert('Login Error', error?.message || 'Could not log in. Check your credentials.');
+        Alert.alert(
+          tr('login_errorTitle', 'Login Error'),
+          error?.message || tr('login_errorBody', 'Could not log in. Check your credentials.')
+        );
       }
     } else {
       // Sign Up Mode
       const trimmedName = name.trim();
 
       if (!trimmedName || !birthDate.trim()) {
-        Alert.alert('Error', 'Please fill in your name and birth date.');
+        Alert.alert(
+          tr('error', 'Error'),
+          tr('login_missingNameBirthDate', 'Please fill in your name and birth date.')
+        );
         return;
       }
 
       const userAge = calculateAge(birthDate.trim());
       if (userAge === null || userAge < 0 || userAge > 120) {
-        Alert.alert('Invalid Birth Date', 'Please enter a valid birth date in YYYY-MM-DD format.');
+        Alert.alert(
+          tr('login_invalidBirthDateTitle', 'Invalid Birth Date'),
+          tr('login_invalidBirthDateBody', 'Please enter a valid birth date in YYYY-MM-DD format.')
+        );
         return;
       }
 
       const validUsernameRegex = /^[a-zA-Z0-9_\-\.]+$/;
       if (!validUsernameRegex.test(trimmedName)) {
-        Alert.alert('Invalid Username', 'Username cannot contain spaces or forbidden special characters.');
+        Alert.alert(
+          tr('login_invalidUsernameTitle', 'Invalid Username'),
+          tr('login_invalidUsernameBody', 'Username cannot contain spaces or forbidden special characters.')
+        );
         return;
       }
 
       if (selectedSports.length === 0) {
-        Alert.alert('Sports Required', 'Please select at least one favorite sport.');
+        Alert.alert(
+          tr('login_sportsRequiredTitle', 'Sports Required'),
+          tr('login_sportsRequiredBody', 'Please select at least one favorite sport.')
+        );
         return;
       }
 
@@ -201,14 +261,17 @@ export default function LoginScreen() {
         }, { merge: true });
 
         Alert.alert(
-          'Verification Email Sent ✉️',
-          'We have sent a verification link to your email. Please check your inbox and verify your account before logging in.',
-          [{ text: 'OK', onPress: () => setIsLoginMode(true) }]
+          tr('login_verificationEmailSentTitle', 'Verification Email Sent ✉️'),
+          tr('login_verificationEmailSentBody', 'We have sent a verification link to your email. Please check your inbox and verify your account before logging in.'),
+          [{ text: tr('ok', 'OK'), onPress: () => setIsLoginMode(true) }]
         );
 
       } catch (error: any) {
         console.error(error);
-        Alert.alert('Registration Error', error?.message || 'Could not create account.');
+        Alert.alert(
+          tr('login_registrationErrorTitle', 'Registration Error'),
+          error?.message || tr('login_registrationErrorBody', 'Could not create account.')
+        );
       }
     }
   };
@@ -216,8 +279,8 @@ export default function LoginScreen() {
   const handleGoogleLogin = async () => {
     if (!GoogleSignin) {
       Alert.alert(
-        'Not Available in Expo Go',
-        'Google Sign-In requires a native build (EAS Build / TestFlight) and is not supported inside Expo Go.'
+        tr('login_expoGoUnavailableTitle', 'Not Available in Expo Go'),
+        tr('login_expoGoUnavailableBody', 'Google Sign-In requires a native build (EAS Build / TestFlight) and is not supported inside Expo Go.')
       );
       return;
     }
@@ -265,7 +328,10 @@ export default function LoginScreen() {
       router.replace('/(tabs)/home');
     } catch (error: any) {
       console.error('Google Sign-In error:', error);
-      Alert.alert('Google Sign-In Error', error?.message || 'Could not sign in with Google.');
+      Alert.alert(
+        tr('login_googleErrorTitle', 'Google Sign-In Error'),
+        error?.message || tr('login_googleErrorBody', 'Could not sign in with Google.')
+      );
     } finally {
       setIsGoogleLoading(false);
     }
@@ -287,40 +353,61 @@ export default function LoginScreen() {
             <Text style={styles.titleWhite}>World </Text>
             <Text style={styles.titleYellow}>Sports</Text>
           </Text>
-          <Text style={styles.subtitle}>
-            {isLoginMode ? 'Welcome back, champion! Ready to dominate?' : 'Join the global community of elite athletes'}
+          <Text style={[styles.subtitle, rtlTextAlign]}>
+            {isLoginMode
+              ? tr('login_welcomeBackSubtitle', 'Welcome back, champion! Ready to dominate?')
+              : tr('login_signUpSubtitle', 'Join the global community of elite athletes')}
           </Text>
         </View>
 
-        <View style={styles.modeSwitchRow}>
+        <View style={[styles.modeSwitchRow, rtlRow]}>
           <TouchableOpacity
-            style={[styles.modeTab, !isLoginMode && styles.modeTabActive]}
+            style={[styles.modeTab, rtlRow, !isLoginMode && styles.modeTabActive]}
             onPress={() => handleSwitchMode(false)}
             activeOpacity={0.8}
           >
-            <Ionicons name="person-add-outline" size={16} color={!isLoginMode ? '#EAB308' : '#71717A'} style={{ marginRight: 6 }} />
-            <Text style={[styles.modeTabText, !isLoginMode && styles.modeTabTextActive]}>Sign Up</Text>
+            <Ionicons
+              name="person-add-outline"
+              size={16}
+              color={!isLoginMode ? '#EAB308' : '#71717A'}
+              style={isRTL ? { marginLeft: 6 } : { marginRight: 6 }}
+            />
+            <Text style={[styles.modeTabText, !isLoginMode && styles.modeTabTextActive]}>
+              {tr('login_signUpTab', 'Sign Up')}
+            </Text>
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={[styles.modeTab, isLoginMode && styles.modeTabActive]}
+            style={[styles.modeTab, rtlRow, isLoginMode && styles.modeTabActive]}
             onPress={() => handleSwitchMode(true)}
             activeOpacity={0.8}
           >
-            <Ionicons name="log-in-outline" size={16} color={isLoginMode ? '#EAB308' : '#71717A'} style={{ marginRight: 6 }} />
-            <Text style={[styles.modeTabText, isLoginMode && styles.modeTabTextActive]}>Log In</Text>
+            <Ionicons
+              name="log-in-outline"
+              size={16}
+              color={isLoginMode ? '#EAB308' : '#71717A'}
+              style={isRTL ? { marginLeft: 6 } : { marginRight: 6 }}
+            />
+            <Text style={[styles.modeTabText, isLoginMode && styles.modeTabTextActive]}>
+              {tr('login_logInTab', 'Log In')}
+            </Text>
           </TouchableOpacity>
         </View>
 
         <View style={styles.formBox}>
           {!isLoginMode && (
             <View style={styles.inputGroup}>
-              <Text style={styles.label}>USERNAME / FULL NAME</Text>
-              <View style={styles.inputWrapper}>
-                <Ionicons name="person-outline" size={18} color="#71717A" style={styles.inputIcon} />
+              <Text style={[styles.label, rtlTextAlign]}>{tr('login_usernameLabel', 'USERNAME / FULL NAME')}</Text>
+              <View style={[styles.inputWrapper, rtlRow]}>
+                <Ionicons
+                  name="person-outline"
+                  size={18}
+                  color="#71717A"
+                  style={isRTL ? { marginLeft: 10 } : { marginRight: 10 }}
+                />
                 <TextInput
-                  style={styles.input}
-                  placeholder="e.g. David_Levi"
+                  style={[styles.input, rtlTextAlign]}
+                  placeholder={tr('login_usernamePlaceholder', 'e.g. David_Levi')}
                   placeholderTextColor="#52525B"
                   value={name}
                   onChangeText={setName}
@@ -331,12 +418,17 @@ export default function LoginScreen() {
           )}
 
           <View style={styles.inputGroup}>
-            <Text style={styles.label}>EMAIL ADDRESS</Text>
-            <View style={styles.inputWrapper}>
-              <Ionicons name="mail-outline" size={18} color="#71717A" style={styles.inputIcon} />
+            <Text style={[styles.label, rtlTextAlign]}>{tr('login_emailLabel', 'EMAIL ADDRESS')}</Text>
+            <View style={[styles.inputWrapper, rtlRow]}>
+              <Ionicons
+                name="mail-outline"
+                size={18}
+                color="#71717A"
+                style={isRTL ? { marginLeft: 10 } : { marginRight: 10 }}
+              />
               <TextInput
-                style={styles.input}
-                placeholder="player@gmail.com"
+                style={[styles.input, rtlTextAlign]}
+                placeholder={tr('login_emailPlaceholder', 'player@gmail.com')}
                 placeholderTextColor="#52525B"
                 value={email}
                 onChangeText={setEmail}
@@ -348,12 +440,17 @@ export default function LoginScreen() {
           </View>
 
           <View style={styles.inputGroup}>
-            <Text style={styles.label}>PASSWORD</Text>
-            <View style={styles.inputWrapper}>
-              <Ionicons name="lock-closed-outline" size={18} color="#71717A" style={styles.inputIcon} />
+            <Text style={[styles.label, rtlTextAlign]}>{tr('login_passwordLabel', 'PASSWORD')}</Text>
+            <View style={[styles.inputWrapper, rtlRow]}>
+              <Ionicons
+                name="lock-closed-outline"
+                size={18}
+                color="#71717A"
+                style={isRTL ? { marginLeft: 10 } : { marginRight: 10 }}
+              />
               <TextInput
-                style={styles.input}
-                placeholder="At least 6 characters"
+                style={[styles.input, rtlTextAlign]}
+                placeholder={tr('login_passwordPlaceholder', 'At least 6 characters')}
                 placeholderTextColor="#52525B"
                 secureTextEntry
                 value={password}
@@ -365,11 +462,16 @@ export default function LoginScreen() {
 
           {!isLoginMode && (
             <View style={styles.inputGroup}>
-              <Text style={styles.label}>BIRTH DATE (YYYY-MM-DD)</Text>
-              <View style={styles.inputWrapper}>
-                <Ionicons name="calendar-outline" size={18} color="#71717A" style={styles.inputIcon} />
+              <Text style={[styles.label, rtlTextAlign]}>{tr('login_birthDateLabel', 'BIRTH DATE (YYYY-MM-DD)')}</Text>
+              <View style={[styles.inputWrapper, rtlRow]}>
+                <Ionicons
+                  name="calendar-outline"
+                  size={18}
+                  color="#71717A"
+                  style={isRTL ? { marginLeft: 10 } : { marginRight: 10 }}
+                />
                 <TextInput
-                  style={styles.input}
+                  style={[styles.input, rtlTextAlign]}
                   placeholder="2007-01-01"
                   placeholderTextColor="#52525B"
                   value={birthDate}
@@ -380,30 +482,36 @@ export default function LoginScreen() {
           )}
 
           <View style={styles.inputGroup}>
-            <Text style={styles.label}>{isLoginMode ? 'UPDATE SPORTS (OPTIONAL)' : 'FAVORITE SPORTS'}</Text>
-            <TouchableOpacity style={styles.sportDropdownBtn} onPress={() => setIsSportModalVisible(true)} activeOpacity={0.8}>
-              <Ionicons name="football-outline" size={18} color="#EAB308" style={styles.inputIcon} />
-              <Text style={[styles.sportDropdownText, selectedSports.length === 0 && { color: '#52525B' }]} numberOfLines={1}>
-                {selectedSports.length > 0 ? selectedSports.join(', ') : 'Select your favorite sports...'}
+            <Text style={[styles.label, rtlTextAlign]}>
+              {isLoginMode
+                ? tr('login_updateSportsLabel', 'UPDATE SPORTS (OPTIONAL)')
+                : tr('login_favoriteSportsLabel', 'FAVORITE SPORTS')}
+            </Text>
+            <TouchableOpacity style={[styles.sportDropdownBtn, rtlRow]} onPress={() => setIsSportModalVisible(true)} activeOpacity={0.8}>
+              <Ionicons name="football-outline" size={18} color="#EAB308" />
+              <Text style={[styles.sportDropdownText, rtlTextAlign, selectedSports.length === 0 && { color: '#52525B' }]} numberOfLines={1}>
+                {selectedSports.length > 0 ? selectedSports.join(', ') : tr('login_selectSportsPlaceholder', 'Select your favorite sports...')}
               </Text>
-              <Ionicons name="chevron-forward" size={16} color="#71717A" />
+              <Ionicons name={isRTL ? 'chevron-back' : 'chevron-forward'} size={16} color="#71717A" />
             </TouchableOpacity>
           </View>
 
           <TouchableOpacity style={[styles.btn, { marginTop: 10 }]} onPress={handleAuth} activeOpacity={0.85}>
             <Text style={styles.btnText}>
-              {isLoginMode ? 'LOG IN & UPDATE 🚀' : 'CREATE ACCOUNT & VERIFY 🌍'}
+              {isLoginMode
+                ? tr('login_logInBtn', 'LOG IN & UPDATE 🚀')
+                : tr('login_signUpBtn', 'CREATE ACCOUNT & VERIFY 🌍')}
             </Text>
           </TouchableOpacity>
 
-          <View style={styles.dividerRow}>
+          <View style={[styles.dividerRow, rtlRow]}>
             <View style={styles.line} />
-            <Text style={styles.dividerText}>OR</Text>
+            <Text style={styles.dividerText}>{tr('login_orDivider', 'OR')}</Text>
             <View style={styles.line} />
           </View>
 
           <TouchableOpacity
-            style={[styles.googleBtn, isGoogleLoading && { opacity: 0.6 }]}
+            style={[styles.googleBtn, rtlRow, isGoogleLoading && { opacity: 0.6 }]}
             onPress={handleGoogleLogin}
             disabled={isGoogleLoading}
             activeOpacity={0.85}
@@ -412,8 +520,13 @@ export default function LoginScreen() {
               <ActivityIndicator size="small" color="#FAFAFA" />
             ) : (
               <>
-                <FontAwesome name="google" size={18} color="#FAFAFA" style={{ marginRight: 10 }} />
-                <Text style={styles.googleBtnText}>Continue with Google</Text>
+                <FontAwesome
+                  name="google"
+                  size={18}
+                  color="#FAFAFA"
+                  style={isRTL ? { marginLeft: 10 } : { marginRight: 10 }}
+                />
+                <Text style={styles.googleBtnText}>{tr('login_continueWithGoogle', 'Continue with Google')}</Text>
               </>
             )}
           </TouchableOpacity>
@@ -425,8 +538,8 @@ export default function LoginScreen() {
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <View style={styles.modalIndicator} />
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Select Your Sports 🏅</Text>
+            <View style={[styles.modalHeader, rtlRow]}>
+              <Text style={[styles.modalTitle, rtlTextAlign]}>{tr('login_selectSportsModalTitle', 'Select Your Sports 🏅')}</Text>
               <TouchableOpacity onPress={() => setIsSportModalVisible(false)} style={styles.closeModalBtn}>
                 <Ionicons name="close" size={20} color="#FAFAFA" />
               </TouchableOpacity>
@@ -440,11 +553,11 @@ export default function LoginScreen() {
                 const isSelected = selectedSports.includes(item);
                 return (
                   <TouchableOpacity
-                    style={[styles.modalItem, isSelected && styles.modalItemActive]}
+                    style={[styles.modalItem, rtlRow, isSelected && styles.modalItemActive]}
                     onPress={() => toggleSportSelection(item)}
                     activeOpacity={0.8}
                   >
-                    <Text style={[styles.modalItemText, isSelected && styles.modalItemTextActive]}>{item}</Text>
+                    <Text style={[styles.modalItemText, rtlTextAlign, isSelected && styles.modalItemTextActive]}>{item}</Text>
                     <View style={[styles.checkboxCircle, isSelected && styles.checkboxCircleActive]}>
                       {isSelected && <Ionicons name="checkmark" size={14} color="#09090B" />}
                     </View>
@@ -454,7 +567,7 @@ export default function LoginScreen() {
             />
 
             <TouchableOpacity style={styles.modalDoneBtn} onPress={() => setIsSportModalVisible(false)} activeOpacity={0.85}>
-              <Text style={styles.modalDoneBtnText}>Confirm Selection ✓</Text>
+              <Text style={styles.modalDoneBtnText}>{tr('login_confirmSelectionBtn', 'Confirm Selection ✓')}</Text>
             </TouchableOpacity>
           </View>
         </View>

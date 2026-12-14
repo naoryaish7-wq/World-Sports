@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { StyleSheet, Text, View, Dimensions, TouchableOpacity, ScrollView, Modal, TextInput, Alert, Linking, Platform, Image, Share, AppState, AppStateStatus } from 'react-native';
+import { StyleSheet, Text, View, Dimensions, TouchableOpacity, ScrollView, Modal, TextInput, Alert, Linking, Platform, Image, Share, AppState, AppStateStatus, TextStyle, ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import MapView, { Marker, Circle, PROVIDER_DEFAULT, MapPressEvent } from 'react-native-maps';
@@ -9,6 +9,8 @@ import { db } from '../../firebase';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { registerForPushNotificationsAsync } from '../../services/notificationService';
 import { syncJoinedMatchToLockWidget } from '../../../utils/lockScreenMatch';
+import { useLanguage } from '../../context/LanguageContext';
+import { SUPPORTED_LANGUAGES, LanguageCode } from '../../i18n/languages';
 
 let TaskManager: any = null;
 try {
@@ -526,6 +528,42 @@ const isUserTrulyOnline = (user?: UserProfile | null, nowTs: number = Date.now()
 };
 
 export default function RadarScreen() {
+  const { language, setLanguage, isRTL, t } = useLanguage();
+
+  const tr = useCallback(
+    (key: string, fallback: string, params?: Record<string, string | number>) => {
+      try {
+        const res = t(key, params);
+        if (!res || res === key) {
+          if (!params) return fallback;
+          return Object.entries(params).reduce(
+            (acc, [k, v]) => acc.replace(new RegExp(`\\{\\{${k}\\}\\}`, 'g'), String(v)),
+            fallback
+          );
+        }
+        return res;
+      } catch {
+        return fallback;
+      }
+    },
+    [t]
+  );
+
+  const alignStyle: TextStyle = useMemo(
+    () => ({ textAlign: isRTL ? 'right' : 'left' }),
+    [isRTL]
+  );
+
+  const rowDir: ViewStyle = useMemo(
+    () => ({ flexDirection: isRTL ? 'row-reverse' : 'row' }),
+    [isRTL]
+  );
+
+  const currentLangObj = useMemo(
+    () => SUPPORTED_LANGUAGES.find(l => l.code === (language as LanguageCode)) || SUPPORTED_LANGUAGES[0],
+    [language]
+  );
+
   const [isLightMode, setIsLightMode] = useState(false);
   const theme = useMemo(() => getRadarTheme(isLightMode), [isLightMode]);
   const styles = useMemo(() => createStyles(theme), [theme]);
@@ -1281,7 +1319,7 @@ export default function RadarScreen() {
     try {
       await Share.share({ message: messageBody });
     } catch (error: any) {
-      Alert.alert('Error', error.message);
+      Alert.alert(tr('common.error', 'Error'), error.message);
     }
   };
 
@@ -1291,14 +1329,60 @@ export default function RadarScreen() {
       setPickedLocation(coords);
       setIsPickingLocation(false);
       setCreateModalVisible(true);
-      Alert.alert('Location Selected 📍', 'Venue coordinates pinned successfully!');
+      Alert.alert(
+        tr('radar.locationSelectedTitle', 'Location Selected 📍'),
+        tr('radar.locationSelectedBody', 'Venue coordinates pinned successfully!')
+      );
     }
+  };
+
+  const notifyGamePlayers = async (
+    playerNames: any[],
+    type: 'game_join' | 'game_leave' | 'game_deleted' | 'game_chat' | 'game_kick' | 'game_approved',
+    message: string,
+    gameId: string,
+    senderUid: string = currentUserId,
+    pushSubTitle: string = 'New Update ⚽'
+  ) => {
+    const recipientIds = Array.from(new Set(
+      (playerNames || [])
+        .map(p => {
+          const info = resolvePlayerInfo(p, allUsersList);
+          const cleanName = info.name.toLowerCase();
+          return allUsersList.find(u => {
+            const uN = (u.name || u.userName || u.displayName || '').trim().toLowerCase();
+            return uN === cleanName || u.uid === info.uid;
+          })?.uid;
+        })
+        .filter((uid): uid is string => !!uid && uid !== senderUid)
+    ));
+
+    await Promise.all(recipientIds.map(async (uid) => {
+      await addDoc(collection(db, 'users', uid, 'notifications'), {
+        senderUid,
+        type,
+        message,
+        gameId,
+        isRead: false,
+        createdAt: serverTimestamp(),
+        status: 'unread'
+      });
+
+      await sendPushNotificationToUser(uid, pushSubTitle, message, {
+        type,
+        gameId,
+        senderUid,
+      });
+    }));
   };
 
   const handleJoinByCode = async () => {
     const cleanCode = codeInput.trim().toUpperCase();
     if (!cleanCode) {
-      Alert.alert('Missing Code', 'Please enter a game code.');
+      Alert.alert(
+        tr('radar.missingCodeTitle', 'Missing Code'),
+        tr('radar.missingCodeBody', 'Please enter a game code.')
+      );
       return;
     }
 
@@ -1308,7 +1392,10 @@ export default function RadarScreen() {
       const snap = await getDocs(q);
 
       if (snap.empty) {
-        Alert.alert('Invalid Code ❌', 'No active game found with this code.');
+        Alert.alert(
+          tr('radar.invalidCodeTitle', 'Invalid Code ❌'),
+          tr('radar.invalidCodeBody', 'No active game found with this code.')
+        );
         setJoiningByCode(false);
         return;
       }
@@ -1324,7 +1411,10 @@ export default function RadarScreen() {
 
       if (!isAlreadyJoined) {
         if (currentPlayers.length >= gameData.maxPlayers) {
-          Alert.alert('Game Full 🔴', 'This game has reached maximum capacity.');
+          Alert.alert(
+            tr('radar.gameFullTitle', 'Game Full 🔴'),
+            tr('radar.gameFullBody', 'This game has reached maximum capacity.')
+          );
           setJoiningByCode(false);
           return;
         }
@@ -1370,10 +1460,13 @@ export default function RadarScreen() {
           longitude: gameData.longitude,
         }));
       }
-      Alert.alert('Joined Game 🔑', `You're in "${gameData.title}"!`);
+      Alert.alert(
+        tr('radar.joinedGameTitle', 'Joined Game 🔑'),
+        tr('radar.joinedGameBody', `You're in "${gameData.title}"!`, { title: gameData.title })
+      );
     } catch (e) {
       console.error('Error joining by code:', e);
-      Alert.alert('Error', 'Could not join game by code.');
+      Alert.alert(tr('common.error', 'Error'), tr('radar.joinByCodeError', 'Could not join game by code.'));
     } finally {
       setJoiningByCode(false);
     }
@@ -1434,7 +1527,10 @@ export default function RadarScreen() {
   const handleToggleFollowTarget = async () => {
     if (!targetProfileUser || !currentUserId) return;
     if (isBlockedBidirectional(targetProfileUser.uid, targetProfileUser.name || targetProfileUser.userName || targetProfileUser.displayName)) {
-      Alert.alert('Unavailable', 'You cannot follow this user because a block is active.');
+      Alert.alert(
+        tr('radar.unavailableTitle', 'Unavailable'),
+        tr('radar.cannotFollowBlocked', 'You cannot follow this user because a block is active.')
+      );
       return;
     }
 
@@ -1520,22 +1616,25 @@ export default function RadarScreen() {
 
     if (alreadyBlocked) {
       Alert.alert(
-        'Unblock User',
-        `Are you sure you want to unblock ${targetDisplayName}?`,
+        tr('radar.unblockTitle', 'Unblock User'),
+        tr('radar.unblockConfirm', `Are you sure you want to unblock ${targetDisplayName}?`, { name: targetDisplayName }),
         [
-          { text: 'Cancel', style: 'cancel' },
+          { text: tr('common.cancel', 'Cancel'), style: 'cancel' },
           {
-            text: 'Unblock',
+            text: tr('radar.unblockAction', 'Unblock'),
             onPress: async () => {
               try {
                 await updateDoc(doc(db, 'users', currentUserId), {
                   blockedUsers: arrayRemove(targetUid),
                 });
                 setBlockedUsersList(prev => prev.filter(id => id !== targetUid));
-                Alert.alert('User Unblocked', 'You can now see and interact with this user again.');
+                Alert.alert(
+                  tr('radar.userUnblockedTitle', 'User Unblocked'),
+                  tr('radar.userUnblockedBody', 'You can now see and interact with this user again.')
+                );
               } catch (e) {
                 console.error('Error unblocking user:', e);
-                Alert.alert('Error', 'Could not unblock user.');
+                Alert.alert(tr('common.error', 'Error'), tr('radar.unblockError', 'Could not unblock user.'));
               }
             },
           },
@@ -1545,12 +1644,12 @@ export default function RadarScreen() {
     }
 
     Alert.alert(
-      'Block User',
-      `Block ${targetDisplayName}? You won't see each other's content or communicate with each other.`,
+      tr('radar.blockTitle', 'Block User'),
+      tr('radar.blockConfirm', `Block ${targetDisplayName}? You won't see each other's content or communicate with each other.`, { name: targetDisplayName }),
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: tr('common.cancel', 'Cancel'), style: 'cancel' },
         {
-          text: 'Block',
+          text: tr('radar.blockAction', 'Block'),
           style: 'destructive',
           onPress: async () => {
             try {
@@ -1569,10 +1668,13 @@ export default function RadarScreen() {
 
               setBlockedUsersList(prev => (prev.includes(targetUid) ? prev : [...prev, targetUid]));
               setFollowingIds(prev => prev.filter(id => id !== targetUid));
-              Alert.alert('User Blocked', 'This user has been blocked and hidden.');
+              Alert.alert(
+                tr('radar.userBlockedTitle', 'User Blocked'),
+                tr('radar.userBlockedBody', 'This user has been blocked and hidden.')
+              );
             } catch (e) {
               console.error('Error blocking user:', e);
-              Alert.alert('Error', 'Could not block user.');
+              Alert.alert(tr('common.error', 'Error'), tr('radar.blockError', 'Could not block user.'));
             }
           },
         },
@@ -1615,7 +1717,10 @@ export default function RadarScreen() {
     const post = allPosts.find(p => p.id === postId) || commentsModalPost || selectedPostModal;
     if (!post) return;
     if (isBlockedBidirectional(post.userId, post.userName || post.authorName)) {
-      Alert.alert('Blocked', 'You cannot comment on posts from this user because a block is active.');
+      Alert.alert(
+        tr('radar.blockedTitle', 'Blocked'),
+        tr('radar.cannotCommentBlocked', 'You cannot comment on posts from this user because a block is active.')
+      );
       return;
     }
 
@@ -1684,26 +1789,38 @@ export default function RadarScreen() {
       });
 
       setPendingReportPost(null);
-      Alert.alert('Thank You', 'The report has been submitted to administration. We will review it shortly.');
+      Alert.alert(
+        tr('radar.thankYouTitle', 'Thank You'),
+        tr('radar.reportSubmittedBody', 'The report has been submitted to administration. We will review it shortly.')
+      );
     } catch (e) {
       console.error('Error submitting post report:', e);
-      Alert.alert('Error', 'Could not submit report.');
+      Alert.alert(tr('common.error', 'Error'), tr('radar.reportError', 'Could not submit report.'));
     } finally {
       setSubmittingReportPostId(null);
     }
-  }, [pendingReportPost, currentUserId, userName, submittingReportPostId]);
+  }, [pendingReportPost, currentUserId, userName, submittingReportPostId, tr]);
+
+  const isUserAdmin = useCallback((game: GameItem) => {
+    const cName = (game.creatorName || '').trim().toLowerCase();
+    const uName = (userName || '').trim().toLowerCase();
+    return cName === uName || (!!currentUserId && game.creator === currentUserId);
+  }, [userName, currentUserId]);
 
   const handleRunAutoDraw = async () => {
     if (!studioGame) return;
     if (!supportsTournamentDraw(studioGame.sport)) {
-      Alert.alert('Not Available', 'Team draw is available only for football, basketball, and tennis.');
+      Alert.alert(
+        tr('radar.notAvailableTitle', 'Not Available'),
+        tr('radar.teamDrawOnlySports', 'Team draw is available only for football, basketball, and tennis.')
+      );
       return;
     }
     const playersList = studioGame.players || [];
     const totalPlayers = playersList.length;
 
     if (totalPlayers === 0) {
-      Alert.alert('Error', 'No registered players found for the draw.');
+      Alert.alert(tr('common.error', 'Error'), tr('radar.noPlayersForDraw', 'No registered players found for the draw.'));
       return;
     }
 
@@ -1737,10 +1854,16 @@ export default function RadarScreen() {
         playersPerTeam: effectiveTeamSize,
         tournamentMatches: []
       });
-      Alert.alert('Teams Shuffled! 🎲', `Created ${newTeams.length} teams from ${totalPlayers} players.`);
+      Alert.alert(
+        tr('radar.teamsShuffledTitle', 'Teams Shuffled! 🎲'),
+        tr('radar.teamsShuffledBody', `Created ${newTeams.length} teams from ${totalPlayers} players.`, {
+          teams: newTeams.length,
+          players: totalPlayers,
+        })
+      );
     } catch (e) {
       console.error('Error saving team draw:', e);
-      Alert.alert('Error', 'Could not save team draw results.');
+      Alert.alert(tr('common.error', 'Error'), tr('radar.saveDrawError', 'Could not save team draw results.'));
     }
   };
 
@@ -1857,7 +1980,10 @@ export default function RadarScreen() {
   const handleGenerateTournamentBracket = async (modeOverride?: MatchModeType) => {
     if (!studioGame) return;
     if (!supportsTournamentDraw(studioGame.sport)) {
-      Alert.alert('Not Available', 'Matchups draw is available only for football, basketball, and tennis.');
+      Alert.alert(
+        tr('radar.notAvailableTitle', 'Not Available'),
+        tr('radar.matchupsOnlySports', 'Matchups draw is available only for football, basketball, and tennis.')
+      );
       return;
     }
 
@@ -1867,7 +1993,10 @@ export default function RadarScreen() {
 
     if (!teams || teams.length < 2) {
       if (playersList.length < 2) {
-        Alert.alert('Notice ⚠️', 'You need at least 2 players registered in the game to draw matchups.');
+        Alert.alert(
+          tr('radar.noticeTitle', 'Notice ⚠️'),
+          tr('radar.needTwoPlayersMatchups', 'You need at least 2 players registered in the game to draw matchups.')
+        );
         return;
       }
 
@@ -1887,7 +2016,7 @@ export default function RadarScreen() {
     }
 
     if (teams.length < 2) {
-      Alert.alert('Error', 'Need at least 2 teams to draw matchups.');
+      Alert.alert(tr('common.error', 'Error'), tr('radar.needTwoTeamsMatchups', 'Need at least 2 teams to draw matchups.'));
       return;
     }
 
@@ -1902,7 +2031,7 @@ export default function RadarScreen() {
       });
     } catch (e) {
       console.error('Error generating tournament:', e);
-      Alert.alert('Error', 'Could not generate matchups.');
+      Alert.alert(tr('common.error', 'Error'), tr('radar.generateMatchupsError', 'Could not generate matchups.'));
     }
   };
 
@@ -1962,7 +2091,7 @@ export default function RadarScreen() {
   const handleCreateGame = async () => {
     const sportToSave = newSport || userSports[0] || 'Football';
     if (!newTitle.trim() || !newVenue.trim() || !newDesc.trim() || !sportToSave) {
-      Alert.alert('Error', 'Please fill in all required fields.');
+      Alert.alert(tr('common.error', 'Error'), tr('radar.fillRequiredFields', 'Please fill in all required fields.'));
       return;
     }
 
@@ -2036,67 +2165,31 @@ export default function RadarScreen() {
       setNewDesc('');
       setNewAccessMode('public');
 
-      Alert.alert('Game Created 🔑', `Game published!\nGame Code: ${inviteCodeToSave}`, [
-        { text: 'OK', onPress: () => {} },
-        {
-          text: 'Share Code 🔑',
-          onPress: () => {
-            handleShareGameCode(
-              titleToSave,
-              sportToSave,
-              venueToSave,
-              normalizedCity,
-              timeToSave,
-              activeName,
-              inviteCodeToSave
-            );
+      Alert.alert(
+        tr('radar.gameCreatedTitle', 'Game Created 🔑'),
+        tr('radar.gameCreatedBody', `Game published!\nGame Code: ${inviteCodeToSave}`, { code: inviteCodeToSave }),
+        [
+          { text: 'OK', onPress: () => {} },
+          {
+            text: tr('radar.shareCodeBtn', 'Share Code 🔑'),
+            onPress: () => {
+              handleShareGameCode(
+                titleToSave,
+                sportToSave,
+                venueToSave,
+                normalizedCity,
+                timeToSave,
+                activeName,
+                inviteCodeToSave
+              );
+            }
           }
-        }
-      ]);
+        ]
+      );
     } catch (error) {
       console.error(error);
-      Alert.alert('Error', 'Could not create game.');
+      Alert.alert(tr('common.error', 'Error'), tr('radar.createGameError', 'Could not create game.'));
     }
-  };
-
-  const notifyGamePlayers = async (
-    playerNames: any[],
-    type: 'game_join' | 'game_leave' | 'game_deleted' | 'game_chat' | 'game_kick' | 'game_approved',
-    message: string,
-    gameId: string,
-    senderUid: string = currentUserId,
-    pushSubTitle: string = 'New Update ⚽'
-  ) => {
-    const recipientIds = Array.from(new Set(
-      (playerNames || [])
-        .map(p => {
-          const info = resolvePlayerInfo(p, allUsersList);
-          const cleanName = info.name.toLowerCase();
-          return allUsersList.find(u => {
-            const uN = (u.name || u.userName || u.displayName || '').trim().toLowerCase();
-            return uN === cleanName || u.uid === info.uid;
-          })?.uid;
-        })
-        .filter((uid): uid is string => !!uid && uid !== senderUid)
-    ));
-
-    await Promise.all(recipientIds.map(async (uid) => {
-      await addDoc(collection(db, 'users', uid, 'notifications'), {
-        senderUid,
-        type,
-        message,
-        gameId,
-        isRead: false,
-        createdAt: serverTimestamp(),
-        status: 'unread'
-      });
-
-      await sendPushNotificationToUser(uid, pushSubTitle, message, {
-        type,
-        gameId,
-        senderUid,
-      });
-    }));
   };
 
   const handleJoinGame = async (game: GameItem) => {
@@ -2108,7 +2201,10 @@ export default function RadarScreen() {
     );
 
     if (isAlreadyJoined) {
-      Alert.alert('Already Joined', 'You are already registered for this game.');
+      Alert.alert(
+        tr('radar.alreadyJoinedTitle', 'Already Joined'),
+        tr('radar.alreadyJoinedBody', 'You are already registered for this game.')
+      );
       return;
     }
 
@@ -2127,7 +2223,10 @@ export default function RadarScreen() {
             pendingPlayers: arrayRemove(matchingPending)
           });
         }
-        Alert.alert('Request Cancelled ❌', 'Your join request has been cancelled.');
+        Alert.alert(
+          tr('radar.requestCancelledTitle', 'Request Cancelled ❌'),
+          tr('radar.requestCancelledBody', 'Your join request has been cancelled.')
+        );
       } catch (e) {
         console.error('Error cancelling join request:', e);
       }
@@ -2135,12 +2234,18 @@ export default function RadarScreen() {
     }
 
     if (playersList.length >= game.maxPlayers) {
-      Alert.alert('Game Full', 'Sorry, this game has reached maximum capacity.');
+      Alert.alert(
+        tr('radar.gameFullSimpleTitle', 'Game Full'),
+        tr('radar.gameFullSimpleBody', 'Sorry, this game has reached maximum capacity.')
+      );
       return;
     }
 
     if (game.accessMode === 'friends') {
-      Alert.alert('Friend Game Locked 🔒', 'Use the game code in Join by Code to enter this game.');
+      Alert.alert(
+        tr('radar.friendGameLockedTitle', 'Friend Game Locked 🔒'),
+        tr('radar.friendGameLockedBody', 'Use the game code in Join by Code to enter this game.')
+      );
       return;
     }
 
@@ -2175,7 +2280,10 @@ export default function RadarScreen() {
           });
         }
 
-        Alert.alert('Request Sent ⏳', 'Your request to join has been sent to the game admin for approval.');
+        Alert.alert(
+          tr('radar.requestSentTitle', 'Request Sent ⏳'),
+          tr('radar.requestSentBody', 'Your request to join has been sent to the game admin for approval.')
+        );
       } catch (e) {
         console.error('Error sending request to join:', e);
       }
@@ -2204,7 +2312,10 @@ export default function RadarScreen() {
         currentUserId,
         `${game.title} ⚽`
       );
-      Alert.alert('Success 🤝', 'You have joined the team!');
+      Alert.alert(
+        tr('radar.joinedSuccessTitle', 'Success 🤝'),
+        tr('radar.joinedSuccessBody', 'You have joined the team!')
+      );
     } catch (e) { console.error('Error joining game or sending notifications:', e); }
   };
 
@@ -2243,7 +2354,10 @@ export default function RadarScreen() {
         });
       }
 
-      Alert.alert('Approved ✓', `${pName} was approved and added to the game!`);
+      Alert.alert(
+        tr('radar.approvedTitle', 'Approved ✓'),
+        tr('radar.approvedBody', `${pName} was approved and added to the game!`, { name: pName })
+      );
     } catch (e) {
       console.error('Error approving player:', e);
     }
@@ -2281,7 +2395,10 @@ export default function RadarScreen() {
         });
       }
 
-      Alert.alert('Rejected', `Request from ${pName} was declined.`);
+      Alert.alert(
+        tr('radar.rejectedTitle', 'Rejected'),
+        tr('radar.rejectedBody', `Request from ${pName} was declined.`, { name: pName })
+      );
     } catch (e) {
       console.error('Error rejecting player:', e);
     }
@@ -2290,48 +2407,55 @@ export default function RadarScreen() {
   const handleKickPlayer = async (game: GameItem, playerEntry: any) => {
     const info = resolvePlayerInfo(playerEntry, allUsersList);
     const pName = info.name;
-    Alert.alert('Kick Player ❌', `Are you sure you want to remove ${pName} from the game?`, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Kick',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            const updatedPlayers = (game.players || []).filter(p => resolvePlayerInfo(p, allUsersList).name !== pName);
-            await updateDoc(doc(db, 'games', game.id), {
-              players: updatedPlayers
-            });
-
-            const kickedUserObj = allUsersList.find(u => {
-              const uN = (u.name || u.userName || u.displayName || '').trim().toLowerCase();
-              return uN === pName.toLowerCase() || u.uid === info.uid;
-            });
-            if (kickedUserObj) {
-              const kickedMsg = `You were removed from the game "${game.title}" by the manager. ❌`;
-              await addDoc(collection(db, 'users', kickedUserObj.uid, 'notifications'), {
-                senderUid: currentUserId,
-                type: 'game_kick',
-                message: kickedMsg,
-                gameId: game.id,
-                isRead: false,
-                createdAt: serverTimestamp(),
-                status: 'unread'
+    Alert.alert(
+      tr('radar.kickTitle', 'Kick Player ❌'),
+      tr('radar.kickConfirm', `Are you sure you want to remove ${pName} from the game?`, { name: pName }),
+      [
+        { text: tr('common.cancel', 'Cancel'), style: 'cancel' },
+        {
+          text: tr('radar.kickAction', 'Kick'),
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              const updatedPlayers = (game.players || []).filter(p => resolvePlayerInfo(p, allUsersList).name !== pName);
+              await updateDoc(doc(db, 'games', game.id), {
+                players: updatedPlayers
               });
 
-              await sendPushNotificationToUser(kickedUserObj.uid, 'Removed from Game ❌', kickedMsg, {
-                type: 'game_kick',
-                gameId: game.id,
-                senderUid: currentUserId,
+              const kickedUserObj = allUsersList.find(u => {
+                const uN = (u.name || u.userName || u.displayName || '').trim().toLowerCase();
+                return uN === pName.toLowerCase() || u.uid === info.uid;
               });
+              if (kickedUserObj) {
+                const kickedMsg = `You were removed from the game "${game.title}" by the manager. ❌`;
+                await addDoc(collection(db, 'users', kickedUserObj.uid, 'notifications'), {
+                  senderUid: currentUserId,
+                  type: 'game_kick',
+                  message: kickedMsg,
+                  gameId: game.id,
+                  isRead: false,
+                  createdAt: serverTimestamp(),
+                  status: 'unread'
+                });
+
+                await sendPushNotificationToUser(kickedUserObj.uid, 'Removed from Game ❌', kickedMsg, {
+                  type: 'game_kick',
+                  gameId: game.id,
+                  senderUid: currentUserId,
+                });
+              }
+
+              Alert.alert(
+                tr('radar.removedTitle', 'Removed'),
+                tr('radar.removedBody', `${pName} has been kicked from the game.`, { name: pName })
+              );
+            } catch (e) {
+              console.error('Error kicking player:', e);
             }
-
-            Alert.alert('Removed', `${pName} has been kicked from the game.`);
-          } catch (e) {
-            console.error('Error kicking player:', e);
           }
         }
-      }
-    ]);
+      ]
+    );
   };
 
   const handleLeaveGame = async (game: GameItem) => {
@@ -2355,7 +2479,10 @@ export default function RadarScreen() {
           await syncJoinedMatchToLockWidget(currentUserId, null);
         }
         setSelectedGame(null);
-        Alert.alert('Left Game', 'You left the game and it was removed.');
+        Alert.alert(
+          tr('radar.leftGameTitle', 'Left Game'),
+          tr('radar.leftGameRemovedBody', 'You left the game and it was removed.')
+        );
         return;
       }
 
@@ -2373,38 +2500,45 @@ export default function RadarScreen() {
         await syncJoinedMatchToLockWidget(currentUserId, null);
       }
       setSelectedGame(null);
-      Alert.alert('Left Game', 'You have left the game.');
+      Alert.alert(
+        tr('radar.leftGameTitle', 'Left Game'),
+        tr('radar.leftGameBody', 'You have left the game.')
+      );
     } catch (e) { console.error(e); }
   };
 
   const handleDeleteGame = async (gameId: string) => {
-    Alert.alert('Delete Game', 'Are you sure?', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            const game = gamesList.find(g => g.id === gameId) || selectedGame;
-            if (game) {
-              await notifyGamePlayers(
-                game.players || [],
-                'game_deleted',
-                `The game "${game.title}" was deleted by its manager. 🗑️`,
-                game.id,
-                currentUserId,
-                'Game Cancelled 🗑️'
-              );
-            }
-            await deleteDoc(doc(db, 'games', gameId));
-            if (Platform.OS === 'ios') {
-              await syncJoinedMatchToLockWidget(currentUserId, null);
-            }
-            setSelectedGame(null);
-          } catch (e) { console.error('Error deleting game or notifying players:', e); }
+    Alert.alert(
+      tr('radar.deleteGameTitle', 'Delete Game'),
+      tr('radar.deleteGameConfirm', 'Are you sure?'),
+      [
+        { text: tr('common.cancel', 'Cancel'), style: 'cancel' },
+        {
+          text: tr('common.delete', 'Delete'),
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              const game = gamesList.find(g => g.id === gameId) || selectedGame;
+              if (game) {
+                await notifyGamePlayers(
+                  game.players || [],
+                  'game_deleted',
+                  `The game "${game.title}" was deleted by its manager. 🗑️`,
+                  game.id,
+                  currentUserId,
+                  'Game Cancelled 🗑️'
+                );
+              }
+              await deleteDoc(doc(db, 'games', gameId));
+              if (Platform.OS === 'ios') {
+                await syncJoinedMatchToLockWidget(currentUserId, null);
+              }
+              setSelectedGame(null);
+            } catch (e) { console.error('Error deleting game or notifying players:', e); }
+          }
         }
-      }
-    ]);
+      ]
+    );
   };
 
   const handleSendTeamChatMessage = async (gameId: string) => {
@@ -2438,12 +2572,6 @@ export default function RadarScreen() {
       }, 100);
     } catch (e) { console.error(e); }
   };
-
-  const isUserAdmin = useCallback((game: GameItem) => {
-    const cName = (game.creatorName || '').trim().toLowerCase();
-    const uName = (userName || '').trim().toLowerCase();
-    return cName === uName || (!!currentUserId && game.creator === currentUserId);
-  }, [userName, currentUserId]);
 
   const filteredGames = gamesList.filter(game => {
     if (isBlockedBidirectional(game.creator, game.creatorName)) return false;
@@ -2540,7 +2668,7 @@ export default function RadarScreen() {
     ? getSportIconAndColor(activeCustomSports[0], isLightMode)
     : { icon: 'options-outline', color: '#EAB308', bg: isLightMode ? '#FEF9C3' : '#2E280D', border: '#EAB308' };
   const filterButtonLabel = isAllSelected || activeCustomSports.length === 0
-    ? 'Filter'
+    ? tr('radar.filterBtn', 'Filter')
     : activeCustomSports.length === 1
       ? activeCustomSports[0]
       : `${activeCustomSports[0]} +${activeCustomSports.length - 1}`;
@@ -2548,25 +2676,31 @@ export default function RadarScreen() {
   return (
     <View style={styles.container}>
 
-      <View style={styles.headerRow}>
+      <View style={[styles.headerRow, rowDir]}>
         <View>
-          <Text style={styles.homeCategory}>Find</Text>
-          <Text style={styles.appTitle}>World <Text style={{color: '#EAB308'}}>Sports</Text></Text>
+          <Text style={[styles.homeCategory, alignStyle, { textTransform: 'uppercase' }]}>
+            {tr('radar.findLabel', 'FIND').toUpperCase()}
+          </Text>
+          <Text style={[styles.appTitle, alignStyle, { writingDirection: 'ltr' }]}>
+            World <Text style={{ color: '#EAB308' }}>Sports</Text>
+          </Text>
         </View>
-        <TouchableOpacity style={styles.createGameBtn} onPress={() => setGameActionMenuVisible(true)}>
-          <Ionicons name="add-circle" size={16} color="#09090B" style={{ marginRight: 4 }} />
-          <Text style={styles.createGameBtnText}>Game Hub 📍</Text>
-          <Ionicons name="chevron-down" size={14} color="#09090B" style={{ marginLeft: 3 }} />
+        <TouchableOpacity style={[styles.createGameBtn, rowDir]} onPress={() => setGameActionMenuVisible(true)}>
+          <Ionicons name="add-circle" size={16} color="#09090B" style={{ marginHorizontal: 2 }} />
+          <Text style={styles.createGameBtnText}>{tr('radar.gameHubBtn', 'Game Hub 📍')}</Text>
+          <Ionicons name="chevron-down" size={14} color="#09090B" style={{ marginHorizontal: 2 }} />
         </TouchableOpacity>
       </View>
 
       <Modal visible={gameActionMenuVisible} transparent={true} animationType="fade" onRequestClose={() => setGameActionMenuVisible(false)}>
         <TouchableOpacity style={styles.menuOverlay} activeOpacity={1} onPress={() => setGameActionMenuVisible(false)}>
           <View style={styles.actionMenuCard}>
-            <Text style={styles.actionMenuTitle}>Choose Action</Text>
+            <Text style={[styles.actionMenuTitle, alignStyle]}>
+              {tr('radar.chooseAction', 'Choose Action')}
+            </Text>
 
             <TouchableOpacity
-              style={styles.actionMenuOptionBtn}
+              style={[styles.actionMenuOptionBtn, rowDir]}
               activeOpacity={0.85}
               onPress={() => {
                 setGameActionMenuVisible(false);
@@ -2577,14 +2711,18 @@ export default function RadarScreen() {
                 <Ionicons name="add-circle" size={20} color="#EAB308" />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.actionMenuOptionTitle}>Create Game</Text>
-                <Text style={styles.actionMenuOptionSub}>Publish a game + generate secret code</Text>
+                <Text style={[styles.actionMenuOptionTitle, alignStyle]}>
+                  {tr('radar.createGameOption', 'Create Game')}
+                </Text>
+                <Text style={[styles.actionMenuOptionSub, alignStyle]}>
+                  {tr('radar.createGameSub', 'Publish a game + generate secret code')}
+                </Text>
               </View>
-              <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
+              <Ionicons name={isRTL ? 'chevron-back' : 'chevron-forward'} size={18} color={theme.textMuted} />
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={styles.actionMenuOptionBtn}
+              style={[styles.actionMenuOptionBtn, rowDir]}
               activeOpacity={0.85}
               onPress={() => {
                 setGameActionMenuVisible(false);
@@ -2595,10 +2733,14 @@ export default function RadarScreen() {
                 <Ionicons name="key" size={20} color="#3B82F6" />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.actionMenuOptionTitle}>Join by Code</Text>
-                <Text style={styles.actionMenuOptionSub}>Enter a 6-character game code</Text>
+                <Text style={[styles.actionMenuOptionTitle, alignStyle]}>
+                  {tr('radar.joinByCodeOption', 'Join by Code')}
+                </Text>
+                <Text style={[styles.actionMenuOptionSub, alignStyle]}>
+                  {tr('radar.joinByCodeSub', 'Enter a 6-character game code')}
+                </Text>
               </View>
-              <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
+              <Ionicons name={isRTL ? 'chevron-back' : 'chevron-forward'} size={18} color={theme.textMuted} />
             </TouchableOpacity>
           </View>
         </TouchableOpacity>
@@ -2607,16 +2749,20 @@ export default function RadarScreen() {
       <Modal visible={joinByCodeModalVisible} transparent={true} animationType="fade" onRequestClose={() => setJoinByCodeModalVisible(false)}>
         <View style={styles.modalOverlayCenter}>
           <View style={styles.modalContentCenter}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Join by Code 🔑</Text>
+            <View style={[styles.modalHeader, rowDir]}>
+              <Text style={styles.modalTitle}>
+                {tr('radar.joinByCodeTitle', 'Join by Code 🔑')}
+              </Text>
               <TouchableOpacity onPress={() => setJoinByCodeModalVisible(false)}>
                 <Ionicons name="close" size={22} color={theme.text} />
               </TouchableOpacity>
             </View>
 
-            <Text style={styles.label}>Enter Game Code</Text>
+            <Text style={[styles.label, alignStyle]}>
+              {tr('radar.enterGameCodeLabel', 'Enter Game Code')}
+            </Text>
             <TextInput
-              style={[styles.input, { textAlign: 'center', fontSize: 18, fontWeight: '900', letterSpacing: 3, color: '#EAB308' }]}
+              style={[styles.input, { textAlign: 'center', fontSize: 18, fontWeight: '900', letterSpacing: 3, color: '#EAB308', writingDirection: 'ltr' }]}
               placeholder="e.g. X7K9P2"
               placeholderTextColor={theme.textSubtle}
               value={codeInput}
@@ -2630,7 +2776,9 @@ export default function RadarScreen() {
               onPress={handleJoinByCode}
               disabled={joiningByCode}
             >
-              <Text style={styles.publishBtnText}>{joiningByCode ? 'Joining...' : 'Join Game 🚀'}</Text>
+              <Text style={styles.publishBtnText}>
+                {joiningByCode ? tr('radar.joiningBtn', 'Joining...') : tr('radar.joinGameBtn', 'Join Game 🚀')}
+              </Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -2770,8 +2918,8 @@ export default function RadarScreen() {
         </MapView>
 
         {!isPickingLocation && (
-          <View style={styles.mapTopFloatingRow}>
-            <View style={styles.mapHudPill}>
+          <View style={[styles.mapTopFloatingRow, rowDir]}>
+            <View style={[styles.mapHudPill, rowDir]}>
               <Ionicons name="location" size={13} color="#EAB308" />
               <Text style={styles.mapHudText} numberOfLines={1}>{autoCity}</Text>
               <View style={styles.mapHudDot} />
@@ -2812,10 +2960,14 @@ export default function RadarScreen() {
       </View>
 
       {isPickingLocation && (
-        <View style={styles.pickingBanner}>
-          <Text style={styles.pickingBannerText}>📍 Tap anywhere on the map to pin your venue location!</Text>
+        <View style={[styles.pickingBanner, rowDir]}>
+          <Text style={styles.pickingBannerText}>
+            {tr('radar.pickingBannerText', '📍 Tap anywhere on the map to pin your venue location!')}
+          </Text>
           <TouchableOpacity onPress={() => setIsPickingLocation(false)}>
-            <Text style={{ color: '#09090B', fontWeight: 'bold', textDecorationLine: 'underline', marginLeft: 10 }}>Cancel</Text>
+            <Text style={{ color: '#09090B', fontWeight: 'bold', textDecorationLine: 'underline', marginHorizontal: 10 }}>
+              {tr('common.cancel', 'Cancel')}
+            </Text>
           </TouchableOpacity>
         </View>
       )}
@@ -2823,19 +2975,21 @@ export default function RadarScreen() {
       <View style={styles.bottomSheet}>
         <View style={styles.dragHandle} />
 
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-          <Text style={styles.sheetTitle}>Nearby Games & Meetups 🏟️</Text>
+        <View style={[rowDir, { justifyContent: 'space-between', alignItems: 'center' }]}>
+          <Text style={[styles.sheetTitle, alignStyle]}>
+            {tr('radar.nearbyGamesTitle', 'Nearby Games & Meetups 🏟️')}
+          </Text>
           <Text style={styles.sheetSubtitle}>
             {nearbyMutualFriends.length > 0 ? `${nearbyMutualFriends.length} friends • ` : ''}{filteredGames.length} active
           </Text>
         </View>
 
-        <View style={styles.searchAndFilterRow}>
-          <View style={styles.searchBarContainer}>
-            <Ionicons name="search" size={16} color={theme.textMuted} style={{ marginRight: 8 }} />
+        <View style={[styles.searchAndFilterRow, rowDir]}>
+          <View style={[styles.searchBarContainer, rowDir]}>
+            <Ionicons name="search" size={16} color={theme.textMuted} style={{ marginHorizontal: 4 }} />
             <TextInput
-              style={styles.searchInput}
-              placeholder="Search game, location, or city... "
+              style={[styles.searchInput, alignStyle]}
+              placeholder={tr('radar.searchPlaceholder', 'Search game, location, or city... ')}
               placeholderTextColor={theme.textSubtle}
               value={searchQuery}
               onChangeText={setSearchQuery}
@@ -2850,6 +3004,7 @@ export default function RadarScreen() {
           <TouchableOpacity
             style={[
               styles.filterButton,
+              rowDir,
               !isAllSelected && { borderColor: currentFilterSportStyle.color, backgroundColor: currentFilterSportStyle.bg }
             ]}
             onPress={() => setSportFilterModalVisible(true)}
@@ -2870,7 +3025,9 @@ export default function RadarScreen() {
           {filteredGames.length === 0 ? (
             <View style={styles.emptyBox}>
               <Ionicons name="compass-outline" size={36} color={theme.textSubtle} />
-              <Text style={styles.emptyNoticeText}>No games found matching your search or filters.</Text>
+              <Text style={[styles.emptyNoticeText, alignStyle]}>
+                {tr('radar.noGamesFound', 'No games found matching your search or filters.')}
+              </Text>
             </View>
           ) : (
             filteredGames.map(game => {
@@ -2882,26 +3039,28 @@ export default function RadarScreen() {
 
               return (
                 <TouchableOpacity key={game.id} style={[styles.gameCard, { borderColor: sportStyle.border + '66', backgroundColor: sportStyle.bg }]} onPress={() => setSelectedGame(game)}>
-                  <View style={styles.gameHeaderRow}>
+                  <View style={[styles.gameHeaderRow, rowDir]}>
                     <Text style={[styles.sportTag, { color: sportStyle.color }]}>
                       {game.sport}
                       {game.accessMode === 'private' ? ' 🔒 Private' : game.accessMode === 'friends' ? ' 🔑 Friends' : ''}
                     </Text>
                     <Text style={styles.distanceTag}>📍 {distance} km away</Text>
                   </View>
-                  <Text style={styles.gameTitle}>{game.title}</Text>
-                  <Text style={styles.venueText}>🏟️ {game.venueName} |  Admin: {game.creatorName} | ⏰ {game.time}</Text>
+                  <Text style={[styles.gameTitle, alignStyle]}>{game.title}</Text>
+                  <Text style={[styles.venueText, alignStyle]}>
+                    🏟️ {game.venueName} | Admin: {game.creatorName} | ⏰ {game.time}
+                  </Text>
 
-                  <View style={styles.gameTimerRow}>
+                  <View style={[styles.gameTimerRow, rowDir]}>
                     <Text style={styles.timerText}>⏳ Created: {timeCreatedStr}</Text>
                     <Text style={styles.timerExpiryText}>⌛ Expires in: {timeRemainingStr}</Text>
                   </View>
 
-                  <View style={styles.gameFooterRow}>
+                  <View style={[styles.gameFooterRow, rowDir]}>
                     <Text style={[styles.spotsTag, spotsLeft === 0 && { color: '#EF4444' }]}>
                       {spotsLeft > 0 ? `👥 ${spotsLeft} spots left (${game.players?.length || 0}/${game.maxPlayers})` : '🔴 Full Game'}
                     </Text>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                    <View style={[rowDir, { alignItems: 'center', gap: 12 }]}>
                       {isUserAdmin(game) && game.inviteCode && (
                         <TouchableOpacity
                           onPress={() => handleShareGameCode(
@@ -2918,7 +3077,9 @@ export default function RadarScreen() {
                           <Ionicons name="key-outline" size={16} color={sportStyle.color} />
                         </TouchableOpacity>
                       )}
-                      <Text style={[styles.detailsLink, { color: sportStyle.color }]}>View Details ›</Text>
+                      <Text style={[styles.detailsLink, { color: sportStyle.color }]}>
+                        {tr('radar.viewDetails', 'View Details ›')}
+                      </Text>
                     </View>
                   </View>
                 </TouchableOpacity>
@@ -2931,8 +3092,10 @@ export default function RadarScreen() {
       <Modal visible={sportFilterModalVisible} transparent={true} animationType="fade" onRequestClose={() => setSportFilterModalVisible(false)}>
         <View style={styles.modalOverlayCenter}>
           <View style={styles.modalContentCenter}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Filter by Sport </Text>
+            <View style={[styles.modalHeader, rowDir]}>
+              <Text style={styles.modalTitle}>
+                {tr('radar.filterBySportTitle', 'Filter by Sport ')}
+              </Text>
               <TouchableOpacity onPress={() => setSportFilterModalVisible(false)} activeOpacity={0.8}>
                 <Ionicons name="close" size={22} color={theme.text} />
               </TouchableOpacity>
@@ -2940,15 +3103,17 @@ export default function RadarScreen() {
 
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 10 }}>
               <TouchableOpacity
-                style={[styles.filterOptionItem, isAllSelected && styles.filterOptionItemActive]}
+                style={[styles.filterOptionItem, rowDir, isAllSelected && styles.filterOptionItemActive]}
                 onPress={() => handleToggleSportFilter('All')}
                 activeOpacity={0.8}
               >
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <View style={[rowDir, { alignItems: 'center', gap: 10 }]}>
                   <View style={[styles.filterIconCircle, { backgroundColor: isLightMode ? '#FEF9C3' : '#2E280D' }]}>
                     <Ionicons name="apps" size={14} color="#EAB308" />
                   </View>
-                  <Text style={[styles.filterOptionText, isAllSelected && styles.filterOptionTextActive]}>All Sports (All)</Text>
+                  <Text style={[styles.filterOptionText, isAllSelected && styles.filterOptionTextActive]}>
+                    {tr('radar.allSportsOption', 'All Sports (All)')}
+                  </Text>
                 </View>
                 {isAllSelected && <Ionicons name="checkmark" size={18} color="#EAB308" />}
               </TouchableOpacity>
@@ -2962,17 +3127,20 @@ export default function RadarScreen() {
                     key={sport}
                     style={[
                       styles.filterOptionItem,
+                      rowDir,
                       isSelected && { backgroundColor: theme.surfaceAlt, borderColor: color },
                       isAllSelected && { opacity: 0.55 }
                     ]}
                     onPress={() => handleToggleSportFilter(sport)}
                     activeOpacity={0.8}
                   >
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                    <View style={[rowDir, { alignItems: 'center', gap: 10 }]}>
                       <View style={[styles.filterIconCircle, { backgroundColor: bg }]}>
                         <Ionicons name={icon as any} size={14} color={color} />
                       </View>
-                      <Text style={[styles.filterOptionText, isSelected && { color, fontWeight: 'bold' }]}>{sport}</Text>
+                      <Text style={[styles.filterOptionText, isSelected && { color, fontWeight: 'bold' }]}>
+                        {sport}
+                      </Text>
                     </View>
                     {isSelected && <Ionicons name="checkmark" size={18} color={color} />}
                   </TouchableOpacity>
@@ -2984,7 +3152,7 @@ export default function RadarScreen() {
                 onPress={() => setSportFilterModalVisible(false)}
                 activeOpacity={0.85}
               >
-                <Text style={styles.publishBtnText}>Apply Filter ✓</Text>
+                <Text style={styles.publishBtnText}>{tr('radar.applyFilterBtn', 'Apply Filter ✓')}</Text>
               </TouchableOpacity>
             </ScrollView>
           </View>
@@ -2994,9 +3162,11 @@ export default function RadarScreen() {
       <Modal visible={!!selectedGame} transparent={true} animationType="slide">
         <View style={styles.modalOverlay}>
           <View style={styles.modalContentLarge}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>🏟️ Game Hub</Text>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+            <View style={[styles.modalHeader, rowDir]}>
+              <Text style={styles.modalTitle}>
+                {tr('radar.gameHubModalTitle', '🏟️ Game Hub')}
+              </Text>
+              <View style={[rowDir, { alignItems: 'center', gap: 12 }]}>
                 {selectedGame && isUserAdmin(selectedGame) && selectedGame.inviteCode && (
                   <TouchableOpacity
                     onPress={() => handleShareGameCode(
@@ -3038,23 +3208,31 @@ export default function RadarScreen() {
 
               return (
                 <ScrollView showsVerticalScrollIndicator={false}>
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <Text style={[styles.detailSportBadge, { backgroundColor: sportStyle.color, color: '#09090B' }]}>{selectedGame.sport} ({selectedGame.accessMode === 'private' ? '🔒 Private' : selectedGame.accessMode === 'friends' ? '🔑 Friends' : '🌍 Public'})</Text>
+                  <View style={[rowDir, { justifyContent: 'space-between', alignItems: 'center' }]}>
+                    <Text style={[styles.detailSportBadge, { backgroundColor: sportStyle.color, color: '#09090B' }]}>
+                      {selectedGame.sport} ({selectedGame.accessMode === 'private' ? '🔒 Private' : selectedGame.accessMode === 'friends' ? '🔑 Friends' : '🌍 Public'})
+                    </Text>
                     {isUserAdmin(selectedGame) && (
-                      <TouchableOpacity onPress={() => handleDeleteGame(selectedGame.id)} style={styles.deleteGameBtn}>
+                      <TouchableOpacity onPress={() => handleDeleteGame(selectedGame.id)} style={[styles.deleteGameBtn, rowDir]}>
                         <Ionicons name="trash-outline" size={16} color="#EF4444" />
-                        <Text style={{ color: '#EF4444', fontWeight: 'bold', fontSize: 12, marginLeft: 4 }}>Delete Game</Text>
+                        <Text style={{ color: '#EF4444', fontWeight: 'bold', fontSize: 12, marginHorizontal: 4 }}>
+                          {tr('radar.deleteGameBtn', 'Delete Game')}
+                        </Text>
                       </TouchableOpacity>
                     )}
                   </View>
 
-                  <Text style={styles.detailTitle}>{selectedGame.title}</Text>
+                  <Text style={[styles.detailTitle, alignStyle]}>{selectedGame.title}</Text>
 
                   {isUserAdmin(selectedGame) && selectedGame.inviteCode && (
-                    <View style={[styles.detailBox, { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderColor: '#EAB30866' }]}>
+                    <View style={[styles.detailBox, rowDir, { justifyContent: 'space-between', alignItems: 'center', borderColor: '#EAB30866' }]}>
                       <View>
-                        <Text style={[styles.detailLabel, { color: '#EAB308', marginBottom: 2 }]}>🔑 Game Code (Admin Only):</Text>
-                        <Text style={{ color: theme.text, fontSize: 16, fontWeight: '900', letterSpacing: 2 }}>{selectedGame.inviteCode}</Text>
+                        <Text style={[styles.detailLabel, alignStyle, { color: '#EAB308', marginBottom: 2 }]}>
+                          {tr('radar.gameCodeAdminLabel', '🔑 Game Code (Admin Only):')}
+                        </Text>
+                        <Text style={{ color: theme.text, fontSize: 16, fontWeight: '900', letterSpacing: 2, writingDirection: 'ltr' }}>
+                          {selectedGame.inviteCode}
+                        </Text>
                       </View>
                       <TouchableOpacity
                         style={{ backgroundColor: '#EAB308', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8 }}
@@ -3068,42 +3246,56 @@ export default function RadarScreen() {
                           selectedGame.inviteCode
                         )}
                       >
-                        <Text style={{ color: '#09090B', fontWeight: '800', fontSize: 12 }}>Send Code</Text>
+                        <Text style={{ color: '#09090B', fontWeight: '800', fontSize: 12 }}>
+                          {tr('radar.sendCodeBtn', 'Send Code')}
+                        </Text>
                       </TouchableOpacity>
                     </View>
                   )}
 
-                  <View style={styles.modalTimerBox}>
+                  <View style={[styles.modalTimerBox, rowDir]}>
                     <Text style={styles.modalTimerText}>⏳ Created {timeCreatedStr}</Text>
                     <Text style={styles.modalTimerExpiryText}>⌛ {timeRemainingStr} before expiry</Text>
                   </View>
 
-                  <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 10, gap: 4 }}>
-                    <Text style={styles.adminInfoText}> Game Admin:</Text>
-                    <Text style={{ color: sportStyle.color, fontSize: 12, fontWeight: 'bold' }}>{selectedGame.creatorName}</Text>
+                  <View style={[rowDir, { alignItems: 'center', marginBottom: 10, gap: 4 }]}>
+                    <Text style={styles.adminInfoText}>
+                      {tr('radar.gameAdminLabel', 'Game Admin:')}
+                    </Text>
+                    <Text style={{ color: sportStyle.color, fontSize: 12, fontWeight: 'bold' }}>
+                      {selectedGame.creatorName}
+                    </Text>
                     {adminUserObj?.isVip && <Ionicons name="checkmark-circle" size={12} color="#EAB308" />}
                   </View>
 
-                  <TouchableOpacity style={[styles.navigateBtn, { backgroundColor: sportStyle.color }]} onPress={() => openMapsNavigation(selectedGame.venueName, selectedGame.city)}>
-                    <Ionicons name="navigate" size={16} color="#09090B" style={{ marginRight: 6 }} />
-                    <Text style={styles.navigateBtnText}>Navigate to Location 🗺️</Text>
+                  <TouchableOpacity style={[styles.navigateBtn, rowDir, { backgroundColor: sportStyle.color }]} onPress={() => openMapsNavigation(selectedGame.venueName, selectedGame.city)}>
+                    <Ionicons name="navigate" size={16} color="#09090B" style={{ marginHorizontal: 4 }} />
+                    <Text style={styles.navigateBtnText}>
+                      {tr('radar.navigateBtn', 'Navigate to Location 🗺️')}
+                    </Text>
                   </TouchableOpacity>
 
-                  <Text style={styles.detailVenue}>📍 {selectedGame.venueName}, {normalizeCity(selectedGame.city)} | ⏰ {selectedGame.time}</Text>
+                  <Text style={[styles.detailVenue, alignStyle]}>
+                    📍 {selectedGame.venueName}, {normalizeCity(selectedGame.city)} | ⏰ {selectedGame.time}
+                  </Text>
 
                   <View style={styles.detailBox}>
-                    <Text style={styles.detailLabel}>📊 Team Average Age:</Text>
+                    <Text style={[styles.detailLabel, alignStyle]}>
+                      {tr('radar.teamAvgAgeLabel', '📊 Team Average Age:')}
+                    </Text>
                     <Text style={{ color: sportStyle.color, fontSize: 14, fontWeight: 'bold' }}> {teamAverageAge}</Text>
                   </View>
 
                   <View style={styles.detailBox}>
-                    <Text style={styles.detailLabel}>Description & Rules:</Text>
-                    <Text style={styles.detailText}>{selectedGame.description}</Text>
+                    <Text style={[styles.detailLabel, alignStyle]}>
+                      {tr('radar.descriptionRulesLabel', 'Description & Rules:')}
+                    </Text>
+                    <Text style={[styles.detailText, alignStyle]}>{selectedGame.description}</Text>
                   </View>
 
                   {supportsTournamentDraw(selectedGame.sport) && (
                     <TouchableOpacity
-                      style={[styles.studioLaunchBtn, { borderColor: sportStyle.color, backgroundColor: sportStyle.bg }]}
+                      style={[styles.studioLaunchBtn, rowDir, { borderColor: sportStyle.color, backgroundColor: sportStyle.bg }]}
                       activeOpacity={0.85}
                       onPress={() => {
                         setStudioGameId(selectedGame.id);
@@ -3118,26 +3310,30 @@ export default function RadarScreen() {
                         <Ionicons name="flash" size={18} color="#09090B" />
                       </View>
                       <View style={{ flex: 1 }}>
-                        <Text style={[styles.studioLaunchTitle, { color: sportStyle.color }]}>Teams & Matchups Studio</Text>
-                        <Text style={styles.studioLaunchSub}>
+                        <Text style={[styles.studioLaunchTitle, alignStyle, { color: sportStyle.color }]}>
+                          {tr('radar.teamsMatchupsStudioTitle', 'Teams & Matchups Studio')}
+                        </Text>
+                        <Text style={[styles.studioLaunchSub, alignStyle]}>
                           {isUserAdmin(selectedGame)
-                            ? 'Draw teams & choose tournament or winner-stays format'
-                            : 'View drawn teams & match schedule'}
+                            ? tr('radar.studioAdminSub', 'Draw teams & choose tournament or winner-stays format')
+                            : tr('radar.studioViewerSub', 'View drawn teams & match schedule')}
                         </Text>
                       </View>
-                      <Ionicons name="chevron-forward" size={20} color={sportStyle.color} />
+                      <Ionicons name={isRTL ? 'chevron-back' : 'chevron-forward'} size={20} color={sportStyle.color} />
                     </TouchableOpacity>
                   )}
 
                   {isUserAdmin(selectedGame) && selectedGame.accessMode === 'private' && selectedGame.pendingPlayers && selectedGame.pendingPlayers.length > 0 && (
                     <View style={styles.detailBox}>
-                      <Text style={[styles.detailLabel, { color: '#EAB308', fontSize: 13 }]}>⏳ Pending Join Requests ({selectedGame.pendingPlayers.length}):</Text>
+                      <Text style={[styles.detailLabel, alignStyle, { color: '#EAB308', fontSize: 13 }]}>
+                        ⏳ Pending Join Requests ({selectedGame.pendingPlayers.length}):
+                      </Text>
                       {selectedGame.pendingPlayers.map((reqPlayer, rIdx) => {
                         const reqInfo = resolvePlayerInfo(reqPlayer, allUsersList);
                         return (
-                          <View key={rIdx} style={styles.pendingRequestCard}>
+                          <View key={rIdx} style={[styles.pendingRequestCard, rowDir]}>
                             <Text style={{ color: theme.text, fontWeight: 'bold', fontSize: 12 }}>{reqInfo.name}</Text>
-                            <View style={{ flexDirection: 'row', gap: 6 }}>
+                            <View style={[rowDir, { gap: 6 }]}>
                               <TouchableOpacity style={{ backgroundColor: '#22C55E', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 6 }} onPress={() => handleApproveRequest(selectedGame, reqPlayer)}>
                                 <Text style={{ color: '#09090B', fontWeight: 'bold', fontSize: 11 }}>Approve ✓</Text>
                               </TouchableOpacity>
@@ -3152,8 +3348,10 @@ export default function RadarScreen() {
                   )}
 
                   <View style={styles.detailBox}>
-                    <Text style={styles.detailLabel}>👥 Team Members ({selectedGame.players?.length || 0} / {selectedGame.maxPlayers}) - Tap profile:</Text>
-                    <View style={styles.playersGridContainerSmall}>
+                    <Text style={[styles.detailLabel, alignStyle]}>
+                      👥 Team Members ({selectedGame.players?.length || 0} / {selectedGame.maxPlayers}) - Tap profile:
+                    </Text>
+                    <View style={[styles.playersGridContainerSmall, rowDir]}>
                       {selectedGame.players?.map((playerEntry, index) => {
                         const info = resolvePlayerInfo(playerEntry, allUsersList);
 
@@ -3164,7 +3362,7 @@ export default function RadarScreen() {
                         return (
                           <TouchableOpacity
                             key={`player_${index}`}
-                            style={[styles.playerChipSmallGrid, { borderColor: sportStyle.color + '66', backgroundColor: sportStyle.bg }, isMe && { borderColor: '#EAB308', backgroundColor: isLightMode ? '#FEF9C3' : '#2E280D' }]}
+                            style={[styles.playerChipSmallGrid, rowDir, { borderColor: sportStyle.color + '66', backgroundColor: sportStyle.bg }, isMe && { borderColor: '#EAB308', backgroundColor: isLightMode ? '#FEF9C3' : '#2E280D' }]}
                             activeOpacity={0.7}
                             onPress={() => {
                               if (info.uid) {
@@ -3174,7 +3372,7 @@ export default function RadarScreen() {
                               }
                             }}
                           >
-                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                            <View style={[rowDir, { alignItems: 'center', gap: 4 }]}>
                               <Text style={[styles.playerChipTextSmallGrid, { color: isMe ? '#EAB308' : sportStyle.color }]}>
                                 {info.name} {isCreatorAdmin ? '👑' : ''} {isMe ? '(me)' : ''}
                               </Text>
@@ -3187,7 +3385,7 @@ export default function RadarScreen() {
                                   e.stopPropagation();
                                   handleKickPlayer(selectedGame, playerEntry);
                                 }}
-                                style={{ padding: 2, marginLeft: 4 }}
+                                style={{ padding: 2, marginHorizontal: 4 }}
                                 activeOpacity={0.7}
                               >
                                 <Ionicons name="close-circle" size={14} color="#EF4444" />
@@ -3200,7 +3398,9 @@ export default function RadarScreen() {
                   </View>
 
                   <View style={styles.detailBox}>
-                    <Text style={styles.detailLabel}>💬 Team Chat:</Text>
+                    <Text style={[styles.detailLabel, alignStyle]}>
+                      {tr('radar.teamChatLabel', '💬 Team Chat:')}
+                    </Text>
                     <ScrollView
                       ref={chatScrollRef}
                       style={styles.chatScrollContainer}
@@ -3208,7 +3408,9 @@ export default function RadarScreen() {
                       showsVerticalScrollIndicator={true}
                     >
                       {(!selectedGame.chat || selectedGame.chat.length === 0) ? (
-                        <Text style={styles.noChatText}>No messages yet. Say hello! 👋</Text>
+                        <Text style={styles.noChatText}>
+                          {tr('radar.noChatMessages', 'No messages yet. Say hello! 👋')}
+                        </Text>
                       ) : (
                         selectedGame.chat
                           .filter(msg => !isBlockedBidirectional(msg.senderId, msg.sender))
@@ -3219,21 +3421,21 @@ export default function RadarScreen() {
                           });
                           return (
                             <View key={msg.id} style={styles.chatBubble}>
-                              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                              <View style={[rowDir, { alignItems: 'center', gap: 4 }]}>
                                 <Text style={[styles.chatSender, { color: sportStyle.color }]}>{msg.sender}</Text>
                                 {senderUserObj?.isVip && <Ionicons name="checkmark-circle" size={11} color="#EAB308" />}
                               </View>
-                              <Text style={styles.chatText}>{msg.text}</Text>
+                              <Text style={[styles.chatText, alignStyle]}>{msg.text}</Text>
                               <Text style={styles.chatTime}>{msg.time}</Text>
                             </View>
                           );
                         })
                       )}
                     </ScrollView>
-                    <View style={styles.chatInputRowGame}>
+                    <View style={[styles.chatInputRowGame, rowDir]}>
                       <TextInput
-                        style={styles.chatInput}
-                        placeholder="Message team..."
+                        style={[styles.chatInput, alignStyle]}
+                        placeholder={tr('radar.messageTeamPlaceholder', 'Message team...')}
                         placeholderTextColor={theme.textSubtle}
                         value={chatMessage}
                         onChangeText={setChatMessage}
@@ -3246,7 +3448,7 @@ export default function RadarScreen() {
 
                   {isAlreadyJoined ? (
                     <TouchableOpacity style={styles.leaveBtn} onPress={() => handleLeaveGame(selectedGame)}>
-                      <Text style={styles.leaveBtnText}>Leave Game 🚪</Text>
+                      <Text style={styles.leaveBtnText}>{tr('radar.leaveGameBtn', 'Leave Game 🚪')}</Text>
                     </TouchableOpacity>
                   ) : (
                     <TouchableOpacity
@@ -3263,14 +3465,14 @@ export default function RadarScreen() {
                         (selectedGame.players?.length >= selectedGame.maxPlayers || selectedGame.accessMode === 'friends') && !isAlreadyPending && { color: theme.textMuted }
                       ]}>
                         {selectedGame.accessMode === 'friends'
-                          ? 'Code Required (Join by Code) 🔑'
+                          ? tr('radar.codeRequiredBtn', 'Code Required (Join by Code) 🔑')
                           : isAlreadyPending
-                          ? 'Cancel Request ❌'
+                          ? tr('radar.cancelRequestBtn', 'Cancel Request ❌')
                           : selectedGame.accessMode === 'private'
-                          ? 'Request to Join 🔒'
+                          ? tr('radar.requestToJoinBtn', 'Request to Join 🔒')
                           : selectedGame.players?.length >= selectedGame.maxPlayers
-                          ? 'Game Full 🔴'
-                          : 'Join This Game 🤝'}
+                          ? tr('radar.gameFullBtn', 'Game Full 🔴')
+                          : tr('radar.joinThisGameBtn', 'Join This Game 🤝')}
                       </Text>
                     </TouchableOpacity>
                   )}
@@ -3301,15 +3503,15 @@ export default function RadarScreen() {
 
               return (
                 <>
-                  <View style={styles.studioHeader}>
+                  <View style={[styles.studioHeader, rowDir]}>
                     <View style={{ flex: 1 }}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <View style={[rowDir, { alignItems: 'center', gap: 6 }]}>
                         <Ionicons name="trophy" size={14} color={sportStyle.color} />
                         <Text style={[styles.studioEyebrow, { color: sportStyle.color }]}>
                           {studioGame.sport.toUpperCase()} • {teams.length} TEAMS
                         </Text>
                       </View>
-                      <Text style={styles.studioMainTitle} numberOfLines={1}>{studioGame.title}</Text>
+                      <Text style={[styles.studioMainTitle, alignStyle]} numberOfLines={1}>{studioGame.title}</Text>
                     </View>
                     <TouchableOpacity
                       style={styles.studioCloseBtn}
@@ -3323,7 +3525,7 @@ export default function RadarScreen() {
                     </TouchableOpacity>
                   </View>
 
-                  <View style={styles.modeSelectorBar}>
+                  <View style={[styles.modeSelectorBar, rowDir]}>
                     <TouchableOpacity
                       style={[
                         styles.modeChipBtn,
@@ -3333,7 +3535,7 @@ export default function RadarScreen() {
                       activeOpacity={0.85}
                     >
                       <Text style={[styles.modeChipText, activeMode === 'knockout' && styles.modeChipTextActive]}>
-                        Tournament
+                        {tr('radar.modeTournament', 'Tournament')}
                       </Text>
                     </TouchableOpacity>
 
@@ -3346,7 +3548,7 @@ export default function RadarScreen() {
                       activeOpacity={0.85}
                     >
                       <Text style={[styles.modeChipText, activeMode === 'winner_stays' && styles.modeChipTextActive]}>
-                        Winner Stays
+                        {tr('radar.modeWinnerStays', 'Winner Stays')}
                       </Text>
                     </TouchableOpacity>
 
@@ -3359,7 +3561,7 @@ export default function RadarScreen() {
                       activeOpacity={0.85}
                     >
                       <Text style={[styles.modeChipText, activeMode === 'round_robin' && styles.modeChipTextActive]}>
-                        Round Robin
+                        {tr('radar.modeRoundRobin', 'Round Robin')}
                       </Text>
                     </TouchableOpacity>
                   </View>
@@ -3368,24 +3570,28 @@ export default function RadarScreen() {
                     showsVerticalScrollIndicator={false}
                     contentContainerStyle={{ paddingBottom: 32 }}
                   >
-                    <View style={styles.twoColumnsWrapper}>
+                    <View style={[styles.twoColumnsWrapper, rowDir]}>
                       <View style={[styles.studioColumnCard, { borderColor: sportStyle.color + '44' }]}>
-                        <View style={styles.columnTopHeader}>
+                        <View style={[styles.columnTopHeader, rowDir]}>
                           <View style={[styles.columnBadgeIcon, { backgroundColor: sportStyle.color + '22' }]}>
                             <Ionicons name="shield" size={16} color={sportStyle.color} />
                           </View>
                           <View style={{ flex: 1 }}>
-                            <Text style={styles.columnTitle}>Teams</Text>
-                            <Text style={styles.columnSubtitle}>{teams.length} squads</Text>
+                            <Text style={[styles.columnTitle, alignStyle]}>
+                              {tr('radar.teamsColumnTitle', 'Teams')}
+                            </Text>
+                            <Text style={[styles.columnSubtitle, alignStyle]}>{teams.length} squads</Text>
                           </View>
                         </View>
 
                         {isAdmin && (
                           <View style={styles.columnActionPanel}>
-                            <View style={styles.teamSizeRow}>
-                              <Text style={styles.teamSizeLabel}>Per team:</Text>
+                            <View style={[styles.teamSizeRow, rowDir]}>
+                              <Text style={styles.teamSizeLabel}>
+                                {tr('radar.perTeamLabel', 'Per team:')}
+                              </Text>
                               <TextInput
-                                style={[styles.compactSizeInput, { borderColor: sportStyle.color + '88' }]}
+                                style={[styles.compactSizeInput, { borderColor: sportStyle.color + '88', writingDirection: 'ltr' }]}
                                 keyboardType="numeric"
                                 value={drawPlayersPerTeam}
                                 onChangeText={setDrawPlayersPerTeam}
@@ -3393,12 +3599,14 @@ export default function RadarScreen() {
                               />
                             </View>
                             <TouchableOpacity
-                              style={[styles.columnPrimaryBtn, { backgroundColor: sportStyle.color }]}
+                              style={[styles.columnPrimaryBtn, rowDir, { backgroundColor: sportStyle.color }]}
                               onPress={handleRunAutoDraw}
                               activeOpacity={0.85}
                             >
                               <Ionicons name="shuffle" size={14} color="#09090B" />
-                              <Text style={styles.columnPrimaryBtnText}>Draw Teams</Text>
+                              <Text style={styles.columnPrimaryBtnText}>
+                                {tr('radar.drawTeamsBtn', 'Draw Teams')}
+                              </Text>
                             </TouchableOpacity>
                           </View>
                         )}
@@ -3406,7 +3614,9 @@ export default function RadarScreen() {
                         {teams.length === 0 ? (
                           <View style={styles.columnEmptyState}>
                             <Ionicons name="shield-outline" size={26} color={theme.textSubtle} />
-                            <Text style={styles.columnEmptyText}>No teams drawn yet</Text>
+                            <Text style={styles.columnEmptyText}>
+                              {tr('radar.noTeamsDrawn', 'No teams drawn yet')}
+                            </Text>
                           </View>
                         ) : (
                           <View style={{ gap: 8 }}>
@@ -3415,7 +3625,7 @@ export default function RadarScreen() {
                               const accentCol = teamColors[(team.id - 1) % teamColors.length];
                               return (
                                 <View key={team.id} style={[styles.studioTeamBox, { borderTopColor: accentCol }]}>
-                                  <View style={styles.studioTeamHeader}>
+                                  <View style={[styles.studioTeamHeader, rowDir]}>
                                     <Text style={[styles.studioTeamName, { color: accentCol }]}>Team #{team.id}</Text>
                                     <Text style={styles.studioTeamCount}>{team.players.length}p</Text>
                                   </View>
@@ -3423,8 +3633,10 @@ export default function RadarScreen() {
                                     {team.players.map((playerEntry, pIdx) => {
                                       const info = resolvePlayerInfo(playerEntry, allUsersList);
                                       return (
-                                        <View key={pIdx} style={styles.studioPlayerPill}>
-                                          <Text style={styles.studioPlayerPillText} numberOfLines={1}>{info.name}</Text>
+                                        <View key={pIdx} style={[styles.studioPlayerPill, rowDir]}>
+                                          <Text style={[styles.studioPlayerPillText, alignStyle]} numberOfLines={1}>
+                                            {info.name}
+                                          </Text>
                                           {info.isVip && <Ionicons name="checkmark-circle" size={11} color="#EAB308" />}
                                         </View>
                                       );
@@ -3438,32 +3650,34 @@ export default function RadarScreen() {
                       </View>
 
                       <View style={[styles.studioColumnCard, { borderColor: '#EAB30844' }]}>
-                        <View style={styles.columnTopHeader}>
+                        <View style={[styles.columnTopHeader, rowDir]}>
                           <View style={[styles.columnBadgeIcon, { backgroundColor: '#EAB30822' }]}>
                             <Ionicons name="git-compare" size={16} color="#EAB308" />
                           </View>
                           <View style={{ flex: 1 }}>
-                            <Text style={styles.columnTitle}>
+                            <Text style={[styles.columnTitle, alignStyle]}>
                               {activeMode === 'winner_stays'
-                                ? 'Winner Stays'
+                                ? tr('radar.modeWinnerStays', 'Winner Stays')
                                 : activeMode === 'round_robin'
-                                ? 'League'
-                                : 'Bracket'}
+                                ? tr('radar.leagueColumnTitle', 'League')
+                                : tr('radar.bracketColumnTitle', 'Bracket')}
                             </Text>
-                            <Text style={styles.columnSubtitle}>{matches.length} games</Text>
+                            <Text style={[styles.columnSubtitle, alignStyle]}>{matches.length} games</Text>
                           </View>
                         </View>
 
                         {isAdmin && (
                           <View style={styles.columnActionPanel}>
                             <TouchableOpacity
-                              style={[styles.columnPrimaryBtn, { backgroundColor: '#EAB308' }]}
+                              style={[styles.columnPrimaryBtn, rowDir, { backgroundColor: '#EAB308' }]}
                               onPress={() => handleGenerateTournamentBracket(activeMode)}
                               activeOpacity={0.85}
                             >
                               <Ionicons name="trophy" size={14} color="#09090B" />
                               <Text style={styles.columnPrimaryBtnText}>
-                                {activeMode === 'winner_stays' ? 'Start Rotation' : 'Generate Games'}
+                                {activeMode === 'winner_stays'
+                                  ? tr('radar.startRotationBtn', 'Start Rotation')
+                                  : tr('radar.generateGamesBtn', 'Generate Games')}
                               </Text>
                             </TouchableOpacity>
                           </View>
@@ -3472,7 +3686,9 @@ export default function RadarScreen() {
                         {matches.length === 0 ? (
                           <View style={styles.columnEmptyState}>
                             <Ionicons name="trophy-outline" size={26} color={theme.textSubtle} />
-                            <Text style={styles.columnEmptyText}>No schedule yet</Text>
+                            <Text style={styles.columnEmptyText}>
+                              {tr('radar.noScheduleYet', 'No schedule yet')}
+                            </Text>
                           </View>
                         ) : (
                           <View style={{ gap: 8 }}>
@@ -3486,7 +3702,7 @@ export default function RadarScreen() {
 
                               return (
                                 <View key={match.id} style={styles.studioMatchBox}>
-                                  <View style={styles.studioMatchTop}>
+                                  <View style={[styles.studioMatchTop, rowDir]}>
                                     <Text style={styles.studioMatchNum}>#{match.id}</Text>
                                     <Text style={styles.studioMatchRound} numberOfLines={1}>{match.round}</Text>
                                   </View>
@@ -3497,7 +3713,7 @@ export default function RadarScreen() {
                                     </Text>
                                   </View>
 
-                                  <View style={styles.studioVsDivider}>
+                                  <View style={[styles.studioVsDivider, rowDir]}>
                                     <View style={styles.studioLine} />
                                     <Text style={styles.studioVsLabel}>VS</Text>
                                     <View style={styles.studioLine} />
@@ -3516,7 +3732,7 @@ export default function RadarScreen() {
                                   </View>
 
                                   {canPickWinner && (
-                                    <View style={styles.winnerPickRow}>
+                                    <View style={[styles.winnerPickRow, rowDir]}>
                                       <TouchableOpacity
                                         style={styles.winnerPickBtn}
                                         onPress={() => handleSetWinnerStaysResult(match.id, match.teamA, match.teamB)}
@@ -3560,10 +3776,14 @@ export default function RadarScreen() {
       >
         <View style={styles.modalOverlayCenter}>
           <View style={styles.modalContentHomeStyle}>
-            <View style={styles.modalHeader}>
+            <View style={[styles.modalHeader, rowDir]}>
               <View>
-                <Text style={styles.discoverCategory}>Player Profile</Text>
-                <Text style={styles.appTitle}>World <Text style={{ color: '#EAB308' }}>Sports</Text></Text>
+                <Text style={[styles.discoverCategory, alignStyle]}>
+                  {tr('radar.playerProfileLabel', 'Player Profile')}
+                </Text>
+                <Text style={[styles.appTitle, alignStyle, { writingDirection: 'ltr' }]}>
+                  World <Text style={{ color: '#EAB308' }}>Sports</Text>
+                </Text>
               </View>
               <TouchableOpacity
                 onPress={() => {
@@ -3613,14 +3833,14 @@ export default function RadarScreen() {
                       )}
                     </TouchableOpacity>
 
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 }}>
+                    <View style={[rowDir, { alignItems: 'center', gap: 6, marginTop: 4 }]}>
                       <Text style={styles.profileName}>{profileDisplayName}</Text>
                       {targetProfileUser.isVip && <Ionicons name="checkmark-circle" size={18} color="#EAB308" />}
                       {targetProfileUser.isPrivate && <Ionicons name="lock-closed" size={14} color="#EF4444" />}
                     </View>
 
                     {!isAnyBlockBetweenUs && (
-                      <View style={styles.sportsTagsRow}>
+                      <View style={[styles.sportsTagsRow, rowDir]}>
                         {targetSportsList.map((sport: string, index: number) => (
                           <View key={index} style={styles.sportTagBadge}>
                             <Text style={styles.sportTagText}>{sport}</Text>
@@ -3637,14 +3857,14 @@ export default function RadarScreen() {
                   </View>
 
                   {!isAnyBlockBetweenUs && (
-                    <View style={styles.statsRow}>
+                    <View style={[styles.statsRow, rowDir]}>
                       <TouchableOpacity
                         style={styles.statBox}
                         onPress={() => setTargetActiveModalList('followers')}
                         activeOpacity={0.8}
                       >
                         <Text style={styles.statNumber}>{targetProfileUser.followers?.length || 0}</Text>
-                        <Text style={styles.statLabel}>Followers</Text>
+                        <Text style={styles.statLabel}>{tr('radar.followersLabel', 'Followers')}</Text>
                       </TouchableOpacity>
 
                       <TouchableOpacity
@@ -3653,12 +3873,12 @@ export default function RadarScreen() {
                         activeOpacity={0.8}
                       >
                         <Text style={styles.statNumber}>{targetProfileUser.following?.length || 0}</Text>
-                        <Text style={styles.statLabel}>Following</Text>
+                        <Text style={styles.statLabel}>{tr('radar.followingLabel', 'Following')}</Text>
                       </TouchableOpacity>
 
                       <View style={styles.statBox}>
                         <Text style={styles.statNumber}>{targetUserPosts.length}</Text>
-                        <Text style={styles.statLabel}>Posts</Text>
+                        <Text style={styles.statLabel}>{tr('radar.postsLabel', 'Posts')}</Text>
                       </View>
                     </View>
                   )}
@@ -3687,10 +3907,10 @@ export default function RadarScreen() {
                             ]}
                           >
                             {isApprovedFollower
-                              ? 'Following'
+                              ? tr('radar.followingBtn', 'Following')
                               : hasRequestedFollow
-                              ? 'Requested'
-                              : 'Follow Player'}
+                              ? tr('radar.requestedBtn', 'Requested')
+                              : tr('radar.followPlayerBtn', 'Follow Player')}
                           </Text>
                         </TouchableOpacity>
                       )}
@@ -3699,6 +3919,7 @@ export default function RadarScreen() {
                         <TouchableOpacity
                           style={[
                             styles.blockProfileBtn,
+                            rowDir,
                             isTargetBlockedByMe && styles.unblockProfileBtn,
                           ]}
                           onPress={handleToggleBlockTargetUser}
@@ -3715,7 +3936,7 @@ export default function RadarScreen() {
                               isTargetBlockedByMe && styles.unblockProfileBtnText,
                             ]}
                           >
-                            {isTargetBlockedByMe ? 'Unblock' : 'Block'}
+                            {isTargetBlockedByMe ? tr('radar.unblockAction', 'Unblock') : tr('radar.blockAction', 'Block')}
                           </Text>
                         </TouchableOpacity>
                       )}
@@ -3726,28 +3947,34 @@ export default function RadarScreen() {
                     <View style={styles.privateAccountBox}>
                       <Ionicons name="ban" size={40} color="#EF4444" style={{ marginBottom: 8 }} />
                       <Text style={styles.privateAccountTitle}>
-                        {isTargetBlockedByMe ? 'You Blocked This User' : 'Content Unavailable'}
+                        {isTargetBlockedByMe
+                          ? tr('radar.youBlockedUserTitle', 'You Blocked This User')
+                          : tr('radar.contentUnavailableTitle', 'Content Unavailable')}
                       </Text>
                       <Text style={styles.privateAccountText}>
                         {isTargetBlockedByMe
-                          ? 'Unblock this user to view their profile or posts.'
-                          : 'You cannot view this profile.'}
+                          ? tr('radar.youBlockedUserBody', 'Unblock this user to view their profile or posts.')
+                          : tr('radar.contentUnavailableBody', 'You cannot view this profile.')}
                       </Text>
                     </View>
                   ) : canViewFullProfile ? (
                     <>
-                      <View style={styles.postsSectionHeader}>
+                      <View style={[styles.postsSectionHeader, rowDir]}>
                         <Ionicons name="grid-outline" size={18} color="#EAB308" />
-                        <Text style={styles.sectionTitle}>Player Posts</Text>
+                        <Text style={[styles.sectionTitle, alignStyle]}>
+                          {tr('radar.playerPostsTitle', 'Player Posts')}
+                        </Text>
                       </View>
 
                       {targetUserPosts.length === 0 ? (
                         <View style={styles.emptyPostsBox}>
                           <Ionicons name="images-outline" size={32} color={theme.textSubtle} />
-                          <Text style={styles.emptyPostsText}>No posts shared yet by this user.</Text>
+                          <Text style={styles.emptyPostsText}>
+                            {tr('radar.noPlayerPosts', 'No posts shared yet by this user.')}
+                          </Text>
                         </View>
                       ) : (
-                        <View style={styles.postsGrid}>
+                        <View style={[styles.postsGrid, rowDir]}>
                           {targetUserPosts.map(post => {
                             const isVid = post.mediaType === 'video';
                             return (
@@ -3790,9 +4017,11 @@ export default function RadarScreen() {
                   ) : (
                     <View style={styles.privateAccountBox}>
                       <Ionicons name="lock-closed" size={40} color="#EAB308" style={{ marginBottom: 8 }} />
-                      <Text style={styles.privateAccountTitle}>This Account is Private</Text>
+                      <Text style={styles.privateAccountTitle}>
+                        {tr('radar.privateAccountTitle', 'This Account is Private')}
+                      </Text>
                       <Text style={styles.privateAccountText}>
-                        Follow this account to see their photos and videos.
+                        {tr('radar.privateAccountBody', 'Follow this account to see their photos and videos.')}
                       </Text>
                     </View>
                   )}
@@ -3821,9 +4050,11 @@ export default function RadarScreen() {
       <Modal visible={!!targetActiveModalList} animationType="slide" transparent={true} onRequestClose={() => setTargetActiveModalList(null)}>
         <View style={styles.modalOverlayCenter}>
           <View style={styles.modalContentCenter}>
-            <View style={styles.modalHeader}>
+            <View style={[styles.modalHeader, rowDir]}>
               <Text style={styles.modalTitle}>
-                {targetActiveModalList === 'followers' ? 'Followers' : 'Following'}
+                {targetActiveModalList === 'followers'
+                  ? tr('radar.followersLabel', 'Followers')
+                  : tr('radar.followingLabel', 'Following')}
               </Text>
               <TouchableOpacity onPress={() => setTargetActiveModalList(null)} activeOpacity={0.8}>
                 <Ionicons name="close" size={24} color={theme.text} />
@@ -3838,7 +4069,7 @@ export default function RadarScreen() {
                 return (
                   <TouchableOpacity
                     key={item.uid}
-                    style={styles.listItem}
+                    style={[styles.listItem, rowDir]}
                     onPress={() => openUserProfileById(item.uid, itemName)}
                     activeOpacity={0.85}
                   >
@@ -3846,17 +4077,17 @@ export default function RadarScreen() {
                       {item.avatar ? (
                         <Image source={{ uri: item.avatar }} style={{ width: 36, height: 36, borderRadius: 18 }} />
                       ) : (
-                        <Text style={{color: '#EAB308', fontWeight: 'bold'}}>{itemName[0]}</Text>
+                        <Text style={{ color: '#EAB308', fontWeight: 'bold' }}>{itemName[0]}</Text>
                       )}
                     </View>
-                    <View style={{flex: 1}}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                        <Text style={styles.listName}>{itemName}</Text>
+                    <View style={{ flex: 1 }}>
+                      <View style={[rowDir, { alignItems: 'center', gap: 4 }]}>
+                        <Text style={[styles.listName, alignStyle]}>{itemName}</Text>
                         {item.isVip && <Ionicons name="checkmark-circle" size={14} color="#EAB308" />}
                       </View>
-                      <Text style={styles.listCity}>{formatUserLocationAndAge(item, autoCity)}</Text>
+                      <Text style={[styles.listCity, alignStyle]}>{formatUserLocationAndAge(item, autoCity)}</Text>
                     </View>
-                    <Ionicons name="chevron-forward" size={18} color={theme.textSubtle} />
+                    <Ionicons name={isRTL ? 'chevron-back' : 'chevron-forward'} size={18} color={theme.textSubtle} />
                   </TouchableOpacity>
                 );
               })}
@@ -3868,8 +4099,8 @@ export default function RadarScreen() {
       <Modal visible={!!selectedPostModal && !commentsModalPost} animationType="slide" transparent={true} onRequestClose={() => { setPendingReportPost(null); setSelectedPostModal(null); }}>
         <View style={styles.modalOverlayCenter}>
           <View style={styles.modalContentHomeStyle}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Post Details</Text>
+            <View style={[styles.modalHeader, rowDir]}>
+              <Text style={styles.modalTitle}>{tr('radar.postDetailsTitle', 'Post Details')}</Text>
               <TouchableOpacity onPress={() => { setPendingReportPost(null); setSelectedPostModal(null); }} activeOpacity={0.8} style={styles.closeHomeModalBtn}>
                 <Ionicons name="close" size={22} color={theme.text} />
               </TouchableOpacity>
@@ -3888,7 +4119,7 @@ export default function RadarScreen() {
               return (
                 <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 30 }} nestedScrollEnabled={true}>
                   <View style={styles.postCard}>
-                    <View style={styles.postHeader}>
+                    <View style={[styles.postHeader, rowDir]}>
                       <TouchableOpacity style={styles.postAvatarBox} onPress={() => openUserProfileById(livePost.userId, ownerName)} activeOpacity={0.85}>
                         {postOwner?.avatar || livePost.avatarUrl ? (
                           <Image source={{ uri: postOwner?.avatar || livePost.avatarUrl }} style={styles.avatarImg} />
@@ -3901,16 +4132,16 @@ export default function RadarScreen() {
 
                       <View style={styles.postUserInfo}>
                         <TouchableOpacity onPress={() => openUserProfileById(livePost.userId, ownerName)} activeOpacity={0.85}>
-                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                            <Text style={styles.postUserName}>{ownerName}</Text>
+                          <View style={[rowDir, { alignItems: 'center', gap: 4 }]}>
+                            <Text style={[styles.postUserName, alignStyle]}>{ownerName}</Text>
                             {postOwner?.isVip && <Ionicons name="checkmark-circle" size={14} color="#EAB308" />}
                           </View>
                         </TouchableOpacity>
-                        <Text style={styles.postTime}>{getTimeAgo(livePost.createdAt)}</Text>
+                        <Text style={[styles.postTime, alignStyle]}>{getTimeAgo(livePost.createdAt)}</Text>
                       </View>
 
                       {livePost.sport && (
-                        <View style={styles.sportBadge}>
+                        <View style={[styles.sportBadge, rowDir]}>
                           <Ionicons name={(getSportIconAndColor(livePost.sport, isLightMode).icon + '-outline') as any} size={11} color="#EAB308" />
                           <Text style={styles.sportBadgeText}>{livePost.sport}</Text>
                         </View>
@@ -3926,7 +4157,7 @@ export default function RadarScreen() {
                       </TouchableOpacity>
                     </View>
 
-                    <Text style={styles.postText}>{livePost.caption || livePost.text}</Text>
+                    <Text style={[styles.postText, alignStyle]}>{livePost.caption || livePost.text}</Text>
 
                     {livePost.imageUrl ? (
                       <View style={styles.postImageBox}>
@@ -3938,21 +4169,21 @@ export default function RadarScreen() {
                       </View>
                     ) : null}
 
-                    <View style={styles.postActionsRow}>
-                      <TouchableOpacity style={styles.actionBtn} onPress={() => toggleLike(livePost.id)} activeOpacity={0.7}>
+                    <View style={[styles.postActionsRow, rowDir]}>
+                      <TouchableOpacity style={[styles.actionBtn, rowDir]} onPress={() => toggleLike(livePost.id)} activeOpacity={0.7}>
                         <Ionicons
                           name={currentUserId && livePost.likesList?.includes(currentUserId) ? "heart" : "heart-outline"}
                           size={19}
                           color={currentUserId && livePost.likesList?.includes(currentUserId) ? "#EF4444" : "#EF4444"}
                         />
                         <Text style={[styles.actionText, currentUserId && livePost.likesList?.includes(currentUserId) && { color: '#EF4444', fontWeight: 'bold' }]}>
-                          {livePost.likesList?.length || 0} Likes
+                          {tr('radar.likesCount', '{{count}} Likes', { count: livePost.likesList?.length || 0 })}
                         </Text>
                       </TouchableOpacity>
 
-                      <TouchableOpacity style={styles.actionBtn} onPress={() => { setPendingReportPost(null); setSelectedPostModal(null); setCommentsModalPost(livePost); }} activeOpacity={0.7}>
+                      <TouchableOpacity style={[styles.actionBtn, rowDir]} onPress={() => { setPendingReportPost(null); setSelectedPostModal(null); setCommentsModalPost(livePost); }} activeOpacity={0.7}>
                         <Ionicons name="chatbubble-outline" size={17} color={theme.textMuted} />
-                        <Text style={styles.actionText}>{livePost.comments?.length || 0} Comments</Text>
+                        <Text style={styles.actionText}>{tr('radar.commentsCount', '{{count}} Comments', { count: livePost.comments?.length || 0 })}</Text>
                       </TouchableOpacity>
                     </View>
                   </View>
@@ -3963,19 +4194,21 @@ export default function RadarScreen() {
             {!!pendingReportPost && (
               <View style={styles.reportConfirmOverlay} pointerEvents="auto">
                 <View style={styles.reportConfirmCard}>
-                  <Text style={styles.reportConfirmTitle}>Report Post</Text>
-                  <Text style={styles.reportConfirmBody}>
-                    Are you sure you want to report this post for inappropriate content?
+                  <Text style={[styles.reportConfirmTitle, alignStyle]}>
+                    {tr('radar.reportPostTitle', 'Report Post')}
+                  </Text>
+                  <Text style={[styles.reportConfirmBody, alignStyle]}>
+                    {tr('radar.reportPostConfirmBody', 'Are you sure you want to report this post for inappropriate content?')}
                   </Text>
 
-                  <View style={styles.reportConfirmButtonsRow}>
+                  <View style={[styles.reportConfirmButtonsRow, rowDir]}>
                     <TouchableOpacity
                       style={styles.reportCancelBtn}
                       onPress={() => setPendingReportPost(null)}
                       activeOpacity={0.8}
                       disabled={!!submittingReportPostId}
                     >
-                      <Text style={styles.reportCancelBtnText}>Cancel</Text>
+                      <Text style={styles.reportCancelBtnText}>{tr('common.cancel', 'Cancel')}</Text>
                     </TouchableOpacity>
 
                     <TouchableOpacity
@@ -3985,7 +4218,7 @@ export default function RadarScreen() {
                       disabled={!!submittingReportPostId}
                     >
                       <Text style={styles.reportSubmitBtnText}>
-                        {submittingReportPostId ? 'Reporting...' : 'Report'}
+                        {submittingReportPostId ? tr('radar.reportingBtn', 'Reporting...') : tr('radar.reportBtn', 'Report')}
                       </Text>
                     </TouchableOpacity>
                   </View>
@@ -3999,8 +4232,8 @@ export default function RadarScreen() {
       <Modal visible={!!commentsModalPost} animationType="slide" transparent={true} onRequestClose={() => setCommentsModalPost(null)}>
         <View style={styles.modalOverlayCenter}>
           <View style={styles.commentsModalContent}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Comments</Text>
+            <View style={[styles.modalHeader, rowDir]}>
+              <Text style={styles.modalTitle}>{tr('radar.commentsTitle', 'Comments')}</Text>
               <TouchableOpacity onPress={() => setCommentsModalPost(null)} activeOpacity={0.8} style={styles.closeHomeModalBtn}>
                 <Ionicons name="close" size={22} color={theme.text} />
               </TouchableOpacity>
@@ -4012,7 +4245,9 @@ export default function RadarScreen() {
                 <View style={{ flex: 1, width: '100%' }}>
                   <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 15 }}>
                     {liveCommentPost.comments?.length === 0 ? (
-                      <Text style={{ color: theme.textSubtle, textAlign: 'center', marginVertical: 30, fontSize: 13 }}>No comments yet. Be the first to comment!</Text>
+                      <Text style={{ color: theme.textSubtle, textAlign: 'center', marginVertical: 30, fontSize: 13 }}>
+                        {tr('radar.noCommentsYet', 'No comments yet. Be the first to comment!')}
+                      </Text>
                     ) : (
                       liveCommentPost.comments
                         ?.filter(c => !isBlockedBidirectional(c.userId, c.user))
@@ -4024,7 +4259,7 @@ export default function RadarScreen() {
                         });
                         const commentAuthorName = commentUserObj?.name || commentUserObj?.userName || commentUserObj?.displayName || c.user || 'User';
                         return (
-                          <View key={c.id} style={styles.commentRow}>
+                          <View key={c.id} style={[styles.commentRow, rowDir]}>
                             <TouchableOpacity onPress={() => { setCommentsModalPost(null); openUserProfileById(c.userId, commentAuthorName); }} activeOpacity={0.85}>
                               {c.avatarUrl ? (
                                 <Image source={{ uri: c.avatarUrl }} style={styles.commentAvatar} />
@@ -4035,16 +4270,16 @@ export default function RadarScreen() {
                               )}
                             </TouchableOpacity>
                             <View style={styles.commentBubbleBox}>
-                              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 2 }}>
+                              <View style={[rowDir, { justifyContent: 'space-between', alignItems: 'center', marginBottom: 2 }]}>
                                 <TouchableOpacity onPress={() => { setCommentsModalPost(null); openUserProfileById(c.userId, commentAuthorName); }} activeOpacity={0.85}>
-                                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                                  <View style={[rowDir, { alignItems: 'center', gap: 4 }]}>
                                     <Text style={styles.commentUser}>{commentAuthorName}</Text>
                                     {commentUserObj?.isVip && <Ionicons name="checkmark-circle" size={12} color="#EAB308" />}
                                   </View>
                                 </TouchableOpacity>
                                 <Text style={styles.commentTimeText}>{commentTimeAgo}</Text>
                               </View>
-                              <Text style={styles.commentText}>{c.text}</Text>
+                              <Text style={[styles.commentText, alignStyle]}>{c.text}</Text>
                             </View>
                           </View>
                         );
@@ -4052,10 +4287,10 @@ export default function RadarScreen() {
                     )}
                   </ScrollView>
 
-                  <View style={styles.commentInputRow}>
+                  <View style={[styles.commentInputRow, rowDir]}>
                     <TextInput
-                      style={styles.commentInput}
-                      placeholder="Write a comment..."
+                      style={[styles.commentInput, alignStyle]}
+                      placeholder={tr('radar.writeCommentPlaceholder', 'Write a comment...')}
                       placeholderTextColor={theme.textSubtle}
                       value={modalCommentInput}
                       onChangeText={setModalCommentInput}
@@ -4074,18 +4309,24 @@ export default function RadarScreen() {
       <Modal visible={createModalVisible} transparent={true} animationType="slide">
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Create New Game 📍</Text>
+            <View style={[styles.modalHeader, rowDir]}>
+              <Text style={styles.modalTitle}>{tr('radar.createNewGameTitle', 'Create New Game 📍')}</Text>
               <TouchableOpacity onPress={() => { setTimePickerVisible(false); setCreateModalVisible(false); }}>
                 <Ionicons name="close" size={24} color={theme.text} />
               </TouchableOpacity>
             </View>
 
             <ScrollView showsVerticalScrollIndicator={false} nestedScrollEnabled={true}>
-              <Text style={styles.label}>Game Title *</Text>
-              <TextInput style={styles.input} placeholder="e.g. Friday Match" placeholderTextColor={theme.textSubtle} value={newTitle} onChangeText={setNewTitle} />
+              <Text style={[styles.label, alignStyle]}>{tr('radar.gameTitleLabel', 'Game Title *')}</Text>
+              <TextInput
+                style={[styles.input, alignStyle]}
+                placeholder={tr('radar.gameTitlePlaceholder', 'e.g. Friday Match')}
+                placeholderTextColor={theme.textSubtle}
+                value={newTitle}
+                onChangeText={setNewTitle}
+              />
 
-              <Text style={styles.label}>Select Sport *</Text>
+              <Text style={[styles.label, alignStyle]}>{tr('radar.selectSportLabel', 'Select Sport *')}</Text>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 14 }}>
                 {(userSports.length > 0 ? userSports : ALL_AVAILABLE_SPORTS).map(sport => (
                   <TouchableOpacity key={sport} style={[styles.sportChip, newSport === sport && styles.sportChipActive]} onPress={() => setNewSport(sport)}>
@@ -4094,8 +4335,8 @@ export default function RadarScreen() {
                 ))}
               </ScrollView>
 
-              <Text style={styles.label}>Game Access Mode *</Text>
-              <View style={styles.accessModesContainer}>
+              <Text style={[styles.label, alignStyle]}>{tr('radar.accessModeLabel', 'Game Access Mode *')}</Text>
+              <View style={[styles.accessModesContainer, rowDir]}>
                 <TouchableOpacity
                   style={[styles.accessCard, newAccessMode === 'public' && styles.accessCardActive]}
                   onPress={() => setNewAccessMode('public')}
@@ -4104,8 +4345,12 @@ export default function RadarScreen() {
                   <View style={[styles.accessIconBox, newAccessMode === 'public' && { backgroundColor: '#22C55E22', borderColor: '#22C55E' }]}>
                     <Ionicons name="globe-outline" size={20} color={newAccessMode === 'public' ? '#22C55E' : theme.textMuted} />
                   </View>
-                  <Text style={[styles.accessCardTitle, newAccessMode === 'public' && { color: '#22C55E' }]}>Public</Text>
-                  <Text style={styles.accessCardDesc}>Everyone can join freely</Text>
+                  <Text style={[styles.accessCardTitle, newAccessMode === 'public' && { color: '#22C55E' }]}>
+                    {tr('radar.accessPublicTitle', 'Public')}
+                  </Text>
+                  <Text style={styles.accessCardDesc}>
+                    {tr('radar.accessPublicDesc', 'Everyone can join freely')}
+                  </Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
@@ -4116,8 +4361,12 @@ export default function RadarScreen() {
                   <View style={[styles.accessIconBox, newAccessMode === 'private' && { backgroundColor: '#EAB30822', borderColor: '#EAB308' }]}>
                     <Ionicons name="lock-closed-outline" size={20} color={newAccessMode === 'private' ? '#EAB308' : theme.textMuted} />
                   </View>
-                  <Text style={[styles.accessCardTitle, newAccessMode === 'private' && { color: '#EAB308' }]}>Private</Text>
-                  <Text style={styles.accessCardDesc}>Requires admin approval</Text>
+                  <Text style={[styles.accessCardTitle, newAccessMode === 'private' && { color: '#EAB308' }]}>
+                    {tr('radar.accessPrivateTitle', 'Private')}
+                  </Text>
+                  <Text style={styles.accessCardDesc}>
+                    {tr('radar.accessPrivateDesc', 'Requires admin approval')}
+                  </Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
@@ -4128,29 +4377,41 @@ export default function RadarScreen() {
                   <View style={[styles.accessIconBox, newAccessMode === 'friends' && { backgroundColor: '#3B82F622', borderColor: '#3B82F6' }]}>
                     <Ionicons name="key-outline" size={20} color={newAccessMode === 'friends' ? '#3B82F6' : theme.textMuted} />
                   </View>
-                  <Text style={[styles.accessCardTitle, newAccessMode === 'friends' && { color: '#3B82F6' }]}>Friends</Text>
-                  <Text style={styles.accessCardDesc}>Join via game code only</Text>
+                  <Text style={[styles.accessCardTitle, newAccessMode === 'friends' && { color: '#3B82F6' }]}>
+                    {tr('radar.accessFriendsTitle', 'Friends')}
+                  </Text>
+                  <Text style={styles.accessCardDesc}>
+                    {tr('radar.accessFriendsDesc', 'Join via game code only')}
+                  </Text>
                 </TouchableOpacity>
               </View>
 
-              <Text style={styles.label}>Court / Location Name *</Text>
-              <View style={{ flexDirection: 'row', gap: 8, marginBottom: 14 }}>
-                <TextInput style={[styles.input, { flex: 1, marginBottom: 0 }]} placeholder="e.g. Central Court" placeholderTextColor={theme.textSubtle} value={newVenue} onChangeText={setNewVenue} />
-                <TouchableOpacity style={styles.mapSearchBtn} onPress={() => { setTimePickerVisible(false); setCreateModalVisible(false); setIsPickingLocation(true); }}>
+              <Text style={[styles.label, alignStyle]}>{tr('radar.courtLocationLabel', 'Court / Location Name *')}</Text>
+              <View style={[rowDir, { gap: 8, marginBottom: 14 }]}>
+                <TextInput
+                  style={[styles.input, alignStyle, { flex: 1, marginBottom: 0 }]}
+                  placeholder={tr('radar.courtLocationPlaceholder', 'e.g. Central Court')}
+                  placeholderTextColor={theme.textSubtle}
+                  value={newVenue}
+                  onChangeText={setNewVenue}
+                />
+                <TouchableOpacity style={[styles.mapSearchBtn, rowDir]} onPress={() => { setTimePickerVisible(false); setCreateModalVisible(false); setIsPickingLocation(true); }}>
                   <Ionicons name="map" size={18} color="#09090B" />
-                  <Text style={styles.mapSearchBtnText}>{pickedLocation ? 'Pinned ✓' : 'Pick on Map'}</Text>
+                  <Text style={styles.mapSearchBtnText}>
+                    {pickedLocation ? tr('radar.pinnedBtn', 'Pinned ✓') : tr('radar.pickOnMapBtn', 'Pick on Map')}
+                  </Text>
                 </TouchableOpacity>
               </View>
 
-              <View style={{ flexDirection: 'row', gap: 10 }}>
+              <View style={[rowDir, { gap: 10 }]}>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.label}>City</Text>
-                  <TextInput style={[styles.input, { color: '#EAB308' }]} value={autoCity} editable={false} />
+                  <Text style={[styles.label, alignStyle]}>{tr('radar.cityLabel', 'City')}</Text>
+                  <TextInput style={[styles.input, alignStyle, { color: '#EAB308' }]} value={autoCity} editable={false} />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.label}>Time *</Text>
+                  <Text style={[styles.label, alignStyle]}>{tr('radar.timeLabel', 'Time *')}</Text>
                   <TouchableOpacity
-                    style={styles.timePickerTriggerBtn}
+                    style={[styles.timePickerTriggerBtn, rowDir]}
                     onPress={() => setTimePickerVisible(prev => !prev)}
                     activeOpacity={0.85}
                   >
@@ -4167,9 +4428,9 @@ export default function RadarScreen() {
 
               {timePickerVisible && (
                 <View style={styles.inlineTimePickerBox}>
-                  <View style={styles.timeColumnsRow}>
+                  <View style={[styles.timeColumnsRow, rowDir]}>
                     <View style={{ flex: 1 }}>
-                      <Text style={styles.timeColumnHeading}>Hour</Text>
+                      <Text style={styles.timeColumnHeading}>{tr('radar.hourHeading', 'Hour')}</Text>
                       <ScrollView
                         style={styles.timeColumnScroll}
                         nestedScrollEnabled={true}
@@ -4193,7 +4454,7 @@ export default function RadarScreen() {
                     </View>
 
                     <View style={{ flex: 1 }}>
-                      <Text style={styles.timeColumnHeading}>Minute</Text>
+                      <Text style={styles.timeColumnHeading}>{tr('radar.minuteHeading', 'Minute')}</Text>
                       <ScrollView
                         style={styles.timeColumnScroll}
                         nestedScrollEnabled={true}
@@ -4227,14 +4488,28 @@ export default function RadarScreen() {
                 </View>
               )}
 
-              <Text style={styles.label}>Max Players *</Text>
-              <TextInput style={styles.input} placeholder="10" placeholderTextColor={theme.textSubtle} keyboardType="numeric" value={newMaxPlayers} onChangeText={setNewMaxPlayers} />
+              <Text style={[styles.label, alignStyle]}>{tr('radar.maxPlayersLabel', 'Max Players *')}</Text>
+              <TextInput
+                style={[styles.input, { writingDirection: 'ltr' }]}
+                placeholder="10"
+                placeholderTextColor={theme.textSubtle}
+                keyboardType="numeric"
+                value={newMaxPlayers}
+                onChangeText={setNewMaxPlayers}
+              />
 
-              <Text style={styles.label}>Description *</Text>
-              <TextInput style={[styles.input, { height: 70, textAlignVertical: 'top' }]} placeholder="Details..." placeholderTextColor={theme.textSubtle} multiline value={newDesc} onChangeText={setNewDesc} />
+              <Text style={[styles.label, alignStyle]}>{tr('radar.descriptionLabel', 'Description *')}</Text>
+              <TextInput
+                style={[styles.input, alignStyle, { height: 70, textAlignVertical: 'top' }]}
+                placeholder={tr('radar.descriptionPlaceholder', 'Details...')}
+                placeholderTextColor={theme.textSubtle}
+                multiline
+                value={newDesc}
+                onChangeText={setNewDesc}
+              />
 
               <TouchableOpacity style={styles.publishBtn} onPress={handleCreateGame}>
-                <Text style={styles.publishBtnText}>Publish to Map 🚀</Text>
+                <Text style={styles.publishBtnText}>{tr('radar.publishToMapBtn', 'Publish to Map 🚀')}</Text>
               </TouchableOpacity>
             </ScrollView>
           </View>

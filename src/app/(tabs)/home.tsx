@@ -1,8 +1,9 @@
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { useFocusEffect } from 'expo-router';
-import { StyleSheet, Text, View, ScrollView, FlatList, Image, TouchableOpacity, TextInput, Modal, Alert, Dimensions, TouchableWithoutFeedback, PanResponder, Animated, ActivityIndicator } from 'react-native';
+import { StyleSheet, Text, View, ScrollView, FlatList, Image, TouchableOpacity, TextInput, Modal, Alert, Dimensions, TouchableWithoutFeedback, PanResponder, Animated, ActivityIndicator, I18nManager } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
+import { useLanguage } from '../../context/LanguageContext';
 import * as ImagePicker from 'expo-image-picker';
 import { doc, onSnapshot, collection, addDoc, updateDoc, deleteDoc, serverTimestamp, query, orderBy, limit, getDoc, arrayUnion, arrayRemove } from 'firebase/firestore';
 import { db } from '../../firebase';
@@ -174,13 +175,6 @@ const normalizeCity = (rawCity?: string): string => {
   return value.charAt(0).toUpperCase() + value.slice(1);
 };
 
-const formatCountryCityAge = (person?: any): string => {
-  const country = normalizeCountry(person?.country);
-  const city = normalizeCity(person?.city);
-  const age = person?.age || 20;
-  return `📍 ${country}, ${city} | Age: ${age}`;
-};
-
 const isValidMediaUri = (uri?: string | null): uri is string => {
   if (!uri || typeof uri !== 'string') return false;
   const trimmed = uri.trim();
@@ -226,28 +220,6 @@ const sendExpoPushNotification = async (targetUserId: string, title: string, bod
     });
   } catch (error) {
     console.error('Error sending Expo push notification:', error);
-  }
-};
-
-const getTimeAgo = (timestamp: any) => {
-  if (!timestamp) return 'Just now';
-  try {
-    const date = timestamp.toDate ? timestamp.toDate() : new Date(timestamp);
-    const seconds = Math.floor((new Date().getTime() - date.getTime()) / 1000);
-
-    let interval = seconds / 31536000;
-    if (interval > 1) return `${Math.floor(interval)}y ago`;
-    interval = seconds / 2592000;
-    if (interval > 1) return `${Math.floor(interval)}mo ago`;
-    interval = seconds / 86400;
-    if (interval > 1) return `${Math.floor(interval)}d ago`;
-    interval = seconds / 3600;
-    if (interval > 1) return `${Math.floor(interval)}h ago`;
-    interval = seconds / 60;
-    if (interval > 1) return `${Math.floor(interval)}m ago`;
-    return 'Just now';
-  } catch (e) {
-    return 'Recently';
   }
 };
 
@@ -299,7 +271,7 @@ function SafeImage({
   );
 }
 
-function PostVideoPlayer({ uri, isActive }: { uri: string; isActive: boolean }) {
+function PostVideoPlayer({ uri, isActive, unavailableLabel }: { uri: string; isActive: boolean; unavailableLabel: string }) {
   const player = useVideoPlayer(isValidMediaUri(uri) ? uri : null, player => {
     player.loop = true;
     player.staysActiveInBackground = false;
@@ -341,7 +313,7 @@ function PostVideoPlayer({ uri, isActive }: { uri: string; isActive: boolean }) 
     return (
       <View style={[styles.postImageContent, { justifyContent: 'center', alignItems: 'center', backgroundColor: '#121215' }]}>
         <Ionicons name="videocam-off-outline" size={28} color="#A1A1AA" />
-        <Text style={{ color: '#A1A1AA', fontSize: 12, marginTop: 6 }}>Video unavailable</Text>
+        <Text style={{ color: '#A1A1AA', fontSize: 12, marginTop: 6 }}>{unavailableLabel}</Text>
       </View>
     );
   }
@@ -398,7 +370,7 @@ function ProfileVideoThumbnail({ uri }: { uri: string }) {
   );
 }
 
-function StoryVideoPlayer({ uri, isActive }: { uri: string; isActive: boolean }) {
+function StoryVideoPlayer({ uri, isActive, unavailableLabel }: { uri: string; isActive: boolean; unavailableLabel: string }) {
   const player = useVideoPlayer(isValidMediaUri(uri) ? uri : null, player => {
     player.loop = true;
     player.staysActiveInBackground = false;
@@ -438,7 +410,7 @@ function StoryVideoPlayer({ uri, isActive }: { uri: string; isActive: boolean })
     return (
       <View style={[styles.fullStoryVideo, { justifyContent: 'center', alignItems: 'center' }]}>
         <Ionicons name="videocam-off-outline" size={32} color="#A1A1AA" />
-        <Text style={{ color: '#A1A1AA', fontSize: 12, marginTop: 8 }}>Story video unavailable</Text>
+        <Text style={{ color: '#A1A1AA', fontSize: 12, marginTop: 8 }}>{unavailableLabel}</Text>
       </View>
     );
   }
@@ -455,12 +427,82 @@ function StoryVideoPlayer({ uri, isActive }: { uri: string; isActive: boolean })
 
 export default function HomeScreen() {
   const { user } = useAuth();
+  const { language, isRTL: contextIsRTL, t } = useLanguage();
+  const isRTL = Boolean(contextIsRTL || language === 'he' || language === 'ar' || I18nManager.isRTL);
+
+  const tr = useCallback(
+    (key: string, fallback: string, params?: Record<string, string | number>): string => {
+      const translated = t(key, params);
+      let result = translated && translated !== key ? translated : fallback;
+      if (params) {
+        Object.entries(params).forEach(([paramKey, paramValue]) => {
+          result = result.replace(
+            new RegExp(`\\{\\{\\s*${paramKey}\\s*\\}\\}`, 'g'),
+            String(paramValue)
+          );
+        });
+      }
+      return result;
+    },
+    [t]
+  );
+
   const [isScreenFocused, setIsScreenFocused] = useState(true);
   const [themeMode, setThemeMode] = useState<ThemeMode>('dark');
   const [isUploadingMedia, setIsUploadingMedia] = useState(false);
 
   const palette = themeMode === 'light' ? LIGHT_THEME : DARK_THEME;
   const themedStyles = useMemo(() => createThemedStyles(palette), [palette]);
+
+  const rtlRow = useMemo(
+    () => ({ flexDirection: (isRTL ? 'row-reverse' : 'row') as 'row' | 'row-reverse' }),
+    [isRTL]
+  );
+  const rtlTextAlign = useMemo(
+    () => ({
+      textAlign: (isRTL ? 'right' : 'left') as 'right' | 'left',
+      writingDirection: (isRTL ? 'rtl' : 'ltr') as 'rtl' | 'ltr',
+    }),
+    [isRTL]
+  );
+
+  const translateSportName = useCallback((sport?: string) => {
+    const clean = (sport || '').trim().toLowerCase();
+    if (clean === 'football' || clean === 'soccer') return tr('sport_football', 'Football');
+    if (clean === 'basketball') return tr('sport_basketball', 'Basketball');
+    if (clean === 'tennis') return tr('sport_tennis', 'Tennis');
+    return sport || '';
+  }, [tr]);
+
+  const formatCountryCityAge = useCallback((person?: any): string => {
+    const country = normalizeCountry(person?.country);
+    const city = normalizeCity(person?.city);
+    const age = person?.age || 20;
+    const ageLabel = tr('home_ageLabel', 'Age');
+    return `📍 ${country}, ${city} | ${ageLabel}: ${age}`;
+  }, [tr]);
+
+  const getTimeAgo = useCallback((timestamp: any) => {
+    if (!timestamp) return tr('home_justNow', 'Just now');
+    try {
+      const date = timestamp.toDate ? timestamp.toDate() : new Date(timestamp);
+      const seconds = Math.floor((new Date().getTime() - date.getTime()) / 1000);
+
+      let interval = seconds / 31536000;
+      if (interval > 1) return tr('home_yearsAgo', '{{count}}y ago', { count: Math.floor(interval) });
+      interval = seconds / 2592000;
+      if (interval > 1) return tr('home_monthsAgo', '{{count}}mo ago', { count: Math.floor(interval) });
+      interval = seconds / 86400;
+      if (interval > 1) return tr('home_daysAgo', '{{count}}d ago', { count: Math.floor(interval) });
+      interval = seconds / 3600;
+      if (interval > 1) return tr('home_hoursAgo', '{{count}}h ago', { count: Math.floor(interval) });
+      interval = seconds / 60;
+      if (interval > 1) return tr('home_minutesAgo', '{{count}}m ago', { count: Math.floor(interval) });
+      return tr('home_justNow', 'Just now');
+    } catch (e) {
+      return tr('home_recently', 'Recently');
+    }
+  }, [tr]);
 
   useFocusEffect(
     useCallback(() => {
@@ -1190,22 +1232,22 @@ export default function HomeScreen() {
 
     if (alreadyBlocked) {
       Alert.alert(
-        'Unblock User',
-        `Are you sure you want to unblock ${targetProfileUser.name || 'this user'}?`,
+        tr('home_unblockTitle', 'Unblock User'),
+        tr('home_unblockConfirm', 'Are you sure you want to unblock {{name}}?', { name: targetProfileUser.name || 'this user' }),
         [
-          { text: 'Cancel', style: 'cancel' },
+          { text: tr('cancel', 'Cancel'), style: 'cancel' },
           {
-            text: 'Unblock',
+            text: tr('home_unblockAction', 'Unblock'),
             onPress: async () => {
               try {
                 await updateDoc(doc(db, 'users', currentUserId), {
                   blockedUsers: arrayRemove(targetUid),
                 });
                 setBlockedUsersList(prev => prev.filter(id => id !== targetUid));
-                Alert.alert('User Unblocked', 'You can now see and interact with this user again.');
+                Alert.alert(tr('home_userUnblockedTitle', 'User Unblocked'), tr('home_userUnblockedBody', 'You can now see and interact with this user again.'));
               } catch (e) {
                 console.error('Error unblocking user:', e);
-                Alert.alert('Error', 'Could not unblock user.');
+                Alert.alert(tr('error', 'Error'), tr('home_unblockError', 'Could not unblock user.'));
               }
             },
           },
@@ -1215,12 +1257,12 @@ export default function HomeScreen() {
     }
 
     Alert.alert(
-      'Block User',
-      `Block ${targetProfileUser.name || 'this user'}? You won't see each other's content or communicate with each other.`,
+      tr('home_blockTitle', 'Block User'),
+      tr('home_blockConfirm', "Block {{name}}? You won't see each other's content or communicate with each other.", { name: targetProfileUser.name || 'this user' }),
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: tr('cancel', 'Cancel'), style: 'cancel' },
         {
-          text: 'Block',
+          text: tr('home_blockAction', 'Block'),
           style: 'destructive',
           onPress: async () => {
             try {
@@ -1239,10 +1281,10 @@ export default function HomeScreen() {
 
               setBlockedUsersList(prev => (prev.includes(targetUid) ? prev : [...prev, targetUid]));
               setFollowingList(prev => prev.filter(id => id !== targetUid));
-              Alert.alert('User Blocked', 'This user has been blocked and hidden.');
+              Alert.alert(tr('home_userBlockedTitle', 'User Blocked'), tr('home_userBlockedBody', 'This user has been blocked and hidden.'));
             } catch (e) {
               console.error('Error blocking user:', e);
-              Alert.alert('Error', 'Could not block user.');
+              Alert.alert(tr('error', 'Error'), tr('home_blockError', 'Could not block user.'));
             }
           },
         },
@@ -1322,7 +1364,7 @@ export default function HomeScreen() {
   const handleAcceptRequest = async (notifId: string, requesterUid: string) => {
     if (!currentUserId) return;
     if (isBlockedBidirectional(requesterUid)) {
-      Alert.alert('Blocked', 'You cannot accept requests from a blocked user.');
+      Alert.alert(tr('home_blockedTitle', 'Blocked'), tr('home_cannotAcceptBlocked', 'You cannot accept requests from a blocked user.'));
       return;
     }
     try {
@@ -1365,10 +1407,10 @@ export default function HomeScreen() {
       });
       await sendExpoPushNotification(requesterUid, 'World Sports', acceptMsg);
 
-      Alert.alert('Success', 'Follow request approved!');
+      Alert.alert(tr('success', 'Success'), tr('home_followApprovedBody', 'Follow request approved!'));
     } catch (error) {
       console.error('Error accepting request:', error);
-      Alert.alert('Error', 'Could not accept the request.');
+      Alert.alert(tr('error', 'Error'), tr('home_acceptRequestError', 'Could not accept the request.'));
     }
   };
 
@@ -1396,10 +1438,10 @@ export default function HomeScreen() {
         });
       }
 
-      Alert.alert('Request Declined', 'The follow request was updated.');
+      Alert.alert(tr('home_requestDeclinedTitle', 'Request Declined'), tr('home_requestDeclinedBody', 'The follow request was updated.'));
     } catch (error) {
       console.error('Error rejecting request:', error);
-      Alert.alert('Error', 'Could not decline the request.');
+      Alert.alert(tr('error', 'Error'), tr('home_declineRequestError', 'Could not decline the request.'));
     }
   };
 
@@ -1407,7 +1449,7 @@ export default function HomeScreen() {
     if (!targetProfileUser || !currentUserId || !targetProfileUser.uid) return;
 
     if (isBlockedBidirectional(targetProfileUser.uid, targetProfileUser.name)) {
-      Alert.alert('Unavailable', 'You cannot follow this user because a block is active.');
+      Alert.alert(tr('home_unavailableTitle', 'Unavailable'), tr('home_cannotFollowBlocked', 'You cannot follow this user because a block is active.'));
       return;
     }
 
@@ -1417,7 +1459,7 @@ export default function HomeScreen() {
 
       const [mySnap, targetSnap] = await Promise.all([getDoc(myRef), getDoc(targetRef)]);
       if (!targetSnap.exists()) {
-        Alert.alert('Error', 'This account could not be found.');
+        Alert.alert(tr('error', 'Error'), tr('home_accountNotFound', 'This account could not be found.'));
         return;
       }
 
@@ -1463,7 +1505,7 @@ export default function HomeScreen() {
           ...targetProfileUser,
           pendingRequests: [...targetPending, currentUserId]
         });
-        Alert.alert('Request sent', 'Your follow request was sent.');
+        Alert.alert(tr('home_requestSentTitle', 'Request sent'), tr('home_requestSentBody', 'Your follow request was sent.'));
       } else {
         await updateDoc(targetRef, { followers: arrayUnion(currentUserId) });
         await updateDoc(myRef, { following: arrayUnion(targetProfileUser.uid) });
@@ -1486,18 +1528,18 @@ export default function HomeScreen() {
       }
     } catch (error) {
       console.error('Error updating follow status / sending follow request notification:', error);
-      Alert.alert('Error', 'Could not update follow status. Please try again.');
+      Alert.alert(tr('error', 'Error'), tr('home_updateFollowError', 'Could not update follow status. Please try again.'));
     }
   };
 
   const handleReportPost = async (postId: string) => {
     Alert.alert(
-      'Report Post',
-      'Are you sure you want to report this post for inappropriate content?',
+      tr('home_reportPostTitle', 'Report Post'),
+      tr('home_reportPostConfirmBody', 'Are you sure you want to report this post for inappropriate content?'),
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: tr('cancel', 'Cancel'), style: 'cancel' },
         {
-          text: 'Report',
+          text: tr('home_reportBtn', 'Report'),
           style: 'destructive',
           onPress: async () => {
             try {
@@ -1509,10 +1551,10 @@ export default function HomeScreen() {
                   status: 'pending'
                 });
               }
-              Alert.alert('Thank You', 'The report has been submitted to administration. We will review it shortly.');
+              Alert.alert(tr('home_thankYouTitle', 'Thank You'), tr('home_reportSubmittedBody', 'The report has been submitted to administration. We will review it shortly.'));
             } catch (e) {
               console.error('Error reporting post:', e);
-              Alert.alert('Error', 'Could not submit report.');
+              Alert.alert(tr('error', 'Error'), tr('home_reportError', 'Could not submit report.'));
             }
           }
         }
@@ -1522,12 +1564,12 @@ export default function HomeScreen() {
 
   const handleReportStory = async (storyId: string) => {
     Alert.alert(
-      'Report Story',
-      'Are you sure you want to report this story for inappropriate content?',
+      tr('home_reportStoryTitle', 'Report Story'),
+      tr('home_reportStoryConfirmBody', 'Are you sure you want to report this story for inappropriate content?'),
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: tr('cancel', 'Cancel'), style: 'cancel' },
         {
-          text: 'Report',
+          text: tr('home_reportBtn', 'Report'),
           style: 'destructive',
           onPress: async () => {
             try {
@@ -1539,10 +1581,10 @@ export default function HomeScreen() {
                   status: 'pending'
                 });
               }
-              Alert.alert('Thank You', 'The report has been submitted to administration. We will review it shortly.');
+              Alert.alert(tr('home_thankYouTitle', 'Thank You'), tr('home_reportSubmittedBody', 'The report has been submitted to administration. We will review it shortly.'));
             } catch (e) {
               console.error('Error reporting story:', e);
-              Alert.alert('Error', 'Could not submit report.');
+              Alert.alert(tr('error', 'Error'), tr('home_reportError', 'Could not submit report.'));
             }
           }
         }
@@ -1706,7 +1748,7 @@ export default function HomeScreen() {
       const story = stories.find(s => s.id === storyId);
       if (story) {
         if (isBlockedBidirectional(story.userUid, story.name)) {
-          Alert.alert('Blocked', 'You cannot reply to this story because a block is active.');
+          Alert.alert(tr('home_blockedTitle', 'Blocked'), tr('home_cannotReplyStoryBlocked', 'You cannot reply to this story because a block is active.'));
           return;
         }
         const currentComments = story.storyComments || [];
@@ -1735,46 +1777,54 @@ export default function HomeScreen() {
   };
 
   const handleDeletePost = async (postId: string) => {
-    Alert.alert('Delete Post', 'Are you sure you want to delete this post?', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            await deleteDoc(doc(db, 'posts', postId));
-            if (selectedPostModal?.id === postId) {
-              setSelectedPostModal(null);
+    Alert.alert(
+      tr('home_deletePostTitle', 'Delete Post'),
+      tr('home_deletePostConfirm', 'Are you sure you want to delete this post?'),
+      [
+        { text: tr('cancel', 'Cancel'), style: 'cancel' },
+        {
+          text: tr('delete', 'Delete'),
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await deleteDoc(doc(db, 'posts', postId));
+              if (selectedPostModal?.id === postId) {
+                setSelectedPostModal(null);
+              }
+              if (commentsModalPost?.id === postId) {
+                setCommentsModalPost(null);
+              }
+            } catch (e) {
+              console.error('Error deleting post:', e);
             }
-            if (commentsModalPost?.id === postId) {
-              setCommentsModalPost(null);
-            }
-          } catch (e) {
-            console.error('Error deleting post:', e);
           }
         }
-      }
-    ]);
+      ]
+    );
   };
 
   const handleDeleteStory = (storyId: string) => {
-    Alert.alert('Delete Story', 'Are you sure you want to delete your story?', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            await deleteDoc(doc(db, 'stories', storyId));
-            setStoryInsightsModal(null);
-            setInsightsStoryRef(null);
-            setActiveGroupIndex(null);
-          } catch (e) {
-            console.error('Error deleting story from Firestore:', e);
+    Alert.alert(
+      tr('home_deleteStoryTitle', 'Delete Story'),
+      tr('home_deleteStoryConfirm', 'Are you sure you want to delete your story?'),
+      [
+        { text: tr('cancel', 'Cancel'), style: 'cancel' },
+        {
+          text: tr('delete', 'Delete'),
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await deleteDoc(doc(db, 'stories', storyId));
+              setStoryInsightsModal(null);
+              setInsightsStoryRef(null);
+              setActiveGroupIndex(null);
+            } catch (e) {
+              console.error('Error deleting story from Firestore:', e);
+            }
           }
         }
-      }
-    ]);
+      ]
+    );
   };
 
   const handlePickStoryMedia = async () => {
@@ -1847,11 +1897,11 @@ export default function HomeScreen() {
       setStoryCaption('');
 
       setTimeout(() => {
-        Alert.alert('Success', 'Story published and saved for 24 hours.');
+        Alert.alert(tr('success', 'Success'), tr('home_storyPublishedBody', 'Story published and saved for 24 hours.'));
       }, 400);
     } catch (e: any) {
       console.error('Error publishing story:', e);
-      Alert.alert('Upload Error', e?.message || 'Could not upload or publish story.');
+      Alert.alert(tr('home_uploadErrorTitle', 'Upload Error'), e?.message || tr('home_storyUploadErrorBody', 'Could not upload or publish story.'));
     } finally {
       setIsUploadingMedia(false);
     }
@@ -1937,11 +1987,11 @@ export default function HomeScreen() {
       setCreatePostVisible(false);
 
       setTimeout(() => {
-        Alert.alert('Success', 'Post published successfully!');
+        Alert.alert(tr('success', 'Success'), tr('home_postPublishedBody', 'Post published successfully!'));
       }, 400);
     } catch (e: any) {
       console.error('Error creating post:', e);
-      Alert.alert('Upload Error', e?.message || 'Could not upload media or publish post.');
+      Alert.alert(tr('home_uploadErrorTitle', 'Upload Error'), e?.message || tr('home_postUploadErrorBody', 'Could not upload media or publish post.'));
     } finally {
       setIsUploadingMedia(false);
     }
@@ -1973,7 +2023,7 @@ export default function HomeScreen() {
     if (!post) return;
 
     if (isBlockedBidirectional(post.userId, post.authorName)) {
-      Alert.alert('Blocked', 'You cannot comment on posts from this user because a block is active.');
+      Alert.alert(tr('home_blockedTitle', 'Blocked'), tr('home_cannotCommentBlocked', 'You cannot comment on posts from this user because a block is active.'));
       return;
     }
 
@@ -2111,6 +2161,7 @@ export default function HomeScreen() {
     <View style={[styles.container, themedStyles.container]}>
       <FlatList
         data={filteredPosts}
+        extraData={`${language}_${isRTL}`}
         keyExtractor={(item) => item.id}
         style={[styles.container, themedStyles.container]}
         contentContainerStyle={styles.scrollContent}
@@ -2119,13 +2170,15 @@ export default function HomeScreen() {
         onViewableItemsChanged={onViewableItemsChanged}
         ListHeaderComponent={
           <>
-            <View style={styles.headerRow}>
-              <View>
-                <Text style={styles.homeCategory}>Home</Text>
-                <Text style={[styles.appTitle, themedStyles.appTitle]}>World <Text style={{ color: palette.accent }}>Sports</Text></Text>
+            <View style={[styles.headerRow, rtlRow]}>
+              <View style={{ alignItems: isRTL ? 'flex-end' : 'flex-start' }}>
+                <Text style={[styles.homeCategory, rtlTextAlign, { textTransform: 'uppercase' }]}>
+                  {tr('home_categoryLabel', 'HOME').toUpperCase()}
+                </Text>
+                <Text style={[styles.appTitle, themedStyles.appTitle, rtlTextAlign]}>World <Text style={{ color: palette.accent }}>Sports</Text></Text>
               </View>
 
-              <View style={styles.headerActionsRow}>
+              <View style={[styles.headerActionsRow, rtlRow]}>
                 <TouchableOpacity
                   style={[styles.notificationBellBtn, themedStyles.notificationBellBtn]}
                   onPress={() => {
@@ -2150,9 +2203,9 @@ export default function HomeScreen() {
                   )}
                 </TouchableOpacity>
 
-                <TouchableOpacity style={styles.createBtn} onPress={() => { stopAllVideos(); setCreatePostVisible(true); }} activeOpacity={0.85}>
-                  <Ionicons name="add" size={16} color={palette.accentTextOnButton} style={{ marginRight: 4 }} />
-                  <Text style={[styles.createBtnText, { color: palette.accentTextOnButton }]}>Post</Text>
+                <TouchableOpacity style={[styles.createBtn, rtlRow]} onPress={() => { stopAllVideos(); setCreatePostVisible(true); }} activeOpacity={0.85}>
+                  <Ionicons name="add" size={16} color={palette.accentTextOnButton} style={isRTL ? { marginLeft: 4 } : { marginRight: 4 }} />
+                  <Text style={[styles.createBtnText, { color: palette.accentTextOnButton }]}>{tr('home_postBtn', 'Post')}</Text>
                 </TouchableOpacity>
               </View>
             </View>
@@ -2162,7 +2215,7 @@ export default function HomeScreen() {
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.storiesScrollContent}
+                contentContainerStyle={[styles.storiesScrollContent, rtlRow]}
               >
                 <TouchableOpacity style={styles.storyItem} onPress={handlePickStoryMedia} activeOpacity={0.85}>
                   <View style={[styles.storyOuterRing, styles.addStoryOuterRing, { borderColor: palette.accent }]}>
@@ -2179,8 +2232,8 @@ export default function HomeScreen() {
                     </View>
                   </View>
 
-                  <View style={styles.storyLabelRow}>
-                    <Text style={[styles.storyName, themedStyles.storyName]} numberOfLines={1}>Add Story</Text>
+                  <View style={[styles.storyLabelRow, rtlRow]}>
+                    <Text style={[styles.storyName, themedStyles.storyName]} numberOfLines={1}>{tr('home_addStory', 'Add Story')}</Text>
                     {currentUserIsVip && (
                       <Ionicons name="checkmark-circle" size={12} color={palette.accent} />
                     )}
@@ -2237,7 +2290,7 @@ export default function HomeScreen() {
                         }}
                         hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
                         activeOpacity={group.isMine ? 1 : 0.7}
-                        style={styles.storyLabelRow}
+                        style={[styles.storyLabelRow, rtlRow]}
                       >
                         <Text
                           style={[
@@ -2247,7 +2300,7 @@ export default function HomeScreen() {
                           ]}
                           numberOfLines={1}
                         >
-                          {group.isMine ? 'Your Story' : group.name}
+                          {group.isMine ? tr('home_yourStory', 'Your Story') : group.name}
                         </Text>
                         {groupUserObj?.isVip && (
                           <Ionicons name="checkmark-circle" size={12} color={palette.accent} />
@@ -2263,7 +2316,9 @@ export default function HomeScreen() {
         ListEmptyComponent={
           <View style={[styles.emptyFeedBox, themedStyles.emptyFeedBox]}>
             <Ionicons name="football-outline" size={48} color={palette.textMuted} />
-            <Text style={[styles.emptyFeedText, themedStyles.emptyFeedText]}>No posts found for your selected sports. Be the first to share!</Text>
+            <Text style={[styles.emptyFeedText, themedStyles.emptyFeedText, rtlTextAlign]}>
+              {tr('home_emptyFeedText', 'No posts found for your selected sports. Be the first to share!')}
+            </Text>
           </View>
         }
         renderItem={({ item: post }) => {
@@ -2280,7 +2335,7 @@ export default function HomeScreen() {
             <View key={post.id} style={[styles.postCard, themedStyles.postCard, isPostPromoted && { borderColor: '#3B82F6', borderWidth: 1.5 }]}>
 
               {/* Post Header (No country/city/age in posts) */}
-              <View style={styles.postHeader}>
+              <View style={[styles.postHeader, rtlRow]}>
                 <TouchableOpacity
                   style={[styles.postAvatarBox, themedStyles.avatarPlaceholder, { borderColor: palette.accent }]}
                   onPress={() => openUserProfileById(post.userId, post.authorName)}
@@ -2295,44 +2350,44 @@ export default function HomeScreen() {
                   />
                 </TouchableOpacity>
 
-                <View style={styles.postUserInfo}>
+                <View style={[styles.postUserInfo, { alignItems: isRTL ? 'flex-end' : 'flex-start' }]}>
                   <TouchableOpacity
                     onPress={() => openUserProfileById(post.userId, post.authorName)}
                     hitSlop={{ top: 6, bottom: 4, left: 4, right: 8 }}
                     activeOpacity={0.75}
                   >
-                    <View style={styles.authorNameRow}>
-                      <Text style={[styles.postUserName, themedStyles.postUserName]} numberOfLines={1}>
+                    <View style={[styles.authorNameRow, rtlRow]}>
+                      <Text style={[styles.postUserName, themedStyles.postUserName, rtlTextAlign]} numberOfLines={1}>
                         {post.authorName}
                       </Text>
                       {authorUserObj?.isVip && (
                         <Ionicons name="checkmark-circle" size={14} color={palette.accent} />
                       )}
                       {isPostPromoted && (
-                        <View style={styles.promotedTag}>
+                        <View style={[styles.promotedTag, rtlRow]}>
                           <Ionicons name="rocket" size={10} color="#93C5FD" />
-                          <Text style={styles.promotedTagText}>BOOST</Text>
+                          <Text style={styles.promotedTagText}>{tr('home_boostTag', 'BOOST')}</Text>
                         </View>
                       )}
                     </View>
                   </TouchableOpacity>
 
-                  <View style={styles.postMetaSubRow}>
-                    <Text style={[styles.postTime, themedStyles.postTime]} numberOfLines={1}>
+                  <View style={[styles.postMetaSubRow, rtlRow]}>
+                    <Text style={[styles.postTime, themedStyles.postTime, rtlTextAlign]} numberOfLines={1}>
                       {postTimeAgo}
                     </Text>
                   </View>
                 </View>
 
-                <View style={styles.postHeaderRight}>
+                <View style={[styles.postHeaderRight, rtlRow]}>
                   {post.sport && (
-                    <View style={[styles.sportBadge, themedStyles.sportBadge]}>
+                    <View style={[styles.sportBadge, themedStyles.sportBadge, rtlRow]}>
                       <Ionicons name={getSportIconName(post.sport)} size={12} color={palette.accent} />
-                      <Text style={styles.sportBadgeText} numberOfLines={1}>{post.sport}</Text>
+                      <Text style={styles.sportBadgeText} numberOfLines={1}>{translateSportName(post.sport)}</Text>
                     </View>
                   )}
 
-                  <View style={styles.postIconActions}>
+                  <View style={[styles.postIconActions, rtlRow]}>
                     <TouchableOpacity
                       onPress={() => handleReportPost(post.id)}
                       style={[styles.postIconBtn, themedStyles.postIconBtn]}
@@ -2354,7 +2409,7 @@ export default function HomeScreen() {
                 </View>
               </View>
 
-              <Text style={[styles.postText, themedStyles.postText]}>{post.text}</Text>
+              <Text style={[styles.postText, themedStyles.postText, rtlTextAlign]}>{post.text}</Text>
 
               {post.imageUrl ? (
                 <TouchableWithoutFeedback onPress={() => {
@@ -2363,7 +2418,12 @@ export default function HomeScreen() {
                 }}>
                   <View style={[styles.postImageBox, themedStyles.postImageBox]}>
                     {isVideo ? (
-                      <PostVideoPlayer key={post.id} uri={post.imageUrl} isActive={isVideoActive} />
+                      <PostVideoPlayer
+                        key={post.id}
+                        uri={post.imageUrl}
+                        isActive={isVideoActive}
+                        unavailableLabel={tr('home_videoUnavailable', 'Video unavailable')}
+                      />
                     ) : (
                       <SafeImage
                         uri={post.imageUrl}
@@ -2378,24 +2438,24 @@ export default function HomeScreen() {
                 </TouchableWithoutFeedback>
               ) : null}
 
-              <View style={[styles.postActionsRow, themedStyles.postActionsRow]}>
-                <TouchableOpacity style={styles.actionBtn} onPress={() => toggleLike(post.id)} activeOpacity={0.7}>
+              <View style={[styles.postActionsRow, themedStyles.postActionsRow, rtlRow]}>
+                <TouchableOpacity style={[styles.actionBtn, rtlRow]} onPress={() => toggleLike(post.id)} activeOpacity={0.7}>
                   <Ionicons
                     name={post.isLiked ? "heart" : "heart-outline"}
                     size={20}
                     color={post.isLiked ? palette.danger : palette.textMuted}
                   />
                   <Text style={[styles.actionText, themedStyles.actionText, post.isLiked && { color: palette.danger, fontWeight: 'bold' }]}>
-                    {post.likes} Likes
+                    {post.likes} {tr('home_likesLabel', 'Likes')}
                   </Text>
                 </TouchableOpacity>
 
-                <TouchableOpacity style={styles.actionBtn} onPress={() => {
+                <TouchableOpacity style={[styles.actionBtn, rtlRow]} onPress={() => {
                   stopAllVideos();
                   setCommentsModalPost(post);
                 }} activeOpacity={0.7}>
                   <Ionicons name="chatbubble-outline" size={18} color={palette.textMuted} />
-                  <Text style={[styles.actionText, themedStyles.actionText]}>{post.comments.length} Comments</Text>
+                  <Text style={[styles.actionText, themedStyles.actionText]}>{post.comments.length} {tr('home_commentsLabel', 'Comments')}</Text>
                 </TouchableOpacity>
               </View>
 
@@ -2408,8 +2468,8 @@ export default function HomeScreen() {
       <Modal visible={notificationsModalVisible} animationType="slide" transparent={true} onRequestClose={() => setNotificationsModalVisible(false)}>
         <View style={[styles.modalOverlayCenter, themedStyles.modalOverlayCenter]}>
           <View style={[styles.modalContentCenter, themedStyles.modalContentCenter]}>
-            <View style={styles.modalHeader}>
-              <Text style={[styles.modalTitle, themedStyles.modalTitle]}>Notifications</Text>
+            <View style={[styles.modalHeader, rtlRow]}>
+              <Text style={[styles.modalTitle, themedStyles.modalTitle, rtlTextAlign]}>{tr('home_notificationsTitle', 'Notifications')}</Text>
               <TouchableOpacity onPress={() => setNotificationsModalVisible(false)} activeOpacity={0.8}>
                 <Ionicons name="close" size={24} color={palette.textPrimary} />
               </TouchableOpacity>
@@ -2419,7 +2479,9 @@ export default function HomeScreen() {
               {notificationsList.length === 0 ? (
                 <View style={{ alignItems: 'center', paddingVertical: 40 }}>
                   <Ionicons name="notifications-off-outline" size={36} color={palette.textMuted} />
-                  <Text style={{ color: palette.textMuted, fontSize: 13, marginTop: 10 }}>No notifications yet.</Text>
+                  <Text style={{ color: palette.textMuted, fontSize: 13, marginTop: 10 }}>
+                    {tr('home_noNotificationsYet', 'No notifications yet.')}
+                  </Text>
                 </View>
               ) : (
                 notificationsList.map((notif) => {
@@ -2429,14 +2491,14 @@ export default function HomeScreen() {
                   return (
                     <TouchableOpacity
                       key={notif.id}
-                      style={[styles.listItem, themedStyles.listItem]}
+                      style={[styles.listItem, themedStyles.listItem, rtlRow]}
                       onPress={() => {
                         markSingleNotificationAsRead(notif.id);
                         openUserProfileById(notif.senderUid, senderUser?.name);
                       }}
                       activeOpacity={0.85}
                     >
-                      <View style={[styles.listAvatar, themedStyles.avatarPlaceholder]}>
+                      <View style={[styles.listAvatar, themedStyles.avatarPlaceholder, isRTL ? { marginRight: 0, marginLeft: 12 } : null]}>
                         <SafeImage
                           uri={senderUser?.avatar}
                           style={{ width: 36, height: 36, borderRadius: 18 }}
@@ -2446,19 +2508,19 @@ export default function HomeScreen() {
                         />
                       </View>
 
-                      <View style={{ flex: 1, marginRight: 8 }}>
-                        <Text style={[styles.listName, themedStyles.listName]}>{notif.message}</Text>
-                        <Text style={[styles.listCity, themedStyles.listCity]}>{getTimeAgo(notif.createdAt)}</Text>
+                      <View style={{ flex: 1, marginRight: isRTL ? 0 : 8, marginLeft: isRTL ? 8 : 0 }}>
+                        <Text style={[styles.listName, themedStyles.listName, rtlTextAlign]}>{notif.message}</Text>
+                        <Text style={[styles.listCity, themedStyles.listCity, rtlTextAlign]}>{getTimeAgo(notif.createdAt)}</Text>
                       </View>
 
                       {isPending ? (
-                        <View style={{ flexDirection: 'row', gap: 6 }}>
+                        <View style={[{ flexDirection: 'row', gap: 6 }, rtlRow]}>
                           <TouchableOpacity
                             style={{ backgroundColor: palette.accent, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 }}
                             onPress={() => handleAcceptRequest(notif.id, notif.senderUid)}
                             activeOpacity={0.8}
                           >
-                            <Text style={{ color: palette.accentTextOnButton, fontWeight: 'bold', fontSize: 11 }}>Accept</Text>
+                            <Text style={{ color: palette.accentTextOnButton, fontWeight: 'bold', fontSize: 11 }}>{tr('home_acceptBtn', 'Accept')}</Text>
                           </TouchableOpacity>
 
                           <TouchableOpacity
@@ -2466,13 +2528,13 @@ export default function HomeScreen() {
                             onPress={() => handleRejectRequest(notif.id, notif.senderUid)}
                             activeOpacity={0.8}
                           >
-                            <Text style={{ color: palette.danger, fontWeight: 'bold', fontSize: 11 }}>Reject</Text>
+                            <Text style={{ color: palette.danger, fontWeight: 'bold', fontSize: 11 }}>{tr('home_rejectBtn', 'Reject')}</Text>
                           </TouchableOpacity>
                         </View>
                       ) : notif.status === 'accepted' || notif.status === 'rejected' ? (
                         <View style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, backgroundColor: notif.status === 'accepted' ? '#064E3B' : palette.bgElevated }}>
                           <Text style={{ color: notif.status === 'accepted' ? '#34D399' : palette.textMuted, fontSize: 10, fontWeight: 'bold' }}>
-                            {notif.status === 'accepted' ? 'Accepted' : 'Declined'}
+                            {notif.status === 'accepted' ? tr('home_acceptedBadge', 'Accepted') : tr('home_declinedBadge', 'Declined')}
                           </Text>
                         </View>
                       ) : null}
@@ -2489,8 +2551,8 @@ export default function HomeScreen() {
       <Modal visible={!!commentsModalPost} animationType="slide" transparent={true} onRequestClose={() => setCommentsModalPost(null)}>
         <View style={[styles.modalOverlayCenter, themedStyles.modalOverlayCenter]}>
           <View style={[styles.commentsModalContent, themedStyles.modalContentCenter]}>
-            <View style={styles.modalHeader}>
-              <Text style={[styles.modalTitle, themedStyles.modalTitle]}>Comments</Text>
+            <View style={[styles.modalHeader, rtlRow]}>
+              <Text style={[styles.modalTitle, themedStyles.modalTitle, rtlTextAlign]}>{tr('home_commentsTitle', 'Comments')}</Text>
               <TouchableOpacity onPress={() => setCommentsModalPost(null)} activeOpacity={0.8} style={[styles.closeHomeModalBtn, themedStyles.closeHomeModalBtn]}>
                 <Ionicons name="close" size={22} color={palette.textPrimary} />
               </TouchableOpacity>
@@ -2500,7 +2562,9 @@ export default function HomeScreen() {
               <View style={{ flex: 1, width: '100%' }}>
                 <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 15 }}>
                   {commentsModalPost.comments.length === 0 ? (
-                    <Text style={{ color: palette.textMuted, textAlign: 'center', marginVertical: 30, fontSize: 13 }}>No comments yet. Be the first to comment!</Text>
+                    <Text style={{ color: palette.textMuted, textAlign: 'center', marginVertical: 30, fontSize: 13 }}>
+                      {tr('home_noCommentsYet', 'No comments yet. Be the first to comment!')}
+                    </Text>
                   ) : (
                     commentsModalPost.comments
                       .filter(c => !isBlockedBidirectional(c.userId, c.user))
@@ -2508,7 +2572,7 @@ export default function HomeScreen() {
                         const commentTimeAgo = getTimeAgo(c.createdAt);
                         const commentUserObj = allUsersList.find(u => u.uid === c.userId || u.name === c.user);
                         return (
-                          <View key={c.id} style={styles.commentRow}>
+                          <View key={c.id} style={[styles.commentRow, rtlRow]}>
                             <TouchableOpacity
                               onPress={() => openUserProfileById(c.userId, c.user)}
                               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
@@ -2522,21 +2586,21 @@ export default function HomeScreen() {
                                 textStyle={{ fontSize: 10 }}
                               />
                             </TouchableOpacity>
-                            <View style={[styles.commentBubble, themedStyles.commentBubble]}>
-                              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 2 }}>
+                            <View style={[styles.commentBubble, themedStyles.commentBubble, isRTL ? { marginLeft: 0, marginRight: 10 } : null]}>
+                              <View style={[{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 2 }, rtlRow]}>
                                 <TouchableOpacity
                                   onPress={() => openUserProfileById(c.userId, c.user)}
                                   hitSlop={{ top: 8, bottom: 8, left: 4, right: 8 }}
                                   activeOpacity={0.75}
                                 >
-                                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                                  <View style={[{ flexDirection: 'row', alignItems: 'center', gap: 4 }, rtlRow]}>
                                     <Text style={styles.commentUser}>{c.user}</Text>
                                     {commentUserObj?.isVip && <Ionicons name="checkmark-circle" size={12} color={palette.accent} />}
                                   </View>
                                 </TouchableOpacity>
                                 <Text style={[styles.commentTimeText, themedStyles.postTime]}>{commentTimeAgo}</Text>
                               </View>
-                              <Text style={[styles.commentText, themedStyles.commentText]}>{c.text}</Text>
+                              <Text style={[styles.commentText, themedStyles.commentText, rtlTextAlign]}>{c.text}</Text>
                             </View>
                           </View>
                         );
@@ -2544,10 +2608,10 @@ export default function HomeScreen() {
                   )}
                 </ScrollView>
 
-                <View style={[styles.commentInputRow, themedStyles.commentInputRow]}>
+                <View style={[styles.commentInputRow, themedStyles.commentInputRow, rtlRow]}>
                   <TextInput
-                    style={[styles.commentInput, themedStyles.commentInput]}
-                    placeholder="Write a comment..."
+                    style={[styles.commentInput, themedStyles.commentInput, rtlTextAlign]}
+                    placeholder={tr('home_writeCommentPlaceholder', 'Write a comment...')}
                     placeholderTextColor={palette.textMuted}
                     value={modalCommentInput}
                     onChangeText={setModalCommentInput}
@@ -2574,7 +2638,7 @@ export default function HomeScreen() {
         }}
       >
         <View style={[styles.storyEditorOverlay, { backgroundColor: palette.storyOverlay }]}>
-          <View style={styles.storyEditorTopBar}>
+          <View style={[styles.storyEditorTopBar, rtlRow]}>
             <TouchableOpacity
               style={[styles.storyEditorCircleBtn, themedStyles.storyFloatingBtn]}
               onPress={() => {
@@ -2588,10 +2652,10 @@ export default function HomeScreen() {
               <Ionicons name="close" size={22} color={palette.textPrimary} />
             </TouchableOpacity>
 
-            <Text style={[styles.storyEditorTitle, { color: palette.textPrimary }]}>Story Studio</Text>
+            <Text style={[styles.storyEditorTitle, { color: palette.textPrimary }]}>{tr('home_storyStudioTitle', 'Story Studio')}</Text>
 
             <TouchableOpacity
-              style={[styles.storyEditorSharePill, { backgroundColor: palette.accent }, isUploadingMedia && { opacity: 0.7 }]}
+              style={[styles.storyEditorSharePill, { backgroundColor: palette.accent }, rtlRow, isUploadingMedia && { opacity: 0.7 }]}
               onPress={handlePublishStory}
               disabled={isUploadingMedia}
               activeOpacity={0.85}
@@ -2600,8 +2664,8 @@ export default function HomeScreen() {
                 <ActivityIndicator size="small" color={palette.accentTextOnButton} />
               ) : (
                 <>
-                  <Text style={[styles.storyEditorShareText, { color: palette.accentTextOnButton }]}>Share to Story</Text>
-                  <Ionicons name="arrow-forward" size={15} color={palette.accentTextOnButton} />
+                  <Text style={[styles.storyEditorShareText, { color: palette.accentTextOnButton }]}>{tr('home_shareToStoryBtn', 'Share to Story')}</Text>
+                  <Ionicons name={isRTL ? 'arrow-back' : 'arrow-forward'} size={15} color={palette.accentTextOnButton} />
                 </>
               )}
             </TouchableOpacity>
@@ -2618,7 +2682,12 @@ export default function HomeScreen() {
                 ]}
               >
                 {storyMediaType === 'video' ? (
-                  <StoryVideoPlayer key="editor_video" uri={selectedStoryUri} isActive={false} />
+                  <StoryVideoPlayer
+                    key="editor_video"
+                    uri={selectedStoryUri}
+                    isActive={false}
+                    unavailableLabel={tr('home_storyVideoUnavailable', 'Story video unavailable')}
+                  />
                 ) : (
                   <SafeImage
                     uri={selectedStoryUri}
@@ -2667,45 +2736,45 @@ export default function HomeScreen() {
 
           <View style={[styles.storyEditorBottomDock, themedStyles.modalContentCenter]}>
             <TextInput
-              style={[styles.storyTextInput, themedStyles.commentInput]}
-              placeholder="Add caption or tag the moment..."
+              style={[styles.storyTextInput, themedStyles.commentInput, rtlTextAlign]}
+              placeholder={tr('home_storyCaptionPlaceholder', 'Add caption or tag the moment...')}
               placeholderTextColor={palette.textMuted}
               value={storyCaption}
               onChangeText={setStoryCaption}
             />
 
-            <View style={styles.storyEditorTabsRow}>
+            <View style={[styles.storyEditorTabsRow, rtlRow]}>
               <TouchableOpacity
-                style={[styles.storyEditorTabBtn, themedStyles.miniBtn, storyEditorTab === 'text' && styles.activeMiniBtn]}
+                style={[styles.storyEditorTabBtn, themedStyles.miniBtn, rtlRow, storyEditorTab === 'text' && styles.activeMiniBtn]}
                 onPress={() => setStoryEditorTab('text')}
                 activeOpacity={0.8}
               >
                 <Ionicons name="text" size={14} color={storyEditorTab === 'text' ? palette.accentTextOnButton : palette.textPrimary} />
-                <Text style={[styles.storyEditorTabLabel, { color: storyEditorTab === 'text' ? palette.accentTextOnButton : palette.textPrimary }]}>Text</Text>
+                <Text style={[styles.storyEditorTabLabel, { color: storyEditorTab === 'text' ? palette.accentTextOnButton : palette.textPrimary }]}>{tr('home_storyTabText', 'Text')}</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
-                style={[styles.storyEditorTabBtn, themedStyles.miniBtn, storyEditorTab === 'style' && styles.activeMiniBtn]}
+                style={[styles.storyEditorTabBtn, themedStyles.miniBtn, rtlRow, storyEditorTab === 'style' && styles.activeMiniBtn]}
                 onPress={() => setStoryEditorTab('style')}
                 activeOpacity={0.8}
               >
                 <Ionicons name="color-palette-outline" size={14} color={storyEditorTab === 'style' ? palette.accentTextOnButton : palette.textPrimary} />
-                <Text style={[styles.storyEditorTabLabel, { color: storyEditorTab === 'style' ? palette.accentTextOnButton : palette.textPrimary }]}>Style</Text>
+                <Text style={[styles.storyEditorTabLabel, { color: storyEditorTab === 'style' ? palette.accentTextOnButton : palette.textPrimary }]}>{tr('home_storyTabStyle', 'Style')}</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
-                style={[styles.storyEditorTabBtn, themedStyles.miniBtn, storyEditorTab === 'frame' && styles.activeMiniBtn]}
+                style={[styles.storyEditorTabBtn, themedStyles.miniBtn, rtlRow, storyEditorTab === 'frame' && styles.activeMiniBtn]}
                 onPress={() => setStoryEditorTab('frame')}
                 activeOpacity={0.8}
               >
                 <Ionicons name="crop-outline" size={14} color={storyEditorTab === 'frame' ? palette.accentTextOnButton : palette.textPrimary} />
-                <Text style={[styles.storyEditorTabLabel, { color: storyEditorTab === 'frame' ? palette.accentTextOnButton : palette.textPrimary }]}>Frame</Text>
+                <Text style={[styles.storyEditorTabLabel, { color: storyEditorTab === 'frame' ? palette.accentTextOnButton : palette.textPrimary }]}>{tr('home_storyTabFrame', 'Frame')}</Text>
               </TouchableOpacity>
             </View>
 
             {storyEditorTab === 'text' && (
-              <View style={styles.storyControlsRow}>
-                <View style={[styles.controlGroup, themedStyles.controlGroup]}>
+              <View style={[styles.storyControlsRow, rtlRow]}>
+                <View style={[styles.controlGroup, themedStyles.controlGroup, rtlRow]}>
                   <TouchableOpacity style={[styles.miniBtn, themedStyles.miniBtn]} onPress={() => setStoryFontSize(prev => Math.max(14, prev - 2))} activeOpacity={0.7}>
                     <Text style={[styles.miniBtnText, themedStyles.miniBtnText]}>A-</Text>
                   </TouchableOpacity>
@@ -2715,7 +2784,7 @@ export default function HomeScreen() {
                   </TouchableOpacity>
                 </View>
 
-                <View style={[styles.controlGroup, themedStyles.controlGroup]}>
+                <View style={[styles.controlGroup, themedStyles.controlGroup, rtlRow]}>
                   <TouchableOpacity
                     style={[styles.miniBtn, themedStyles.miniBtn, storyFontWeight === 'bold' && styles.activeMiniBtn]}
                     onPress={() => setStoryFontWeight(prev => prev === 'bold' ? 'normal' : 'bold')}
@@ -2732,7 +2801,7 @@ export default function HomeScreen() {
                   </TouchableOpacity>
                 </View>
 
-                <View style={[styles.controlGroup, themedStyles.controlGroup]}>
+                <View style={[styles.controlGroup, themedStyles.controlGroup, rtlRow]}>
                   {(['left', 'center', 'right'] as const).map(align => (
                     <TouchableOpacity
                       key={align}
@@ -2753,7 +2822,7 @@ export default function HomeScreen() {
 
             {storyEditorTab === 'style' && (
               <>
-                <View style={styles.colorPaletteRow}>
+                <View style={[styles.colorPaletteRow, rtlRow]}>
                   {['#ffffff', '#09090B', '#EAB308', '#EF4444', '#22C55E', '#3B82F6', '#EC4899'].map(color => (
                     <TouchableOpacity
                       key={color}
@@ -2764,41 +2833,41 @@ export default function HomeScreen() {
                   ))}
                 </View>
 
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.bgOptionsRow}>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.bgOptionsRow} contentContainerStyle={rtlRow}>
                   <TouchableOpacity
                     style={[styles.bgOptionChip, themedStyles.bgOptionChip, storyBgColor === 'rgba(9,9,11,0.72)' && themedStyles.activeBgChip]}
                     onPress={() => setStoryBgColor('rgba(9,9,11,0.72)')}
                   >
-                    <Text style={[styles.bgOptionText, themedStyles.bgOptionText]}>Dark Pill</Text>
+                    <Text style={[styles.bgOptionText, themedStyles.bgOptionText]}>{tr('home_darkPill', 'Dark Pill')}</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
                     style={[styles.bgOptionChip, themedStyles.bgOptionChip, storyBgColor === 'rgba(255,255,255,0.88)' && themedStyles.activeBgChip]}
                     onPress={() => setStoryBgColor('rgba(255,255,255,0.88)')}
                   >
-                    <Text style={[styles.bgOptionText, { color: '#09090B' }]}>Light Pill</Text>
+                    <Text style={[styles.bgOptionText, { color: '#09090B' }]}>{tr('home_lightPill', 'Light Pill')}</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
                     style={[styles.bgOptionChip, themedStyles.bgOptionChip, storyBgColor === 'rgba(234,179,8,0.9)' && themedStyles.activeBgChip]}
                     onPress={() => setStoryBgColor('rgba(234,179,8,0.9)')}
                   >
-                    <Text style={[styles.bgOptionText, { color: '#09090B' }]}>Gold Pill</Text>
+                    <Text style={[styles.bgOptionText, { color: '#09090B' }]}>{tr('home_goldPill', 'Gold Pill')}</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
                     style={[styles.bgOptionChip, themedStyles.bgOptionChip, storyBgColor === 'transparent' && themedStyles.activeBgChip]}
                     onPress={() => setStoryBgColor('transparent')}
                   >
-                    <Text style={[styles.bgOptionText, themedStyles.bgOptionText]}>Transparent</Text>
+                    <Text style={[styles.bgOptionText, themedStyles.bgOptionText]}>{tr('home_transparentPill', 'Transparent')}</Text>
                   </TouchableOpacity>
                 </ScrollView>
               </>
             )}
 
             {storyEditorTab === 'frame' && (
-              <View style={styles.storyControlsRow}>
+              <View style={[styles.storyControlsRow, rtlRow]}>
                 {([
-                  { id: 'full', label: 'Edge-to-Edge' },
-                  { id: 'rounded', label: 'Rounded' },
-                  { id: 'framed', label: 'Showcase' },
+                  { id: 'full', label: tr('home_frameEdgeToEdge', 'Edge-to-Edge') },
+                  { id: 'rounded', label: tr('home_frameRounded', 'Rounded') },
+                  { id: 'framed', label: tr('home_frameShowcase', 'Showcase') },
                 ] as const).map(frame => (
                   <TouchableOpacity
                     key={frame.id}
@@ -2861,7 +2930,7 @@ export default function HomeScreen() {
                 <View style={styles.storyViewerScrollContentContainer}>
                   <View style={[styles.storyViewerCard, themedStyles.modalContentCenter]}>
 
-                    <View style={[styles.storyProgressBarsRow, { backgroundColor: palette.border }]}>
+                    <View style={[styles.storyProgressBarsRow, { backgroundColor: palette.border }, rtlRow]}>
                       {currentGroup.stories.map((st, idx) => {
                         let widthInterpolate: any = 0;
                         if (idx < activeStoryInGroupIndex) widthInterpolate = '100%';
@@ -2882,9 +2951,9 @@ export default function HomeScreen() {
                       })}
                     </View>
 
-                    <View style={styles.storyHeaderUserRow}>
+                    <View style={[styles.storyHeaderUserRow, rtlRow]}>
                       <TouchableOpacity
-                        style={styles.storyHeaderUserBtn}
+                        style={[styles.storyHeaderUserBtn, rtlRow]}
                         onPress={() => openUserProfileById(currentGroup.userUid, currentGroup.name)}
                         hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                         activeOpacity={0.75}
@@ -2898,9 +2967,9 @@ export default function HomeScreen() {
                             textStyle={{ fontSize: 11 }}
                           />
                         </View>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                        <View style={[{ flexDirection: 'row', alignItems: 'center', gap: 4 }, rtlRow]}>
                           <Text style={[styles.fullStoryName, themedStyles.postUserName]}>
-                            {currentGroup.name} {isStoryMine ? '(me)' : ''}
+                            {currentGroup.name} {isStoryMine ? tr('home_meSuffix', '(me)') : ''}
                           </Text>
                           {headerUserObj?.isVip && <Ionicons name="checkmark-circle" size={13} color={palette.accent} />}
                         </View>
@@ -2910,7 +2979,12 @@ export default function HomeScreen() {
 
                     <View style={styles.fullStoryMediaBox}>
                       {isStoryVideo ? (
-                        <StoryVideoPlayer key={currentStory.id} uri={currentStory.imageUrl} isActive={isScreenFocused && activeGroupIndex !== null && storyInsightsModal === null} />
+                        <StoryVideoPlayer
+                          key={currentStory.id}
+                          uri={currentStory.imageUrl}
+                          isActive={isScreenFocused && activeGroupIndex !== null && storyInsightsModal === null}
+                          unavailableLabel={tr('home_storyVideoUnavailable', 'Story video unavailable')}
+                        />
                       ) : (
                         <SafeImage
                           uri={currentStory.imageUrl}
@@ -2949,29 +3023,29 @@ export default function HomeScreen() {
                     {/* Two Clean Buttons for Own Story */}
                     {isStoryMine ? (
                       <View
-                        style={styles.twoButtonsStoryBar}
+                        style={[styles.twoButtonsStoryBar, rtlRow]}
                         onStartShouldSetResponder={() => true}
                         onResponderTerminationRequest={() => false}
                       >
                         <TouchableOpacity
-                          style={[styles.storyCleanActionBtn, themedStyles.storyLikeRow]}
+                          style={[styles.storyCleanActionBtn, themedStyles.storyLikeRow, rtlRow]}
                           onPress={() => openMyStoryInsights('views', currentStory.id)}
                           activeOpacity={0.8}
                         >
                           <Ionicons name="eye-outline" size={18} color={palette.accent} />
                           <Text style={[styles.storyCleanActionBtnText, { color: palette.textPrimary }]}>
-                            Views ({storyViewersList.length})
+                            {tr('home_viewsLabel', 'Views')} ({storyViewersList.length})
                           </Text>
                         </TouchableOpacity>
 
                         <TouchableOpacity
-                          style={[styles.storyCleanActionBtn, themedStyles.storyLikeRow]}
+                          style={[styles.storyCleanActionBtn, themedStyles.storyLikeRow, rtlRow]}
                           onPress={() => openMyStoryInsights('engagement', currentStory.id)}
                           activeOpacity={0.8}
                         >
                           <Ionicons name="heart-outline" size={18} color={palette.danger} />
                           <Text style={[styles.storyCleanActionBtnText, { color: palette.textPrimary }]}>
-                            Likes & Replies ({totalEngagementCount})
+                            {tr('home_likesAndRepliesLabel', 'Likes & Replies')} ({totalEngagementCount})
                           </Text>
                         </TouchableOpacity>
                       </View>
@@ -2980,21 +3054,21 @@ export default function HomeScreen() {
                         style={{ alignItems: 'center', marginTop: 10, width: '100%', paddingHorizontal: 15, zIndex: 30 }}
                         onStartShouldSetResponder={() => true}
                       >
-                        <TouchableOpacity style={[styles.storyLikeRow, themedStyles.storyLikeRow]} onPress={() => toggleStoryLike(currentStory.id)} activeOpacity={0.8}>
+                        <TouchableOpacity style={[styles.storyLikeRow, themedStyles.storyLikeRow, rtlRow]} onPress={() => toggleStoryLike(currentStory.id)} activeOpacity={0.8}>
                           <Ionicons name={isStoryLiked ? "heart" : "heart-outline"} size={20} color={isStoryLiked ? palette.danger : palette.textPrimary} />
-                          <Text style={{ color: palette.textPrimary, fontSize: 13, fontWeight: 'bold' }}>{storyLikesList.length} Likes</Text>
+                          <Text style={{ color: palette.textPrimary, fontSize: 13, fontWeight: 'bold' }}>{storyLikesList.length} {tr('home_likesLabel', 'Likes')}</Text>
                         </TouchableOpacity>
                       </View>
                     )}
 
                     {!isStoryMine && (
                       <View
-                        style={[styles.storyCommentInputRow, { zIndex: 30 }]}
+                        style={[styles.storyCommentInputRow, rtlRow, { zIndex: 30 }]}
                         onStartShouldSetResponder={() => true}
                       >
                         <TextInput
-                          style={[styles.storyCommentInputField, themedStyles.commentInput]}
-                          placeholder="Reply to story..."
+                          style={[styles.storyCommentInputField, themedStyles.commentInput, rtlTextAlign]}
+                          placeholder={tr('home_replyToStoryPlaceholder', 'Reply to story...')}
                           placeholderTextColor={palette.textMuted}
                           value={storyCommentInput}
                           onChangeText={setStoryCommentInput}
@@ -3044,9 +3118,11 @@ export default function HomeScreen() {
       >
         <View style={[styles.modalOverlayCenter, themedStyles.modalOverlayCenter]}>
           <View style={[styles.modalContentCenter, themedStyles.modalContentCenter]}>
-            <View style={styles.modalHeader}>
-              <Text style={[styles.modalTitle, themedStyles.modalTitle]}>
-                {storyInsightsModal === 'views' ? 'Story Views' : 'Likes & Replies'}
+            <View style={[styles.modalHeader, rtlRow]}>
+              <Text style={[styles.modalTitle, themedStyles.modalTitle, rtlTextAlign]}>
+                {storyInsightsModal === 'views'
+                  ? tr('home_storyViewsTitle', 'Story Views')
+                  : tr('home_likesAndRepliesLabel', 'Likes & Replies')}
               </Text>
               <TouchableOpacity
                 onPress={closeMyStoryInsights}
@@ -3066,7 +3142,7 @@ export default function HomeScreen() {
                   <ScrollView style={{ maxHeight: 340 }} showsVerticalScrollIndicator={false}>
                     {storyViewersList.length === 0 ? (
                       <Text style={{ color: palette.textMuted, fontSize: 13, textAlign: 'center', paddingVertical: 24 }}>
-                        No views yet.
+                        {tr('home_noViewsYet', 'No views yet.')}
                       </Text>
                     ) : (
                       storyViewersList.map(viewerUid => {
@@ -3075,11 +3151,11 @@ export default function HomeScreen() {
                         return (
                           <TouchableOpacity
                             key={viewerUid}
-                            style={[styles.listItem, themedStyles.listItem]}
+                            style={[styles.listItem, themedStyles.listItem, rtlRow]}
                             onPress={() => openUserProfileById(viewerUser.uid, viewerUser.name)}
                             activeOpacity={0.8}
                           >
-                            <View style={[styles.listAvatar, themedStyles.avatarPlaceholder]}>
+                            <View style={[styles.listAvatar, themedStyles.avatarPlaceholder, isRTL ? { marginRight: 0, marginLeft: 12 } : null]}>
                               <SafeImage
                                 uri={viewerUser.avatar}
                                 style={{ width: 36, height: 36, borderRadius: 18 }}
@@ -3089,13 +3165,13 @@ export default function HomeScreen() {
                               />
                             </View>
                             <View style={{ flex: 1 }}>
-                              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                                <Text style={[styles.listName, themedStyles.listName]}>{viewerUser.name}</Text>
+                              <View style={[{ flexDirection: 'row', alignItems: 'center', gap: 4 }, rtlRow]}>
+                                <Text style={[styles.listName, themedStyles.listName, rtlTextAlign]}>{viewerUser.name}</Text>
                                 {viewerUser.isVip && <Ionicons name="checkmark-circle" size={14} color={palette.accent} />}
                               </View>
-                              <Text style={[styles.listCity, themedStyles.listCity]}>{formatCountryCityAge(viewerUser)}</Text>
+                              <Text style={[styles.listCity, themedStyles.listCity, rtlTextAlign]}>{formatCountryCityAge(viewerUser)}</Text>
                             </View>
-                            <Ionicons name="chevron-forward" size={16} color={palette.textMuted} />
+                            <Ionicons name={isRTL ? 'chevron-back' : 'chevron-forward'} size={16} color={palette.textMuted} />
                           </TouchableOpacity>
                         );
                       })
@@ -3106,11 +3182,11 @@ export default function HomeScreen() {
 
               return (
                 <ScrollView style={{ maxHeight: 360 }} showsVerticalScrollIndicator={false}>
-                  <Text style={{ color: palette.accent, fontSize: 13, fontWeight: '800', marginBottom: 8 }}>
-                    Likes ({storyLikesList.length})
+                  <Text style={[{ color: palette.accent, fontSize: 13, fontWeight: '800', marginBottom: 8 }, rtlTextAlign]}>
+                    {tr('home_likesLabel', 'Likes')} ({storyLikesList.length})
                   </Text>
                   {storyLikesList.length === 0 ? (
-                    <Text style={{ color: palette.textMuted, fontSize: 12, marginBottom: 14 }}>No likes yet.</Text>
+                    <Text style={[{ color: palette.textMuted, fontSize: 12, marginBottom: 14 }, rtlTextAlign]}>{tr('home_noLikesYet', 'No likes yet.')}</Text>
                   ) : (
                     <View style={{ marginBottom: 14 }}>
                       {storyLikesList.map(likerUid => {
@@ -3119,11 +3195,11 @@ export default function HomeScreen() {
                         return (
                           <TouchableOpacity
                             key={likerUid}
-                            style={[styles.listItem, themedStyles.listItem]}
+                            style={[styles.listItem, themedStyles.listItem, rtlRow]}
                             onPress={() => openUserProfileById(likerUser.uid, likerUser.name)}
                             activeOpacity={0.8}
                           >
-                            <View style={[styles.listAvatar, themedStyles.avatarPlaceholder]}>
+                            <View style={[styles.listAvatar, themedStyles.avatarPlaceholder, isRTL ? { marginRight: 0, marginLeft: 12 } : null]}>
                               <SafeImage
                                 uri={likerUser.avatar}
                                 style={{ width: 34, height: 34, borderRadius: 17 }}
@@ -3133,8 +3209,8 @@ export default function HomeScreen() {
                               />
                             </View>
                             <View style={{ flex: 1 }}>
-                              <Text style={[styles.listName, themedStyles.listName]}>{likerUser.name}</Text>
-                              <Text style={[styles.listCity, themedStyles.listCity]}>{formatCountryCityAge(likerUser)}</Text>
+                              <Text style={[styles.listName, themedStyles.listName, rtlTextAlign]}>{likerUser.name}</Text>
+                              <Text style={[styles.listCity, themedStyles.listCity, rtlTextAlign]}>{formatCountryCityAge(likerUser)}</Text>
                             </View>
                             <Ionicons name="heart" size={16} color={palette.danger} />
                           </TouchableOpacity>
@@ -3143,17 +3219,17 @@ export default function HomeScreen() {
                     </View>
                   )}
 
-                  <Text style={{ color: palette.accent, fontSize: 13, fontWeight: '800', marginBottom: 8 }}>
-                    Replies ({storyCommentsList.length})
+                  <Text style={[{ color: palette.accent, fontSize: 13, fontWeight: '800', marginBottom: 8 }, rtlTextAlign]}>
+                    {tr('home_repliesLabel', 'Replies')} ({storyCommentsList.length})
                   </Text>
                   {storyCommentsList.length === 0 ? (
-                    <Text style={{ color: palette.textMuted, fontSize: 12 }}>No replies yet.</Text>
+                    <Text style={[{ color: palette.textMuted, fontSize: 12 }, rtlTextAlign]}>{tr('home_noRepliesYet', 'No replies yet.')}</Text>
                   ) : (
                     storyCommentsList.map(sc => (
                       <View key={sc.id} style={[styles.listItem, themedStyles.listItem]}>
                         <View style={{ flex: 1 }}>
-                          <Text style={{ color: palette.accent, fontWeight: '700', fontSize: 12, marginBottom: 2 }}>{sc.user}</Text>
-                          <Text style={[styles.listName, themedStyles.listName]}>{sc.text}</Text>
+                          <Text style={[{ color: palette.accent, fontWeight: '700', fontSize: 12, marginBottom: 2 }, rtlTextAlign]}>{sc.user}</Text>
+                          <Text style={[styles.listName, themedStyles.listName, rtlTextAlign]}>{sc.text}</Text>
                         </View>
                       </View>
                     ))
@@ -3170,10 +3246,10 @@ export default function HomeScreen() {
         <View style={[styles.modalOverlayCenter, themedStyles.modalOverlayCenter]}>
           <View style={[styles.modalContentHomeStyle, themedStyles.modalContentHomeStyle]}>
 
-            <View style={styles.modalHeader}>
-              <View>
-                <Text style={styles.homeCategory}>Player Profile</Text>
-                <Text style={[styles.appTitle, themedStyles.appTitle]}>World <Text style={{ color: palette.accent }}>Sports</Text></Text>
+            <View style={[styles.modalHeader, rtlRow]}>
+              <View style={{ alignItems: isRTL ? 'flex-end' : 'flex-start' }}>
+                <Text style={[styles.homeCategory, rtlTextAlign]}>{tr('home_playerProfileLabel', 'Player Profile')}</Text>
+                <Text style={[styles.appTitle, themedStyles.appTitle, rtlTextAlign]}>World <Text style={{ color: palette.accent }}>Sports</Text></Text>
               </View>
               <TouchableOpacity
                 onPress={() => {
@@ -3214,18 +3290,18 @@ export default function HomeScreen() {
                     />
                   </TouchableOpacity>
 
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 }}>
+                  <View style={[{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 }, rtlRow]}>
                     <Text style={[styles.profileName, themedStyles.postUserName]}>{targetProfileUser.name}</Text>
                     {targetProfileUser.isVip && <Ionicons name="checkmark-circle" size={18} color={palette.accent} />}
                     {targetProfileUser.isPrivate && <Ionicons name="lock-closed" size={14} color={palette.danger} />}
                   </View>
 
                   {!isAnyBlockBetweenUs && (
-                    <View style={styles.sportsTagsRow}>
+                    <View style={[styles.sportsTagsRow, rtlRow]}>
                       {targetSportsList.map((sport: string, index: number) => (
-                        <View key={index} style={[styles.sportTagBadge, themedStyles.sportTagBadge]}>
+                        <View key={index} style={[styles.sportTagBadge, themedStyles.sportTagBadge, rtlRow]}>
                           <Ionicons name={getSportIconName(sport)} size={12} color={palette.accent} />
-                          <Text style={styles.sportTagText}>{sport}</Text>
+                          <Text style={styles.sportTagText}>{translateSportName(sport)}</Text>
                         </View>
                       ))}
                     </View>
@@ -3239,14 +3315,14 @@ export default function HomeScreen() {
                 </View>
 
                 {!isAnyBlockBetweenUs && (
-                  <View style={[styles.statsRow, themedStyles.statsRow]}>
+                  <View style={[styles.statsRow, themedStyles.statsRow, rtlRow]}>
                     <TouchableOpacity
                       style={styles.statBox}
                       onPress={() => setTargetActiveModalList('followers')}
                       activeOpacity={0.8}
                     >
                       <Text style={[styles.statNumber, { color: palette.accent }]}>{targetProfileUser.followers?.length || 0}</Text>
-                      <Text style={[styles.statLabel, themedStyles.postUserMeta]}>Followers</Text>
+                      <Text style={[styles.statLabel, themedStyles.postUserMeta]}>{tr('home_followersLabel', 'Followers')}</Text>
                     </TouchableOpacity>
 
                     <TouchableOpacity
@@ -3255,12 +3331,12 @@ export default function HomeScreen() {
                       activeOpacity={0.8}
                     >
                       <Text style={[styles.statNumber, { color: palette.accent }]}>{targetProfileUser.following?.length || 0}</Text>
-                      <Text style={[styles.statLabel, themedStyles.postUserMeta]}>Following</Text>
+                      <Text style={[styles.statLabel, themedStyles.postUserMeta]}>{tr('home_followingLabel', 'Following')}</Text>
                     </TouchableOpacity>
 
                     <View style={styles.statBox}>
                       <Text style={[styles.statNumber, { color: palette.accent }]}>{targetUserPosts.length}</Text>
-                      <Text style={[styles.statLabel, themedStyles.postUserMeta]}>Posts</Text>
+                      <Text style={[styles.statLabel, themedStyles.postUserMeta]}>{tr('home_postsLabel', 'Posts')}</Text>
                     </View>
                   </View>
                 )}
@@ -3283,7 +3359,11 @@ export default function HomeScreen() {
                           isApprovedFollower && styles.profileFollowingBtnText,
                           hasRequestedFollow && { color: palette.textPrimary }
                         ]}>
-                          {isApprovedFollower ? 'Following' : hasRequestedFollow ? 'Requested' : 'Follow Player'}
+                          {isApprovedFollower
+                            ? tr('home_followingBtn', 'Following')
+                            : hasRequestedFollow
+                              ? tr('home_requestedBtn', 'Requested')
+                              : tr('home_followPlayerBtn', 'Follow Player')}
                         </Text>
                       </TouchableOpacity>
                     )}
@@ -3293,6 +3373,7 @@ export default function HomeScreen() {
                         style={[
                           styles.blockProfileBtn,
                           themedStyles.blockProfileBtn,
+                          rtlRow,
                           isTargetBlockedByMe && [styles.secondaryActionChip, themedStyles.secondaryActionChip],
                         ]}
                         onPress={handleToggleBlockTargetUser}
@@ -3310,7 +3391,7 @@ export default function HomeScreen() {
                             isTargetBlockedByMe && { color: palette.textPrimary },
                           ]}
                         >
-                          {isTargetBlockedByMe ? 'Unblock' : 'Block'}
+                          {isTargetBlockedByMe ? tr('home_unblockAction', 'Unblock') : tr('home_blockAction', 'Block')}
                         </Text>
                       </TouchableOpacity>
                     )}
@@ -3321,28 +3402,30 @@ export default function HomeScreen() {
                   <View style={[styles.privateAccountBox, themedStyles.privateAccountBox]}>
                     <Ionicons name="ban" size={40} color={palette.danger} style={{ marginBottom: 8 }} />
                     <Text style={[styles.privateAccountTitle, themedStyles.postUserName]}>
-                      {isTargetBlockedByMe ? 'You Blocked This User' : 'Content Unavailable'}
+                      {isTargetBlockedByMe
+                        ? tr('home_youBlockedUserTitle', 'You Blocked This User')
+                        : tr('home_contentUnavailableTitle', 'Content Unavailable')}
                     </Text>
                     <Text style={[styles.privateAccountText, themedStyles.postUserMeta]}>
                       {isTargetBlockedByMe
-                        ? 'Unblock this user to view their profile or posts.'
-                        : 'You cannot view this profile.'}
+                        ? tr('home_youBlockedUserBody', 'Unblock this user to view their profile or posts.')
+                        : tr('home_contentUnavailableBody', 'You cannot view this profile.')}
                     </Text>
                   </View>
                 ) : canViewFullProfile ? (
                   <>
-                    <View style={[styles.postsSectionHeader, themedStyles.postsSectionHeader]}>
+                    <View style={[styles.postsSectionHeader, themedStyles.postsSectionHeader, rtlRow]}>
                       <Ionicons name="grid-outline" size={18} color={palette.accent} />
-                      <Text style={[styles.sectionTitle, themedStyles.postUserName]}>Player Posts</Text>
+                      <Text style={[styles.sectionTitle, themedStyles.postUserName]}>{tr('home_playerPostsTitle', 'Player Posts')}</Text>
                     </View>
 
                     {targetUserPosts.length === 0 ? (
                       <View style={[styles.emptyPostsBox, themedStyles.emptyPostsBox]}>
                         <Ionicons name="images-outline" size={32} color={palette.textMuted} />
-                        <Text style={[styles.emptyPostsText, themedStyles.postTime]}>No posts shared yet by this user.</Text>
+                        <Text style={[styles.emptyPostsText, themedStyles.postTime]}>{tr('home_noPlayerPosts', 'No posts shared yet by this user.')}</Text>
                       </View>
                     ) : (
-                      <View style={styles.postsGrid}>
+                      <View style={[styles.postsGrid, rtlRow]}>
                         {targetUserPosts.map(post => {
                           const isVid = post.mediaType === 'video';
                           return (
@@ -3374,7 +3457,7 @@ export default function HomeScreen() {
                                 <View style={[styles.postThumbnailImage, styles.textPostThumbnail, themedStyles.avatarPlaceholder]}>
                                   <Ionicons name="document-text-outline" size={22} color={palette.accent} />
                                   <Text style={[styles.postThumbnailText, themedStyles.postText]} numberOfLines={5}>
-                                    {post.text || 'Text post'}
+                                    {post.text || tr('home_textPostFallback', 'Text post')}
                                   </Text>
                                 </View>
                               )}
@@ -3387,8 +3470,8 @@ export default function HomeScreen() {
                 ) : (
                   <View style={[styles.privateAccountBox, themedStyles.privateAccountBox]}>
                     <Ionicons name="lock-closed" size={40} color={palette.accent} style={{ marginBottom: 8 }} />
-                    <Text style={[styles.privateAccountTitle, themedStyles.postUserName]}>This Account is Private</Text>
-                    <Text style={[styles.privateAccountText, themedStyles.postUserMeta]}>Follow this account to see their photos and videos.</Text>
+                    <Text style={[styles.privateAccountTitle, themedStyles.postUserName]}>{tr('home_privateAccountTitle', 'This Account is Private')}</Text>
+                    <Text style={[styles.privateAccountText, themedStyles.postUserMeta]}>{tr('home_privateAccountBody', 'Follow this account to see their photos and videos.')}</Text>
                   </View>
                 )}
 
@@ -3403,8 +3486,8 @@ export default function HomeScreen() {
       <Modal visible={!!selectedPostModal} animationType="slide" transparent={true} onRequestClose={() => setSelectedPostModal(null)}>
         <View style={[styles.modalOverlayCenter, themedStyles.modalOverlayCenter]}>
           <View style={[styles.modalContentHomeStyle, themedStyles.modalContentHomeStyle]}>
-            <View style={styles.modalHeader}>
-              <Text style={[styles.modalTitle, themedStyles.modalTitle]}>Post Details</Text>
+            <View style={[styles.modalHeader, rtlRow]}>
+              <Text style={[styles.modalTitle, themedStyles.modalTitle, rtlTextAlign]}>{tr('home_postDetailsTitle', 'Post Details')}</Text>
               <TouchableOpacity onPress={() => setSelectedPostModal(null)} activeOpacity={0.8} style={[styles.closeHomeModalBtn, themedStyles.closeHomeModalBtn]}>
                 <Ionicons name="close" size={22} color={palette.textPrimary} />
               </TouchableOpacity>
@@ -3418,7 +3501,7 @@ export default function HomeScreen() {
               return (
                 <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 30 }} nestedScrollEnabled={true}>
                   <View style={[styles.postCard, themedStyles.postCard]}>
-                    <View style={styles.postHeader}>
+                    <View style={[styles.postHeader, rtlRow]}>
                       <TouchableOpacity
                         style={[styles.postAvatarBox, themedStyles.avatarPlaceholder]}
                         onPress={() => openUserProfileById(selectedPostModal.userId, selectedPostModal.authorName)}
@@ -3433,29 +3516,29 @@ export default function HomeScreen() {
                         />
                       </TouchableOpacity>
 
-                      <View style={styles.postUserInfo}>
+                      <View style={[styles.postUserInfo, { alignItems: isRTL ? 'flex-end' : 'flex-start' }]}>
                         <TouchableOpacity
                           onPress={() => openUserProfileById(selectedPostModal.userId, selectedPostModal.authorName)}
                           hitSlop={{ top: 8, bottom: 8, left: 4, right: 8 }}
                           activeOpacity={0.75}
                         >
-                          <View style={styles.authorNameRow}>
+                          <View style={[styles.authorNameRow, rtlRow]}>
                             <Text style={[styles.postUserName, themedStyles.postUserName]}>{selectedPostModal.authorName}</Text>
                             {modalAuthorObj?.isVip && <Ionicons name="checkmark-circle" size={14} color={palette.accent} />}
                           </View>
                         </TouchableOpacity>
-                        <View style={styles.postMetaSubRow}>
+                        <View style={[styles.postMetaSubRow, rtlRow]}>
                           <Text style={[styles.postTime, themedStyles.postTime]} numberOfLines={1}>
                             {getTimeAgo(selectedPostModal.createdAt)}
                           </Text>
                         </View>
                       </View>
 
-                      <View style={styles.postHeaderRight}>
+                      <View style={[styles.postHeaderRight, rtlRow]}>
                         {selectedPostModal.sport && (
-                          <View style={[styles.sportBadge, themedStyles.sportBadge]}>
+                          <View style={[styles.sportBadge, themedStyles.sportBadge, rtlRow]}>
                             <Ionicons name={getSportIconName(selectedPostModal.sport)} size={12} color={palette.accent} />
-                            <Text style={styles.sportBadgeText}>{selectedPostModal.sport}</Text>
+                            <Text style={styles.sportBadgeText}>{translateSportName(selectedPostModal.sport)}</Text>
                           </View>
                         )}
 
@@ -3469,13 +3552,18 @@ export default function HomeScreen() {
                       </View>
                     </View>
 
-                    <Text style={[styles.postText, themedStyles.postText]}>{selectedPostModal.text}</Text>
+                    <Text style={[styles.postText, themedStyles.postText, rtlTextAlign]}>{selectedPostModal.text}</Text>
 
                     {selectedPostModal.imageUrl ? (
                       <TouchableWithoutFeedback onPress={() => handleDoubleTap(selectedPostModal.id)}>
                         <View style={[styles.postImageBox, themedStyles.postImageBox]}>
                           {selectedPostModal.mediaType === 'video' ? (
-                            <PostVideoPlayer key={`modal_${selectedPostModal.id}`} uri={selectedPostModal.imageUrl} isActive={true} />
+                            <PostVideoPlayer
+                              key={`modal_${selectedPostModal.id}`}
+                              uri={selectedPostModal.imageUrl}
+                              isActive={true}
+                              unavailableLabel={tr('home_videoUnavailable', 'Video unavailable')}
+                            />
                           ) : (
                             <SafeImage
                               uri={selectedPostModal.imageUrl}
@@ -3489,21 +3577,21 @@ export default function HomeScreen() {
                       </TouchableWithoutFeedback>
                     ) : null}
 
-                    <View style={[styles.postActionsRow, themedStyles.postActionsRow]}>
-                      <TouchableOpacity style={styles.actionBtn} onPress={() => toggleLike(selectedPostModal.id)} activeOpacity={0.7}>
+                    <View style={[styles.postActionsRow, themedStyles.postActionsRow, rtlRow]}>
+                      <TouchableOpacity style={[styles.actionBtn, rtlRow]} onPress={() => toggleLike(selectedPostModal.id)} activeOpacity={0.7}>
                         <Ionicons
                           name={selectedPostModal.isLiked ? "heart" : "heart-outline"}
                           size={20}
                           color={selectedPostModal.isLiked ? palette.danger : palette.textMuted}
                         />
                         <Text style={[styles.actionText, themedStyles.actionText, selectedPostModal.isLiked && { color: palette.danger, fontWeight: 'bold' }]}>
-                          {selectedPostModal.likes} Likes
+                          {selectedPostModal.likes} {tr('home_likesLabel', 'Likes')}
                         </Text>
                       </TouchableOpacity>
 
-                      <TouchableOpacity style={styles.actionBtn} onPress={() => { setSelectedPostModal(null); setCommentsModalPost(selectedPostModal); }} activeOpacity={0.7}>
+                      <TouchableOpacity style={[styles.actionBtn, rtlRow]} onPress={() => { setSelectedPostModal(null); setCommentsModalPost(selectedPostModal); }} activeOpacity={0.7}>
                         <Ionicons name="chatbubble-outline" size={18} color={palette.textMuted} />
-                        <Text style={[styles.actionText, themedStyles.actionText]}>{selectedPostModal.comments.length} Comments</Text>
+                        <Text style={[styles.actionText, themedStyles.actionText]}>{selectedPostModal.comments.length} {tr('home_commentsLabel', 'Comments')}</Text>
                       </TouchableOpacity>
                     </View>
 
@@ -3535,9 +3623,11 @@ export default function HomeScreen() {
       <Modal visible={!!targetActiveModalList} animationType="slide" transparent={true} onRequestClose={() => setTargetActiveModalList(null)}>
         <View style={[styles.modalOverlayCenter, themedStyles.modalOverlayCenter]}>
           <View style={[styles.modalContentCenter, themedStyles.modalContentCenter]}>
-            <View style={styles.modalHeader}>
-              <Text style={[styles.modalTitle, themedStyles.modalTitle]}>
-                {targetActiveModalList === 'followers' ? 'Followers' : 'Following'}
+            <View style={[styles.modalHeader, rtlRow]}>
+              <Text style={[styles.modalTitle, themedStyles.modalTitle, rtlTextAlign]}>
+                {targetActiveModalList === 'followers'
+                  ? tr('home_followersLabel', 'Followers')
+                  : tr('home_followingLabel', 'Following')}
               </Text>
               <TouchableOpacity onPress={() => setTargetActiveModalList(null)} activeOpacity={0.8}>
                 <Ionicons name="close" size={24} color={palette.textPrimary} />
@@ -3550,11 +3640,11 @@ export default function HomeScreen() {
                 .map((item: any) => (
                   <TouchableOpacity
                     key={item.uid}
-                    style={[styles.listItem, themedStyles.listItem]}
+                    style={[styles.listItem, themedStyles.listItem, rtlRow]}
                     onPress={() => openUserProfileById(item.uid, item.name)}
                     activeOpacity={0.85}
                   >
-                    <View style={[styles.listAvatar, themedStyles.avatarPlaceholder]}>
+                    <View style={[styles.listAvatar, themedStyles.avatarPlaceholder, isRTL ? { marginRight: 0, marginLeft: 12 } : null]}>
                       <SafeImage
                         uri={item.avatar}
                         style={{ width: 36, height: 36, borderRadius: 18 }}
@@ -3564,15 +3654,15 @@ export default function HomeScreen() {
                       />
                     </View>
                     <View style={{ flex: 1 }}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                        <Text style={[styles.listName, themedStyles.listName]}>{item.name}</Text>
+                      <View style={[{ flexDirection: 'row', alignItems: 'center', gap: 4 }, rtlRow]}>
+                        <Text style={[styles.listName, themedStyles.listName, rtlTextAlign]}>{item.name}</Text>
                         {item.isVip && <Ionicons name="checkmark-circle" size={14} color={palette.accent} />}
                       </View>
-                      <Text style={[styles.listCity, themedStyles.listCity]}>
+                      <Text style={[styles.listCity, themedStyles.listCity, rtlTextAlign]}>
                         {formatCountryCityAge(item)}
                       </Text>
                     </View>
-                    <Ionicons name="chevron-forward" size={18} color={palette.textMuted} />
+                    <Ionicons name={isRTL ? 'chevron-back' : 'chevron-forward'} size={18} color={palette.textMuted} />
                   </TouchableOpacity>
                 ))}
             </ScrollView>
@@ -3593,14 +3683,14 @@ export default function HomeScreen() {
       >
         <View style={[styles.modalOverlayCenter, themedStyles.modalOverlayCenter]}>
           <View style={[styles.proCreatePostCard, themedStyles.modalContentCenter]}>
-            <View style={[styles.proCreateHeader, themedStyles.postActionsRow]}>
-              <View style={styles.proCreateTitleGroup}>
+            <View style={[styles.proCreateHeader, themedStyles.postActionsRow, rtlRow]}>
+              <View style={[styles.proCreateTitleGroup, rtlRow]}>
                 <View style={[styles.proCreateIconBadge, { backgroundColor: palette.bgElevated, borderColor: palette.border }]}>
                   <Ionicons name="create-outline" size={18} color={palette.accent} />
                 </View>
-                <View>
-                  <Text style={[styles.proCreateTitle, themedStyles.modalTitle]}>Create Post</Text>
-                  <Text style={[styles.proCreateSubtitle, themedStyles.postTime]}>Share a highlight or match thought</Text>
+                <View style={{ alignItems: isRTL ? 'flex-end' : 'flex-start' }}>
+                  <Text style={[styles.proCreateTitle, themedStyles.modalTitle, rtlTextAlign]}>{tr('home_createPostTitle', 'Create Post')}</Text>
+                  <Text style={[styles.proCreateSubtitle, themedStyles.postTime, rtlTextAlign]}>{tr('home_createPostSubtitle', 'Share a highlight or match thought')}</Text>
                 </View>
               </View>
 
@@ -3615,7 +3705,7 @@ export default function HomeScreen() {
             </View>
 
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 6 }}>
-              <View style={[styles.proAuthorStrip, themedStyles.listItem]}>
+              <View style={[styles.proAuthorStrip, themedStyles.listItem, rtlRow]}>
                 <View style={[styles.proAuthorAvatar, themedStyles.avatarPlaceholder, { borderColor: palette.accent }]}>
                   <SafeImage
                     uri={liveAvatar}
@@ -3625,23 +3715,25 @@ export default function HomeScreen() {
                     textStyle={{ fontSize: 13 }}
                   />
                 </View>
-                <View style={{ flex: 1 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                <View style={{ flex: 1, alignItems: isRTL ? 'flex-end' : 'flex-start' }}>
+                  <View style={[{ flexDirection: 'row', alignItems: 'center', gap: 4 }, rtlRow]}>
                     <Text style={[styles.postUserName, themedStyles.postUserName]}>{liveName}</Text>
                     {currentUserIsVip && <Ionicons name="checkmark-circle" size={14} color={palette.accent} />}
                   </View>
-                  <Text style={[styles.postTime, themedStyles.postTime]}>Posting to {activePostSport}</Text>
+                  <Text style={[styles.postTime, themedStyles.postTime, rtlTextAlign]}>
+                    {tr('home_postingToSport', 'Posting to {{sport}}', { sport: translateSportName(activePostSport) })}
+                  </Text>
                 </View>
-                <View style={[styles.sportBadge, themedStyles.sportBadge]}>
+                <View style={[styles.sportBadge, themedStyles.sportBadge, rtlRow]}>
                   <Ionicons name={getSportIconName(activePostSport)} size={12} color={palette.accent} />
-                  <Text style={styles.sportBadgeText}>{activePostSport}</Text>
+                  <Text style={styles.sportBadgeText}>{translateSportName(activePostSport)}</Text>
                 </View>
               </View>
 
               <View style={[styles.proComposerBox, themedStyles.commentInput]}>
                 <TextInput
-                  style={[styles.proComposerInput, { color: palette.textPrimary }]}
-                  placeholder="Write your sports update, match analysis, or callout..."
+                  style={[styles.proComposerInput, { color: palette.textPrimary }, rtlTextAlign]}
+                  placeholder={tr('home_composerPlaceholder', 'Write your sports update, match analysis, or callout...')}
                   placeholderTextColor={palette.textMuted}
                   multiline
                   maxLength={500}
@@ -3653,8 +3745,8 @@ export default function HomeScreen() {
                 </View>
               </View>
 
-              <Text style={[styles.proSectionLabel, { color: palette.textPrimary }]}>Sport Category</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.proSportsScroll}>
+              <Text style={[styles.proSectionLabel, { color: palette.textPrimary }, rtlTextAlign]}>{tr('home_sportCategoryLabel', 'Sport Category')}</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.proSportsScroll, rtlRow]}>
                 {postSportOptions.map((sp) => {
                   const isSelected = activePostSport === sp;
                   return (
@@ -3664,6 +3756,7 @@ export default function HomeScreen() {
                       style={[
                         styles.proSportChip,
                         themedStyles.sportBadge,
+                        rtlRow,
                         isSelected && { backgroundColor: palette.accent, borderColor: palette.accent }
                       ]}
                       activeOpacity={0.8}
@@ -3677,7 +3770,7 @@ export default function HomeScreen() {
                         styles.proSportChipText,
                         { color: isSelected ? palette.accentTextOnButton : palette.textPrimary }
                       ]}>
-                        {sp}
+                        {translateSportName(sp)}
                       </Text>
                     </TouchableOpacity>
                   );
@@ -3690,37 +3783,37 @@ export default function HomeScreen() {
                     {newPostMediaType === 'video' ? (
                       <View style={styles.proVideoAttachedBanner}>
                         <Ionicons name="videocam" size={22} color={palette.accent} />
-                        <Text style={[styles.proVideoAttachedText, { color: palette.textPrimary }]}>Video clip ready to upload</Text>
+                        <Text style={[styles.proVideoAttachedText, { color: palette.textPrimary }]}>{tr('home_videoClipReady', 'Video clip ready to upload')}</Text>
                       </View>
                     ) : (
                       <Image source={{ uri: newPostImage }} style={styles.proMediaPreviewImg} resizeMode="cover" />
                     )}
 
-                    <View style={styles.proMediaOverlayActions}>
+                    <View style={[styles.proMediaOverlayActions, rtlRow]}>
                       <TouchableOpacity
-                        style={[styles.proMediaActionPill, { backgroundColor: palette.bgSurface, borderColor: palette.border }]}
+                        style={[styles.proMediaActionPill, { backgroundColor: palette.bgSurface, borderColor: palette.border }, rtlRow]}
                         onPress={pickPostMedia}
                         disabled={isUploadingMedia}
                         activeOpacity={0.8}
                       >
                         <Ionicons name="swap-horizontal" size={14} color={palette.accent} />
-                        <Text style={[styles.proMediaActionPillText, { color: palette.textPrimary }]}>Change</Text>
+                        <Text style={[styles.proMediaActionPillText, { color: palette.textPrimary }]}>{tr('home_changeMediaBtn', 'Change')}</Text>
                       </TouchableOpacity>
 
                       <TouchableOpacity
-                        style={[styles.proMediaActionPill, { backgroundColor: palette.bgSurface, borderColor: palette.danger }]}
+                        style={[styles.proMediaActionPill, { backgroundColor: palette.bgSurface, borderColor: palette.danger }, rtlRow]}
                         onPress={handleRemovePostMedia}
                         disabled={isUploadingMedia}
                         activeOpacity={0.8}
                       >
                         <Ionicons name="trash-outline" size={14} color={palette.danger} />
-                        <Text style={[styles.proMediaActionPillText, { color: palette.danger }]}>Remove</Text>
+                        <Text style={[styles.proMediaActionPillText, { color: palette.danger }]}>{tr('home_removeMediaBtn', 'Remove')}</Text>
                       </TouchableOpacity>
                     </View>
                   </View>
                 ) : (
                   <TouchableOpacity
-                    style={[styles.proDropzoneBtn, themedStyles.commentInput]}
+                    style={[styles.proDropzoneBtn, themedStyles.commentInput, rtlRow]}
                     onPress={pickPostMedia}
                     disabled={isUploadingMedia}
                     activeOpacity={0.8}
@@ -3728,17 +3821,17 @@ export default function HomeScreen() {
                     <View style={[styles.proDropzoneIcon, { backgroundColor: palette.bgElevated, borderColor: palette.border }]}>
                       <Ionicons name="images-outline" size={20} color={palette.accent} />
                     </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={[styles.proDropzoneTitle, { color: palette.textPrimary }]}>Add Photo or Video</Text>
-                      <Text style={[styles.proDropzoneSub, themedStyles.postTime]}>Select high-resolution media from your library</Text>
+                    <View style={{ flex: 1, alignItems: isRTL ? 'flex-end' : 'flex-start' }}>
+                      <Text style={[styles.proDropzoneTitle, { color: palette.textPrimary }, rtlTextAlign]}>{tr('home_addPhotoOrVideo', 'Add Photo or Video')}</Text>
+                      <Text style={[styles.proDropzoneSub, themedStyles.postTime, rtlTextAlign]}>{tr('home_selectMediaSub', 'Select high-resolution media from your library')}</Text>
                     </View>
-                    <Ionicons name="chevron-forward" size={18} color={palette.textMuted} />
+                    <Ionicons name={isRTL ? 'chevron-back' : 'chevron-forward'} size={18} color={palette.textMuted} />
                   </TouchableOpacity>
                 )}
               </View>
 
               <TouchableOpacity
-                style={[styles.proPublishCta, { backgroundColor: palette.accent }, isUploadingMedia && { opacity: 0.7 }]}
+                style={[styles.proPublishCta, { backgroundColor: palette.accent }, rtlRow, isUploadingMedia && { opacity: 0.7 }]}
                 onPress={handleCreatePost}
                 disabled={isUploadingMedia}
                 activeOpacity={0.85}
@@ -3748,7 +3841,7 @@ export default function HomeScreen() {
                 ) : (
                   <>
                     <Ionicons name="paper-plane-outline" size={17} color={palette.accentTextOnButton} />
-                    <Text style={[styles.publishBtnText, { color: palette.accentTextOnButton, marginBottom: 0 }]}>Publish Post</Text>
+                    <Text style={[styles.publishBtnText, { color: palette.accentTextOnButton, marginBottom: 0 }]}>{tr('home_publishPostBtn', 'Publish Post')}</Text>
                   </>
                 )}
               </TouchableOpacity>

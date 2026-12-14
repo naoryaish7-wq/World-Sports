@@ -1,9 +1,10 @@
-import React, { useEffect, useState } from 'react';
-import { StyleSheet, Text, View, ScrollView, TouchableOpacity, Image, Alert } from 'react-native';
+import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import { StyleSheet, Text, View, ScrollView, TouchableOpacity, Image, Alert, I18nManager } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { collection, query, orderBy, onSnapshot, doc, updateDoc, arrayUnion, arrayRemove } from 'firebase/firestore';
 import { db } from '../firebase';
+import { useLanguage } from '../context/LanguageContext';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 type NotificationItem = {
@@ -16,29 +17,65 @@ type NotificationItem = {
   gameId?: string; // מזהה המשחק במידת הרלוונטיות
 };
 
-const getTimeAgo = (timestamp: any) => {
-  if (!timestamp) return 'Just now';
-  try {
-    const date = timestamp.toDate ? timestamp.toDate() : new Date(timestamp);
-    const seconds = Math.floor((new Date().getTime() - date.getTime()) / 1000);
-    
-    let interval = seconds / 31536000;
-    if (interval > 1) return `${Math.floor(interval)}y ago`;
-    interval = seconds / 2592000;
-    if (interval > 1) return `${Math.floor(interval)}mo ago`;
-    interval = seconds / 86400;
-    if (interval > 1) return `${Math.floor(interval)}d ago`;
-    interval = seconds / 3600;
-    if (interval > 1) return `${Math.floor(interval)}h ago`;
-    interval = seconds / 60;
-    if (interval > 1) return `${Math.floor(interval)}m ago`;
-    return 'Just now';
-  } catch (e) {
-    return 'Recently';
-  }
-};
-
 export default function NotificationsScreen() {
+  const { language, isRTL: contextIsRTL, t } = useLanguage();
+  const isRTL = Boolean(contextIsRTL || language === 'he' || language === 'ar' || I18nManager.isRTL);
+
+  const tr = useCallback(
+    (key: string, fallback: string, params?: Record<string, string | number>): string => {
+      const translated = t(key, params);
+      let result = translated && translated !== key ? translated : fallback;
+      if (params) {
+        Object.entries(params).forEach(([paramKey, paramValue]) => {
+          result = result.replace(
+            new RegExp(`\\{\\{\\s*${paramKey}\\s*\\}\\}`, 'g'),
+            String(paramValue)
+          );
+        });
+      }
+      return result;
+    },
+    [t]
+  );
+
+  const rtlRow = useMemo(
+    () => ({ flexDirection: (isRTL ? 'row-reverse' : 'row') as 'row' | 'row-reverse' }),
+    [isRTL]
+  );
+
+  const rtlTextAlign = useMemo(
+    () => ({
+      textAlign: (isRTL ? 'right' : 'left') as 'right' | 'left',
+      writingDirection: (isRTL ? 'rtl' : 'ltr') as 'rtl' | 'ltr',
+    }),
+    [isRTL]
+  );
+
+  const getTimeAgo = useCallback(
+    (timestamp: any) => {
+      if (!timestamp) return tr('notif_justNow', 'Just now');
+      try {
+        const date = timestamp.toDate ? timestamp.toDate() : new Date(timestamp);
+        const seconds = Math.floor((new Date().getTime() - date.getTime()) / 1000);
+
+        let interval = seconds / 31536000;
+        if (interval > 1) return tr('notif_yearsAgo', '{{count}}y ago', { count: Math.floor(interval) });
+        interval = seconds / 2592000;
+        if (interval > 1) return tr('notif_monthsAgo', '{{count}}mo ago', { count: Math.floor(interval) });
+        interval = seconds / 86400;
+        if (interval > 1) return tr('notif_daysAgo', '{{count}}d ago', { count: Math.floor(interval) });
+        interval = seconds / 3600;
+        if (interval > 1) return tr('notif_hoursAgo', '{{count}}h ago', { count: Math.floor(interval) });
+        interval = seconds / 60;
+        if (interval > 1) return tr('notif_minutesAgo', '{{count}}m ago', { count: Math.floor(interval) });
+        return tr('notif_justNow', 'Just now');
+      } catch (e) {
+        return tr('notif_recently', 'Recently');
+      }
+    },
+    [tr]
+  );
+
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [currentUserId, setCurrentUserId] = useState('');
   const [allUsersList, setAllUsersList] = useState<any[]>([]);
@@ -106,7 +143,6 @@ export default function NotificationsScreen() {
     }
   };
 
-
   const handleFollowRequest = async (item: NotificationItem, accept: boolean) => {
     if (!currentUserId || !item.senderUid) return;
     try {
@@ -119,14 +155,25 @@ export default function NotificationsScreen() {
           pendingRequests: arrayRemove(item.senderUid)
         });
         await updateDoc(requesterRef, { following: arrayUnion(currentUserId) });
-        await updateDoc(notificationRef, { status: 'accepted', message: 'You accepted this follow request.' });
+        await updateDoc(notificationRef, {
+          status: 'accepted',
+          message: tr('notif_acceptedFollowRequest', 'You accepted this follow request.')
+        });
       } else {
         await updateDoc(myRef, { pendingRequests: arrayRemove(item.senderUid) });
-        await updateDoc(notificationRef, { status: 'rejected', message: 'You declined this follow request.' });
+        await updateDoc(notificationRef, {
+          status: 'rejected',
+          message: tr('notif_declinedFollowRequest', 'You declined this follow request.')
+        });
       }
     } catch (error) {
       console.error('Error handling follow request:', error);
-      Alert.alert('Error', accept ? 'Could not approve the follow request.' : 'Could not decline the follow request.');
+      Alert.alert(
+        tr('error', 'Error'),
+        accept
+          ? tr('notif_approveError', 'Could not approve the follow request.')
+          : tr('notif_declineError', 'Could not decline the follow request.')
+      );
     }
   };
 
@@ -158,11 +205,11 @@ export default function NotificationsScreen() {
   return (
     <View style={styles.container}>
       {/* Header */}
-      <View style={styles.header}>
+      <View style={[styles.header, rtlRow]}>
         <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-          <Ionicons name="arrow-back" size={20} color="#fff" />
+          <Ionicons name={isRTL ? 'arrow-forward' : 'arrow-back'} size={20} color="#fff" />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Notifications</Text>
+        <Text style={[styles.headerTitle, rtlTextAlign]}>{tr('notif_title', 'Notifications')}</Text>
         <View style={{ width: 32 }} />
       </View>
 
@@ -170,57 +217,70 @@ export default function NotificationsScreen() {
         {notifications.length === 0 ? (
           <View style={styles.emptyBox}>
             <Ionicons name="notifications-off-outline" size={45} color="#52525B" />
-            <Text style={styles.emptyText}>No new notifications right now</Text>
+            <Text style={[styles.emptyText, rtlTextAlign]}>{tr('notif_empty', 'No new notifications right now')}</Text>
           </View>
         ) : (
           notifications.map((item) => {
             const senderUser = allUsersList.find(u => u.uid === item.senderUid);
-            const senderName = senderUser?.name || 'Player';
+            const senderName = senderUser?.name || tr('notif_defaultPlayer', 'Player');
             const senderAvatar = senderUser?.avatar;
             const iconConfig = getNotificationIcon(item.type);
 
             const isPendingFollowRequest = item.type === 'follow_request' && item.status === 'pending';
             return (
-              <View key={item.id} style={styles.notificationCard}>
+              <View key={item.id} style={[styles.notificationCard, rtlRow]}>
                 <TouchableOpacity
-                  style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}
+                  style={[{ flexDirection: 'row', alignItems: 'center', flex: 1 }, rtlRow]}
                   onPress={() => handleNotificationPress(item)}
                   activeOpacity={0.8}
                 >
-                <View style={styles.avatarBox}>
-                  {senderAvatar ? (
-                    <Image source={{ uri: senderAvatar }} style={{ width: '100%', height: '100%' }} />
-                  ) : (
-                    <Text style={{ color: '#EAB308', fontWeight: 'bold' }}>{senderName ? senderName[0].toUpperCase() : 'U'}</Text>
-                  )}
-                </View>
+                  <View style={styles.avatarBox}>
+                    {senderAvatar ? (
+                      <Image source={{ uri: senderAvatar }} style={{ width: '100%', height: '100%' }} />
+                    ) : (
+                      <Text style={{ color: '#EAB308', fontWeight: 'bold' }}>{senderName ? senderName[0].toUpperCase() : 'U'}</Text>
+                    )}
+                  </View>
 
-                <View style={{ flex: 1, marginLeft: 10, marginRight: 8 }}>
-                  <Text style={styles.notificationText}>
-                    {item.message || 'You have a new notification.'}
-                  </Text>
-                  <Text style={styles.timeText}>{getTimeAgo(item.createdAt)}</Text>
-                </View>
+                  <View
+                    style={{
+                      flex: 1,
+                      marginLeft: isRTL ? 8 : 10,
+                      marginRight: isRTL ? 10 : 8,
+                    }}
+                  >
+                    <Text style={[styles.notificationText, rtlTextAlign]}>
+                      {item.message || tr('notif_defaultMessage', 'You have a new notification.')}
+                    </Text>
+                    <Text style={[styles.timeText, rtlTextAlign]}>{getTimeAgo(item.createdAt)}</Text>
+                  </View>
 
-                <Ionicons
-                  name={iconConfig.name as any}
-                  size={16}
-                  color={iconConfig.color}
-                />
+                  <Ionicons
+                    name={iconConfig.name as any}
+                    size={16}
+                    color={iconConfig.color}
+                  />
                 </TouchableOpacity>
                 {isPendingFollowRequest ? (
-                  <View style={{ flexDirection: 'row', gap: 6, marginLeft: 8 }}>
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      gap: 6,
+                      marginLeft: isRTL ? 0 : 8,
+                      marginRight: isRTL ? 8 : 0,
+                    }}
+                  >
                     <TouchableOpacity
                       onPress={() => handleFollowRequest(item, true)}
                       style={{ backgroundColor: '#EAB308', paddingHorizontal: 10, paddingVertical: 7, borderRadius: 8 }}
                     >
-                      <Text style={{ color: '#09090B', fontWeight: 'bold', fontSize: 11 }}>Accept</Text>
+                      <Text style={{ color: '#09090B', fontWeight: 'bold', fontSize: 11 }}>{tr('notif_acceptBtn', 'Accept')}</Text>
                     </TouchableOpacity>
                     <TouchableOpacity
                       onPress={() => handleFollowRequest(item, false)}
                       style={{ backgroundColor: '#27272A', paddingHorizontal: 10, paddingVertical: 7, borderRadius: 8 }}
                     >
-                      <Text style={{ color: '#EF4444', fontWeight: 'bold', fontSize: 11 }}>Reject</Text>
+                      <Text style={{ color: '#EF4444', fontWeight: 'bold', fontSize: 11 }}>{tr('notif_rejectBtn', 'Reject')}</Text>
                     </TouchableOpacity>
                   </View>
                 ) : null}

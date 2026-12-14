@@ -1,13 +1,44 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import { Tabs, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { View, ActivityIndicator, StyleSheet } from 'react-native';
+import { View, ActivityIndicator, StyleSheet, I18nManager } from 'react-native';
+import { useLanguage } from '../../context/LanguageContext';
 
 export default function TabLayout() {
   const [isChecking, setIsChecking] = useState(true);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const router = useRouter();
+  const { language, isRTL: contextIsRTL, t } = useLanguage();
+  const isRTL = Boolean(contextIsRTL || language === 'he' || language === 'ar' || I18nManager.isRTL);
+
+  const tr = useCallback(
+    (key: string, fallback: string, params?: Record<string, string | number>): string => {
+      const translated = t(key, params);
+      let result = translated && translated !== key ? translated : fallback;
+      if (params) {
+        Object.entries(params).forEach(([paramKey, paramValue]) => {
+          result = result.replace(
+            new RegExp(`\\{\\{\\s*${paramKey}\\s*\\}\\}`, 'g'),
+            String(paramValue)
+          );
+        });
+      }
+      return result;
+    },
+    [t]
+  );
+
+  const tabBarStyle = useMemo(
+    () => ({
+      backgroundColor: '#0d110f',
+      borderTopColor: '#1f2e24',
+      height: 60,
+      paddingBottom: 8,
+      flexDirection: (isRTL ? 'row-reverse' : 'row') as 'row' | 'row-reverse',
+    }),
+    [isRTL]
+  );
 
   useEffect(() => {
     const verifyUser = async () => {
@@ -44,14 +75,10 @@ export default function TabLayout() {
 
   return (
     <Tabs
+      key={`tabs-${language}-${isRTL ? 'rtl' : 'ltr'}`}
       screenOptions={{
         headerShown: false,
-        tabBarStyle: {
-          backgroundColor: '#0d110f',
-          borderTopColor: '#1f2e24',
-          height: 60,
-          paddingBottom: 8,
-        },
+        tabBarStyle,
         tabBarActiveTintColor: '#eab308',
         tabBarInactiveTintColor: '#888',
       }}
@@ -59,7 +86,7 @@ export default function TabLayout() {
       <Tabs.Screen
         name="home"
         options={{
-          title: 'Home',
+          title: tr('tab_home', 'Home'),
           tabBarIcon: (props: any) => (
             <Ionicons name="home" size={props.size} color={props.color} />
           ),
@@ -68,7 +95,7 @@ export default function TabLayout() {
       <Tabs.Screen
         name="radar"
         options={{
-          title: 'Find',
+          title: tr('tab_find', 'Find'),
           tabBarIcon: (props: any) => (
             <Ionicons name="football" size={props.size} color={props.color} />
           ),
@@ -77,7 +104,7 @@ export default function TabLayout() {
       <Tabs.Screen
         name="MessagesScreen"
         options={{
-          title: 'Messages',
+          title: tr('tab_messages', 'Messages'),
           tabBarIcon: (props: any) => (
             <Ionicons name="chatbubble" size={props.size} color={props.color} />
           ),
@@ -86,7 +113,7 @@ export default function TabLayout() {
       <Tabs.Screen
         name="discover"
         options={{
-          title: 'Discover',
+          title: tr('tab_discover', 'Discover'),
           tabBarIcon: (props: any) => (
             <Ionicons name="search" size={props.size} color={props.color} />
           ),
@@ -95,7 +122,7 @@ export default function TabLayout() {
       <Tabs.Screen
         name="profile"
         options={{
-          title: 'Profile',
+          title: tr('tab_profile', 'Profile'),
           tabBarIcon: (props: any) => (
             <Ionicons name="person" size={props.size} color={props.color} />
           ),
