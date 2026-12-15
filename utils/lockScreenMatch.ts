@@ -76,7 +76,6 @@ async function syncAndroidLockWidget(serializedMatch: string | null) {
     return;
   }
 
-  // הנתונים כבר נשמרו ב-AsyncStorage וב-Firestore לשימוש הווידג'ט / מסך הנעילה באנדרואיד
   console.log('AndroidLockWidgetBridge not yet attached; synced via AsyncStorage & Firestore.');
 }
 
@@ -97,7 +96,7 @@ export async function syncJoinedMatchToLockWidget(
 ) {
   try {
     if (!match) {
-      await AsyncStorage.removeItem(LOCK_SCREEN_MATCH_STORAGE_KEY);
+      await AsyncStorage.removeItem(LOCK_SCREEN_MATCH_STORAGE_KEY).catch(() => {});
       await syncNativeLockWidget(null);
 
       if (userId) {
@@ -107,7 +106,7 @@ export async function syncJoinedMatchToLockWidget(
     }
 
     const serialized = JSON.stringify(match);
-    await AsyncStorage.setItem(LOCK_SCREEN_MATCH_STORAGE_KEY, serialized);
+    await AsyncStorage.setItem(LOCK_SCREEN_MATCH_STORAGE_KEY, serialized).catch(() => {});
     await syncNativeLockWidget(serialized);
 
     if (userId) {
@@ -118,7 +117,9 @@ export async function syncJoinedMatchToLockWidget(
           updatedAt: serverTimestamp(),
         },
         { merge: true }
-      );
+      ).catch((err) => {
+        console.warn('Firestore activeMatch sync failed (widget already updated locally):', err);
+      });
     }
   } catch (err) {
     console.error('Error syncing active match for lock widget:', err);

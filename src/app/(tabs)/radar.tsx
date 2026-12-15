@@ -2129,6 +2129,19 @@ export default function RadarScreen() {
         createdAt: serverTimestamp()
       });
 
+      if (Platform.OS === 'ios') {
+        await syncJoinedMatchToLockWidget(currentUserId, {
+          matchId: newGameRef.id,
+          title: titleToSave,
+          sport: sportToSave,
+          city: normalizedCity,
+          timeLabel: timeToSave,
+          playersCount: 1,
+          maxPlayers: parseInt(newMaxPlayers) || 10,
+          joinedCode: inviteCodeToSave,
+        });
+      }
+
       const followersQuery = query(
         collection(db, 'users'),
         where('followers', 'array-contains', currentUserId)
