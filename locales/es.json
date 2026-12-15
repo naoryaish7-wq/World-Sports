@@ -1,0 +1,6 @@
+{
+    "CFBundleDisplayName":  "World Sports",
+    "NSLocationWhenInUseUsageDescription":  "Esta aplicación usa el GPS para detectar tu ubicación en tiempo real.",
+    "NSLocationAlwaysAndWhenInUseUsageDescription":  "Esta aplicación usa tu ubicación en segundo plano para mostrar la proximidad con amigos cercanos en el Radar.",
+    "NSLocationAlwaysUsageDescription":  "Esta aplicación usa tu ubicación en segundo plano para mostrar la proximidad con amigos cercanos en el Radar."
+}

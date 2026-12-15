@@ -1,0 +1,6 @@
+{
+    "CFBundleDisplayName":  "World Sports",
+    "NSLocationWhenInUseUsageDescription":  "يستخدم هذا التطبيق نظام تحديد المواقع (GPS) لاكتشاف موقعك المباشر.",
+    "NSLocationAlwaysAndWhenInUseUsageDescription":  "يستخدم هذا التطبيق موقعك في الخلفية لإظهار القرب المباشر من الأصدقاء على الرادار.",
+    "NSLocationAlwaysUsageDescription":  "يستخدم هذا التطبيق موقعك في الخلفية لإظهار القرب المباشر من الأصدقاء على الرادار."
+}

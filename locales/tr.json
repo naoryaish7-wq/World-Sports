@@ -1,0 +1,6 @@
+{
+    "CFBundleDisplayName":  "World Sports",
+    "NSLocationWhenInUseUsageDescription":  "Bu uygulama canlı konumunuzu algılamak için GPS kullanır.",
+    "NSLocationAlwaysAndWhenInUseUsageDescription":  "Bu uygulama Radar üzerinde yakındaki arkadaşlarınıza olan yakınlığı göstermek için konumunuzu arka planda kullanır.",
+    "NSLocationAlwaysUsageDescription":  "Bu uygulama Radar üzerinde yakındaki arkadaşlarınıza olan yakınlığı göstermek için konumunuzu arka planda kullanır."
+}

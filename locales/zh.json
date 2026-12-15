@@ -1,0 +1,6 @@
+{
+    "CFBundleDisplayName":  "World Sports",
+    "NSLocationWhenInUseUsageDescription":  "此应用使用 GPS 检测您的实时位置。",
+    "NSLocationAlwaysAndWhenInUseUsageDescription":  "此应用在后台使用您的位置信息，以便在雷达上显示与附近好友的实时距离。",
+    "NSLocationAlwaysUsageDescription":  "此应用在后台使用您的位置信息，以便在雷达上显示与附近好友的实时距离。"
+}

@@ -1,0 +1,6 @@
+{
+    "CFBundleDisplayName":  "World Sports",
+    "NSLocationWhenInUseUsageDescription":  "यह ऐप आपकी लाइव लोकेशन का पता लगाने के लिए GPS का उपयोग करता है।",
+    "NSLocationAlwaysAndWhenInUseUsageDescription":  "यह ऐप रडार पर आस-पास के दोस्तों की नज़दीकी दिखाने के लिए बैकग्राउंड में आपकी लोकेशन का उपयोग करता है।",
+    "NSLocationAlwaysUsageDescription":  "यह ऐप रडार पर आस-पास के दोस्तों की नज़दीकी दिखाने के लिए बैकग्राउंड में आपकी लोकेशन का उपयोग करता है।"
+}

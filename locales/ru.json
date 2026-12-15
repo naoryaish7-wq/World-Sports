@@ -1,0 +1,6 @@
+{
+    "CFBundleDisplayName":  "World Sports",
+    "NSLocationWhenInUseUsageDescription":  "Это приложение использует GPS для определения вашего местоположения в реальном времени.",
+    "NSLocationAlwaysAndWhenInUseUsageDescription":  "Это приложение использует вашу геопозицию в фоновом режиме, чтобы показывать друзей поблизости на Радаре.",
+    "NSLocationAlwaysUsageDescription":  "Это приложение использует вашу геопозицию в фоновом режиме, чтобы показывать друзей поблизости на Радаре."
+}

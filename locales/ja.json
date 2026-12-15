@@ -1,0 +1,6 @@
+{
+    "CFBundleDisplayName":  "World Sports",
+    "NSLocationWhenInUseUsageDescription":  "このアプリはGPSを使用して現在地を検出します。",
+    "NSLocationAlwaysAndWhenInUseUsageDescription":  "このアプリはバックグラウンドで位置情報を使用し、レーダー上で近くの友達との距離を表示します。",
+    "NSLocationAlwaysUsageDescription":  "このアプリはバックグラウンドで位置情報を使用し、レーダー上で近くの友達との距離を表示します。"
+}
