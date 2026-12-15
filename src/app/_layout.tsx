@@ -1,10 +1,15 @@
 import React, { useEffect } from 'react';
-import { Platform } from 'react-native';
+import { Platform, I18nManager } from 'react-native';
 import { Slot } from 'expo-router';
 import { AuthProvider } from '../context/AuthContext';
 import { LanguageProvider } from '../context/LanguageContext';
 import Purchases from 'react-native-purchases';
 import Constants, { ExecutionEnvironment } from 'expo-constants';
+
+I18nManager.allowRTL(false);
+if (I18nManager.isRTL) {
+  I18nManager.forceRTL(false);
+}
 
 export default function RootLayout() {
   useEffect(() => {
