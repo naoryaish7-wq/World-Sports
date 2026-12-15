@@ -147,7 +147,8 @@
           "iosUrlScheme": "com.googleusercontent.apps.562029576530-hafa1usttf58rlflt06uohkruev7t3a5"
         }
       ],
-      "./plugins/withLockScreenWidget"
+      "./plugins/withLockScreenWidget",
+      "expo-localization"
     ],
     "extra": {
       "router": {

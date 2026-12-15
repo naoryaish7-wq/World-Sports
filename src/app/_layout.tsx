@@ -7,9 +7,8 @@ import Purchases from 'react-native-purchases';
 import Constants, { ExecutionEnvironment } from 'expo-constants';
 
 I18nManager.allowRTL(false);
-if (I18nManager.isRTL) {
-  I18nManager.forceRTL(false);
-}
+I18nManager.forceRTL(false);
+
 
 export default function RootLayout() {
   useEffect(() => {

@@ -7,7 +7,9 @@ import React, {
   useMemo,
   useRef,
 } from 'react';
+import { AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Localization from 'expo-localization';
 import { doc, setDoc, onSnapshot } from 'firebase/firestore';
 import { db } from '../firebase';
 import {
@@ -19,6 +21,7 @@ import {
 import { TRANSLATIONS } from '../i18n/translations';
 
 const STORAGE_LANG_KEY = '@world_sports_app_language';
+const STORAGE_DEVICE_LANG_KEY = '@world_sports_last_device_lang';
 
 function normalizeLanguageCode(raw?: string | null): LanguageCode | null {
   if (!raw) return null;
@@ -29,6 +32,17 @@ function normalizeLanguageCode(raw?: string | null): LanguageCode | null {
   const base = cleaned.split('-')[0].toLowerCase();
   const partial = SUPPORTED_LANGUAGES.find(l => l.code.toLowerCase() === base);
   return partial ? partial.code : null;
+}
+
+function getDeviceSupportedLanguage(): LanguageCode | null {
+  const locales = Localization.getLocales();
+  for (const locale of locales) {
+    const matched =
+      normalizeLanguageCode(locale.languageTag) ||
+      normalizeLanguageCode(locale.languageCode);
+    if (matched) return matched;
+  }
+  return null;
 }
 
 function formatTranslation(
@@ -76,33 +90,69 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
   const [currentUserId, setCurrentUserId] = useState<string>('');
   const lastLocalChangeRef = useRef<number>(0);
 
+  const resolveAndSyncLanguage = useCallback(async (forceFromDeviceIfChanged: boolean) => {
+    try {
+      const [savedLang, lastDeviceLang, savedEmail] = await Promise.all([
+        AsyncStorage.getItem(STORAGE_LANG_KEY),
+        AsyncStorage.getItem(STORAGE_DEVICE_LANG_KEY),
+        AsyncStorage.getItem('@saved_user_email'),
+      ]);
+
+      const normalizedSaved = normalizeLanguageCode(savedLang);
+      const currentDeviceLang = getDeviceSupportedLanguage();
+      const deviceLangChanged =
+        Boolean(currentDeviceLang) && currentDeviceLang !== lastDeviceLang;
+
+      if (currentDeviceLang && currentDeviceLang !== lastDeviceLang) {
+        await AsyncStorage.setItem(STORAGE_DEVICE_LANG_KEY, currentDeviceLang).catch(() => {});
+      }
+
+      let nextLang: LanguageCode;
+      if (forceFromDeviceIfChanged && deviceLangChanged && currentDeviceLang) {
+        nextLang = currentDeviceLang;
+        lastLocalChangeRef.current = Date.now();
+        await AsyncStorage.setItem(STORAGE_LANG_KEY, nextLang).catch(() => {});
+      } else if (normalizedSaved) {
+        nextLang = normalizedSaved;
+      } else if (currentDeviceLang) {
+        nextLang = currentDeviceLang;
+      } else {
+        nextLang = DEFAULT_LANGUAGE;
+      }
+
+      setLanguageState(prev => (prev !== nextLang ? nextLang : prev));
+
+      if (savedEmail) {
+        const uid = savedEmail.toLowerCase().replace(/[^a-z0-9]/g, '_');
+        setCurrentUserId(prev => (prev !== uid ? uid : prev));
+
+        if (forceFromDeviceIfChanged && deviceLangChanged && currentDeviceLang) {
+          await setDoc(doc(db, 'users', uid), { language: nextLang }, { merge: true }).catch(
+            () => {}
+          );
+        }
+      }
+    } catch (e) {
+      console.error('Error loading/syncing language:', e);
+    }
+  }, []);
+
   useEffect(() => {
     let mounted = true;
-    (async () => {
-      try {
-        const [savedLang, savedEmail] = await Promise.all([
-          AsyncStorage.getItem(STORAGE_LANG_KEY),
-          AsyncStorage.getItem('@saved_user_email'),
-        ]);
+    resolveAndSyncLanguage(true).catch(() => {});
 
-        if (!mounted) return;
-
-        const normalized = normalizeLanguageCode(savedLang);
-        setLanguageState(normalized || DEFAULT_LANGUAGE);
-
-        if (savedEmail) {
-          const uid = savedEmail.toLowerCase().replace(/[^a-z0-9]/g, '_');
-          setCurrentUserId(uid);
-        }
-      } catch (e) {
-        console.error('Error loading saved language:', e);
+    const subscription = AppState.addEventListener('change', nextAppState => {
+      if (!mounted) return;
+      if (nextAppState === 'active') {
+        resolveAndSyncLanguage(true).catch(() => {});
       }
-    })();
+    });
 
     return () => {
       mounted = false;
+      subscription.remove();
     };
-  }, []);
+  }, [resolveAndSyncLanguage]);
 
   useEffect(() => {
     if (!currentUserId) return;
