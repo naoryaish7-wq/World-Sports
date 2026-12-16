@@ -480,7 +480,7 @@
         </div>
     </section>
 
-    <!-- Interactive FAQ Accordion -->
+    <!-- Interactive FAQ Accordion (All Closed Initially, Exclusive Open) -->
     <section id="faq" class="max-w-4xl mx-auto px-6 py-24">
         <div class="text-center mb-14">
             <span class="text-amber-400 font-bold text-xs uppercase tracking-widest">Good to know</span>
@@ -488,8 +488,38 @@
             <p class="text-zinc-400 text-sm">Everything you need to know about accessing and using World Sports.</p>
         </div>
 
-        <div class="space-y-4">
-            <details class="group bento-card rounded-2xl p-6 cursor-pointer" open>
+        <div id="faq-list" class="space-y-4">
+            <details class="group bento-card rounded-2xl p-6 cursor-pointer">
+                <summary class="flex justify-between items-center font-bold text-base text-white list-none">
+                    <span>Which sports are supported on World Sports?</span>
+                    <span class="text-amber-400 transition-transform duration-300 group-open:rotate-45 text-xl font-normal">+</span>
+                </summary>
+                <p class="text-zinc-400 text-sm leading-relaxed mt-4 pt-4 border-t border-white/[0.05]">
+                    World Sports is built for multi-sport communities—including football (soccer), basketball, tennis, padel, volleyball, running, and more. You can tag your favorite sports on your profile and filter nearby games by sport in seconds.
+                </p>
+            </details>
+
+            <details class="group bento-card rounded-2xl p-6 cursor-pointer">
+                <summary class="flex justify-between items-center font-bold text-base text-white list-none">
+                    <span>How does the Live Radar find games near me?</span>
+                    <span class="text-amber-400 transition-transform duration-300 group-open:rotate-45 text-xl font-normal">+</span>
+                </summary>
+                <p class="text-zinc-400 text-sm leading-relaxed mt-4 pt-4 border-t border-white/[0.05]">
+                    The Geospatial Field Radar scans active matches and meetups around your location, displaying live map pins, distance, open roster spots, and countdown timers so you can jump into a game happening right now.
+                </p>
+            </details>
+
+            <details class="group bento-card rounded-2xl p-6 cursor-pointer">
+                <summary class="flex justify-between items-center font-bold text-base text-white list-none">
+                    <span>Can I create a game if I'm missing players—or join solo?</span>
+                    <span class="text-amber-400 transition-transform duration-300 group-open:rotate-45 text-xl font-normal">+</span>
+                </summary>
+                <p class="text-zinc-400 text-sm leading-relaxed mt-4 pt-4 border-t border-white/[0.05]">
+                    Both! If your squad is short a few players, post your match with the exact number of open spots and let nearby athletes fill the roster. Joining solo? Browse open games on the radar and claim your spot with a single tap.
+                </p>
+            </details>
+
+            <details class="group bento-card rounded-2xl p-6 cursor-pointer">
                 <summary class="flex justify-between items-center font-bold text-base text-white list-none">
                     <span>How do I access the Closed Alpha / Beta test?</span>
                     <span class="text-amber-400 transition-transform duration-300 group-open:rotate-45 text-xl font-normal">+</span>
@@ -505,7 +535,7 @@
                     <span class="text-amber-400 transition-transform duration-300 group-open:rotate-45 text-xl font-normal">+</span>
                 </summary>
                 <p class="text-zinc-400 text-sm leading-relaxed mt-4 pt-4 border-t border-white/[0.05]">
-                    Yes. Organizing matches, discovering nearby games on the radar, and exploring player profiles are free to get started.
+                    Yes. Organizing matches, discovering nearby games on the radar, and exploring player profiles are free to get started, with optional profile upgrades and VIP spotlight features available inside the app.
                 </p>
             </details>
 
@@ -644,7 +674,24 @@
             });
         });
 
-        // 3. Real App Screenshots Switcher
+        // 3. FAQ Exclusive Accordion (Only One Answer Open at a Time)
+        const faqItems = document.querySelectorAll('#faq-list details');
+        faqItems.forEach(targetItem => {
+            targetItem.open = false;
+            const summary = targetItem.querySelector('summary');
+            if (summary) {
+                summary.addEventListener('click', e => {
+                    e.preventDefault();
+                    const shouldOpen = !targetItem.open;
+                    faqItems.forEach(item => {
+                        item.open = false;
+                    });
+                    targetItem.open = shouldOpen;
+                });
+            }
+        });
+
+        // 4. Real App Screenshots Switcher
         const screens = {
             home: {
                 src: 'imagesforwebsite/home.png',
