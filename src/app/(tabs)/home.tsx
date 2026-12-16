@@ -1533,6 +1533,20 @@ export default function HomeScreen() {
   };
 
   const handleReportPost = async (postId: string) => {
+    const targetPost =
+      posts.find(p => p.id === postId) ||
+      (selectedPostModal?.id === postId ? selectedPostModal : null);
+
+    const isOwnPost = Boolean(
+      targetPost &&
+        ((currentUserId && targetPost.userId === currentUserId) ||
+          (liveName && targetPost.authorName === liveName))
+    );
+
+    if (isOwnPost) {
+      return;
+    }
+
     Alert.alert(
       tr('home_reportPostTitle', 'Report Post'),
       tr('home_reportPostConfirmBody', 'Are you sure you want to report this post for inappropriate content?'),
@@ -2325,6 +2339,10 @@ export default function HomeScreen() {
           const postTimeAgo = getTimeAgo(post.createdAt);
           const authorUserObj = allUsersList.find(u => u.uid === post.userId || u.name === post.authorName);
           const isVideo = post.mediaType === 'video';
+          const isOwnPost = Boolean(
+            (currentUserId && post.userId === currentUserId) ||
+              (liveName && post.authorName === liveName)
+          );
 
           const promotedUntilTime = authorUserObj?.promotedUntil?.toMillis ? authorUserObj.promotedUntil.toMillis() : (authorUserObj?.promotedUntil?.seconds ? authorUserObj.promotedUntil.seconds * 1000 : 0);
           const isPostPromoted = authorUserObj?.isPromoted && promotedUntilTime > Date.now();
@@ -2388,15 +2406,17 @@ export default function HomeScreen() {
                   )}
 
                   <View style={[styles.postIconActions, rtlRow]}>
-                    <TouchableOpacity
-                      onPress={() => handleReportPost(post.id)}
-                      style={[styles.postIconBtn, themedStyles.postIconBtn]}
-                      activeOpacity={0.7}
-                    >
-                      <Ionicons name="flag-outline" size={14} color={palette.textMuted} />
-                    </TouchableOpacity>
+                    {!isOwnPost && (
+                      <TouchableOpacity
+                        onPress={() => handleReportPost(post.id)}
+                        style={[styles.postIconBtn, themedStyles.postIconBtn]}
+                        activeOpacity={0.7}
+                      >
+                        <Ionicons name="flag-outline" size={14} color={palette.textMuted} />
+                      </TouchableOpacity>
+                    )}
 
-                    {(post.authorName === liveName || post.userId === currentUserId) && (
+                    {isOwnPost && (
                       <TouchableOpacity
                         onPress={() => handleDeletePost(post.id)}
                         style={[styles.postIconBtn, themedStyles.postIconBtn]}
@@ -3497,6 +3517,10 @@ export default function HomeScreen() {
               const modalAuthorObj = allUsersList.find(
                 u => u.uid === selectedPostModal.userId || u.name === selectedPostModal.authorName
               );
+              const isModalOwnPost = Boolean(
+                (currentUserId && selectedPostModal.userId === currentUserId) ||
+                  (liveName && selectedPostModal.authorName === liveName)
+              );
 
               return (
                 <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 30 }} nestedScrollEnabled={true}>
@@ -3542,13 +3566,15 @@ export default function HomeScreen() {
                           </View>
                         )}
 
-                        <TouchableOpacity
-                          onPress={() => handleReportPost(selectedPostModal.id)}
-                          style={[styles.postIconBtn, themedStyles.postIconBtn]}
-                          activeOpacity={0.7}
-                        >
-                          <Ionicons name="flag-outline" size={14} color={palette.textMuted} />
-                        </TouchableOpacity>
+                        {!isModalOwnPost && (
+                          <TouchableOpacity
+                            onPress={() => handleReportPost(selectedPostModal.id)}
+                            style={[styles.postIconBtn, themedStyles.postIconBtn]}
+                            activeOpacity={0.7}
+                          >
+                            <Ionicons name="flag-outline" size={14} color={palette.textMuted} />
+                          </TouchableOpacity>
+                        )}
                       </View>
                     </View>
 

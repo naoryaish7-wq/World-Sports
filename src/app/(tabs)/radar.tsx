@@ -527,6 +527,37 @@ const isUserTrulyOnline = (user?: UserProfile | null, nowTs: number = Date.now()
   return Boolean(user.isOnline || user.isRadarActive);
 };
 
+const getScheduledGameTimestampMs = (game: GameItem, referenceNowMs: number): number | null => {
+  if (!game?.time) return null;
+
+  const match = String(game.time).trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!match) return null;
+
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (Number.isNaN(hours) || Number.isNaN(minutes) || hours < 0 || hours > 23 || minutes < 0 || minutes > 59) {
+    return null;
+  }
+
+  const createdDate = game.createdAt?.toDate
+    ? game.createdAt.toDate()
+    : game.createdAt
+    ? new Date(game.createdAt)
+    : new Date(referenceNowMs);
+
+  const baseDate = Number.isNaN(createdDate.getTime()) ? new Date(referenceNowMs) : createdDate;
+  const candidate = new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate(), hours, minutes, 0, 0);
+
+  const candidateMs = candidate.getTime();
+  const nextDayMs = candidateMs + 24 * 60 * 60 * 1000;
+
+  if (Math.abs(nextDayMs - referenceNowMs) < Math.abs(candidateMs - referenceNowMs)) {
+    return nextDayMs;
+  }
+
+  return candidateMs;
+};
+
 export default function RadarScreen() {
   const { language, setLanguage, isRTL, t } = useLanguage();
 
@@ -2586,49 +2617,79 @@ export default function RadarScreen() {
     } catch (e) { console.error(e); }
   };
 
-  const filteredGames = gamesList.filter(game => {
-    if (isBlockedBidirectional(game.creator, game.creatorName)) return false;
+  const filteredGames = useMemo(() => {
+    const filtered = gamesList.filter(game => {
+      if (isBlockedBidirectional(game.creator, game.creatorName)) return false;
 
-    const activeNameLower = (userName || '').trim().toLowerCase();
-    const isPlayerInGame = (game.players || []).some(
-      p => resolvePlayerInfo(p, allUsersList).name.trim().toLowerCase() === activeNameLower
-    );
-    if (game.onlyCreatorCanSee && !isUserAdmin(game) && !isPlayerInGame) {
-      return false;
-    }
+      const activeNameLower = (userName || '').trim().toLowerCase();
+      const isPlayerInGame = (game.players || []).some(
+        p => resolvePlayerInfo(p, allUsersList).name.trim().toLowerCase() === activeNameLower
+      );
+      if (game.onlyCreatorCanSee && !isUserAdmin(game) && !isPlayerInGame) {
+        return false;
+      }
 
-    if (game.accessMode === 'friends') {
-      const isMyGame = isUserAdmin(game) || isPlayerInGame;
-      if (!isMyGame) return false;
-    }
+      if (game.accessMode === 'friends') {
+        const isMyGame = isUserAdmin(game) || isPlayerInGame;
+        if (!isMyGame) return false;
+      }
 
-    if (!isAllSelected && selectedSportFilters.length > 0) {
-      const gameSportLower = (game.sport || '').toLowerCase().trim();
+      if (!isAllSelected && selectedSportFilters.length > 0) {
+        const gameSportLower = (game.sport || '').toLowerCase().trim();
 
-      const matchesAnySelected = selectedSportFilters.some(filterSport => {
-        const filterLower = filterSport.toLowerCase().trim();
-        return (
-          gameSportLower.includes(filterLower) ||
-          filterLower.includes(gameSportLower) ||
-          (filterLower.includes('football') && (gameSportLower.includes('soccer') || gameSportLower.includes('כדורגל'))) ||
-          (filterLower.includes('fitness') && (gameSportLower.includes('gym') || gameSportLower.includes('כושר')))
-        );
-      });
+        const matchesAnySelected = selectedSportFilters.some(filterSport => {
+          const filterLower = filterSport.toLowerCase().trim();
+          return (
+            gameSportLower.includes(filterLower) ||
+            filterLower.includes(gameSportLower) ||
+            (filterLower.includes('football') && (gameSportLower.includes('soccer') || gameSportLower.includes('כדורגל'))) ||
+            (filterLower.includes('fitness') && (gameSportLower.includes('gym') || gameSportLower.includes('כושר')))
+          );
+        });
 
-      if (!matchesAnySelected) return false;
-    }
+        if (!matchesAnySelected) return false;
+      }
 
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase().trim();
-      const titleMatch = game.title.toLowerCase().includes(q);
-      const venueMatch = game.venueName.toLowerCase().includes(q);
-      const cityMatch = normalizeCity(game.city).toLowerCase().includes(q) || game.city.toLowerCase().includes(q);
-      const codeMatch = (game.inviteCode || '').toLowerCase().includes(q);
-      if (!titleMatch && !venueMatch && !cityMatch && !codeMatch) return false;
-    }
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase().trim();
+        const titleMatch = game.title.toLowerCase().includes(q);
+        const venueMatch = game.venueName.toLowerCase().includes(q);
+        const cityMatch = normalizeCity(game.city).toLowerCase().includes(q) || game.city.toLowerCase().includes(q);
+        const codeMatch = (game.inviteCode || '').toLowerCase().includes(q);
+        if (!titleMatch && !venueMatch && !cityMatch && !codeMatch) return false;
+      }
 
-    return true;
-  });
+      return true;
+    });
+
+    return [...filtered].sort((a, b) => {
+      const timeA = getScheduledGameTimestampMs(a, nowTimestamp);
+      const timeB = getScheduledGameTimestampMs(b, nowTimestamp);
+
+      if (timeA === null && timeB === null) return 0;
+      if (timeA === null) return 1;
+      if (timeB === null) return -1;
+
+      const diffA = Math.abs(timeA - nowTimestamp);
+      const diffB = Math.abs(timeB - nowTimestamp);
+
+      if (diffA !== diffB) {
+        return diffA - diffB;
+      }
+
+      return timeA - timeB;
+    });
+  }, [
+    gamesList,
+    isBlockedBidirectional,
+    userName,
+    allUsersList,
+    isUserAdmin,
+    isAllSelected,
+    selectedSportFilters,
+    searchQuery,
+    nowTimestamp,
+  ]);
 
   const mutualFriendsList = useMemo(() => {
     return allUsersList.filter(u => {
