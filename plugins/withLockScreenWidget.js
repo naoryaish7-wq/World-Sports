@@ -27,6 +27,11 @@ function stripQuotes(value) {
   return String(value || '').replace(/^"|"$/g, '').trim();
 }
 
+function quoteXcodeSetting(value) {
+  const clean = stripQuotes(value);
+  return `"${clean}"`;
+}
+
 function getWidgetInfoPlistXml() {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -381,13 +386,13 @@ function applyWidgetBuildSettings(settings, { deploymentTarget, targetName, widg
   settings.ONLY_ACTIVE_ARCH = isRelease ? 'NO' : 'YES';
   settings.IPHONEOS_DEPLOYMENT_TARGET = deploymentTarget;
   settings.SWIFT_VERSION = '5.0';
-  settings.INFOPLIST_FILE = `${targetName}/Info.plist`;
-  settings.CODE_SIGN_ENTITLEMENTS = `${targetName}/${targetName}.entitlements`;
+  settings.INFOPLIST_FILE = quoteXcodeSetting(`${targetName}/Info.plist`);
+  settings.CODE_SIGN_ENTITLEMENTS = quoteXcodeSetting(`${targetName}/${targetName}.entitlements`);
   settings.TARGETED_DEVICE_FAMILY = '"1"';
   settings.SKIP_INSTALL = 'YES';
   settings.APPLICATION_EXTENSION_API_ONLY = 'YES';
-  settings.PRODUCT_NAME = '$(TARGET_NAME)';
-  settings.PRODUCT_BUNDLE_IDENTIFIER = widgetBundleId;
+  settings.PRODUCT_NAME = '"$(TARGET_NAME)"';
+  settings.PRODUCT_BUNDLE_IDENTIFIER = quoteXcodeSetting(widgetBundleId);
   settings.LD_RUNPATH_SEARCH_PATHS = '"$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"';
   settings.CODE_SIGN_STYLE = 'Automatic';
   settings.DEVELOPMENT_TEAM = teamId;
@@ -475,7 +480,7 @@ function withWidgetXcodeConfiguration(config) {
       const bundleId = stripQuotes(item.buildSettings.PRODUCT_BUNDLE_IDENTIFIER);
 
       if (mainConfigKeys.has(key) || bundleId === mainBundleId) {
-        item.buildSettings.SWIFT_OBJC_BRIDGING_HEADER = bridgingHeaderRelPath;
+        item.buildSettings.SWIFT_OBJC_BRIDGING_HEADER = quoteXcodeSetting(bridgingHeaderRelPath);
         item.buildSettings.SWIFT_VERSION = item.buildSettings.SWIFT_VERSION || '5.0';
         if (!item.buildSettings.DEVELOPMENT_TEAM) {
           item.buildSettings.DEVELOPMENT_TEAM = teamId;
