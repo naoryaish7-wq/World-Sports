@@ -131,9 +131,6 @@ struct LockScreenMatchView: View {
                 .widgetURL(URL(string: "worldsports://radar"))
             }
         }
-        .containerBackground(for: .accessoryRectangular) {
-            AccessoryWidgetBackground()
-        }
     }
 }
 
