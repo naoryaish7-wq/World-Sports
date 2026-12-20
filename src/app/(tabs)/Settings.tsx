@@ -8,11 +8,11 @@ import {
   Alert,
   Linking,
   Modal,
-  I18nManager,
-  DevSettings,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { signOut } from 'firebase/auth';
+import { auth } from '../../firebase'; // התאם לנתיב קובץ ה-Firebase שלך אם שונה
 import { useLanguage } from '../../context/LanguageContext';
 import { SUPPORTED_LANGUAGES, LanguageCode } from '../../i18n/languages';
 
@@ -23,35 +23,57 @@ export default function SettingsScreen({
   navigation?: any;
   onLogout?: () => void;
 }) {
-  const { t, tForLanguage, language, languageInfo, isRTL, setLanguage } = useLanguage();
+  const {
+    t,
+    tForLanguage,
+    language,
+    languageInfo,
+    isRTL,
+    isManualLanguage,
+    setLanguage,
+    resetToDeviceLanguage,
+  } = useLanguage();
   const [languagesModalOpen, setLanguagesModalOpen] = useState(false);
+  const [isUpdatingLang, setIsUpdatingLang] = useState(false);
 
   const applyLanguageAndSync = async (code: LanguageCode) => {
-    const selectedLang = SUPPORTED_LANGUAGES.find(item => item.code === code);
-    const nextRTL = Boolean(selectedLang?.isRTL);
+    if (isUpdatingLang) return;
+    setIsUpdatingLang(true);
 
-    setLanguagesModalOpen(false);
-    await setLanguage(code);
+    try {
+      const selectedLang = SUPPORTED_LANGUAGES.find(item => item.code === code);
+      setLanguagesModalOpen(false);
+      await setLanguage(code);
 
-    if (I18nManager.isRTL !== nextRTL) {
-      I18nManager.allowRTL(nextRTL);
-      I18nManager.forceRTL(nextRTL);
-      try {
-        DevSettings.reload();
-        return;
-      } catch {
-        // במקרה ש-DevSettings.reload לא זמין בסביבה הנוכחית
-      }
+      const label = selectedLang
+        ? `${selectedLang.flag} ${selectedLang.nativeName} (${selectedLang.name})`
+        : code.toUpperCase();
+
+      Alert.alert(
+        tForLanguage(code, 'languageUpdatedTitle'),
+        tForLanguage(code, 'languageUpdatedMsg', { lang: label })
+      );
+    } finally {
+      setIsUpdatingLang(false);
     }
+  };
 
-    const label = selectedLang
-      ? `${selectedLang.flag} ${selectedLang.nativeName} (${selectedLang.name})`
-      : code.toUpperCase();
+  const handleResetToDevice = async () => {
+    if (isUpdatingLang) return;
+    setIsUpdatingLang(true);
 
-    Alert.alert(
-      tForLanguage(code, 'languageUpdatedTitle'),
-      tForLanguage(code, 'languageUpdatedMsg', { lang: label })
-    );
+    try {
+      setLanguagesModalOpen(false);
+      await resetToDeviceLanguage();
+      Alert.alert(
+        t('languageUpdatedTitle'),
+        t('deviceLanguageSyncedMsg') === 'deviceLanguageSyncedMsg'
+          ? 'Language synced with your device settings.'
+          : t('deviceLanguageSyncedMsg')
+      );
+    } finally {
+      setIsUpdatingLang(false);
+    }
   };
 
   const handleLogout = async () => {
@@ -61,6 +83,11 @@ export default function SettingsScreen({
         text: t('logout'),
         style: 'destructive',
         onPress: async () => {
+          try {
+            await signOut(auth);
+          } catch {
+            // ממשיך לניקוי מקומי גם אם אין סשן פעיל
+          }
           await AsyncStorage.removeItem('@saved_user_email');
           if (onLogout) onLogout();
         },
@@ -267,8 +294,58 @@ export default function SettingsScreen({
             </View>
 
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.langList}>
+              <TouchableOpacity
+                style={[
+                  styles.langRow,
+                  { flexDirection: isRTL ? 'row-reverse' : 'row' },
+                  !isManualLanguage && styles.langRowActive,
+                ]}
+                onPress={handleResetToDevice}
+                activeOpacity={0.75}
+                disabled={isUpdatingLang}
+              >
+                <View
+                  style={[
+                    styles.langLeft,
+                    { flexDirection: isRTL ? 'row-reverse' : 'row' },
+                  ]}
+                >
+                  <Ionicons name="phone-portrait-outline" size={22} color="#FACC15" />
+                  <View>
+                    <Text
+                      style={[
+                        styles.langNative,
+                        { textAlign: isRTL ? 'right' : 'left' },
+                      ]}
+                    >
+                      {t('deviceLanguage') === 'deviceLanguage'
+                        ? 'Device Language (Auto)'
+                        : t('deviceLanguage')}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.langEnglish,
+                        { textAlign: isRTL ? 'right' : 'left' },
+                      ]}
+                    >
+                      {languageInfo.flag} {languageInfo.nativeName}
+                    </Text>
+                  </View>
+                </View>
+
+                {!isManualLanguage ? (
+                  <Ionicons name="checkmark-circle" size={22} color="#22C55E" />
+                ) : (
+                  <Ionicons
+                    name={isRTL ? 'chevron-back' : 'chevron-forward'}
+                    size={18}
+                    color="#71717A"
+                  />
+                )}
+              </TouchableOpacity>
+
               {SUPPORTED_LANGUAGES.map(langItem => {
-                const active = langItem.code === language;
+                const active = isManualLanguage && langItem.code === language;
                 return (
                   <TouchableOpacity
                     key={langItem.code}
@@ -279,6 +356,7 @@ export default function SettingsScreen({
                     ]}
                     onPress={() => applyLanguageAndSync(langItem.code)}
                     activeOpacity={0.75}
+                    disabled={isUpdatingLang}
                   >
                     <View
                       style={[

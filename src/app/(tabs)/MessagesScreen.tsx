@@ -4925,7 +4925,7 @@ export default function MessagesScreen() {
             {tr('messages_header_eyebrow', 'Messages')}
           </Text>
           <Text style={styles.headerTitle}>
-            World <Text style={{ color: "#FACC15" }}>Sports</Text>
+            World <Text style={{ color: "#EAB308" }}>Sports</Text>
           </Text>
         </View>
       </View>

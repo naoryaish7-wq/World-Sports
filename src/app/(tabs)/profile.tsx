@@ -32,6 +32,7 @@ import {
   where,
   getDocs,
   addDoc,
+  runTransaction,
   serverTimestamp,
 } from 'firebase/firestore';
 import { db } from '../../firebase';
@@ -48,6 +49,21 @@ import { registerForPushNotificationsAsync } from '../../services/notificationSe
 
 const CLOUDINARY_CLOUD_NAME = 'jusifi9d';
 const CLOUDINARY_UPLOAD_PRESET = 'world_sports_unsigned';
+
+const normalizeUsernameKey = (raw: string): string =>
+  raw.replace(/\s+/g, '').trim().toLowerCase();
+
+const validateUsernameFormat = (raw: string): string | null => {
+  const value = raw.replace(/\s+/g, '').trim();
+  if (!value) return 'Username cannot be empty.';
+  if (/\s/.test(raw)) return 'Username cannot contain spaces.';
+  if (value.length < 3) return 'Username must be at least 3 characters.';
+  if (value.length > 20) return 'Username can be up to 20 characters.';
+  if (!/^[a-zA-Z0-9._]+$/.test(value)) {
+    return 'Only letters, numbers, dots, and underscores are allowed.';
+  }
+  return null;
+};
 
 const uploadAvatarToCloudinary = async (localUri: string): Promise<string> => {
   if (!localUri) return '';
@@ -504,6 +520,7 @@ export default function ProfileScreen() {
 
   const [isEditModalVisible, setIsEditModalVisible] = useState(false);
   const [editName, setEditName] = useState('');
+  const [editNameError, setEditNameError] = useState<string | null>(null);
   const [editAvatar, setEditAvatar] = useState('');
   const [zoomedAvatarUri, setZoomedAvatarUri] = useState<string | null>(null);
 
@@ -543,7 +560,9 @@ export default function ProfileScreen() {
 
   useEffect(() => {
     if (isEditModalVisible && currentUser && !isSavingProfile) {
-      setEditName(currentUser.name || '');
+      const cleaned = (currentUser.name || '').replace(/\s+/g, '');
+      setEditName(cleaned);
+      setEditNameError(null);
       setEditAvatar(currentUser.avatar || '');
     }
   }, [isEditModalVisible, currentUser?.uid, currentUser?.name, currentUser?.avatar, isSavingProfile]);
@@ -825,7 +844,7 @@ export default function ProfileScreen() {
               uid: docSnap.id,
             });
             if (!isSavingRef.current && !isEditOpenRef.current) {
-              setEditName(data.name || '');
+              setEditName((data.name || '').replace(/\s+/g, ''));
               setEditAvatar(data.avatar || '');
             }
             if (data.themeMode === 'light' || data.themeMode === 'dark') {
@@ -1338,28 +1357,68 @@ export default function ProfileScreen() {
     }
   };
 
+  const handleEditNameChange = (text: string) => {
+    const noSpaces = text.replace(/\s+/g, '');
+    setEditName(noSpaces);
+    setEditNameError(validateUsernameFormat(noSpaces));
+  };
+
   const handleSaveProfile = async () => {
     if (!currentUser || isSavingProfile) return;
 
-    const newName = editName.trim();
-    if (!newName) {
-      Alert.alert(tr('error', 'Error'), 'Username cannot be empty.');
+    const cleanName = editName.replace(/\s+/g, '').trim();
+    const formatError = validateUsernameFormat(cleanName);
+    if (formatError) {
+      setEditNameError(formatError);
+      Alert.alert(tr('error', 'Error'), formatError);
       return;
     }
+
+    const nextKey = normalizeUsernameKey(cleanName);
+    const prevKey = currentUser.name ? normalizeUsernameKey(currentUser.name) : null;
 
     try {
       setIsSavingProfile(true);
       const userRef = doc(db, 'users', currentUser.uid);
 
+      await runTransaction(db, async tx => {
+        const nextUsernameRef = doc(db, 'usernames', nextKey);
+        const nextUsernameSnap = await tx.get(nextUsernameRef);
+
+        if (nextUsernameSnap.exists() && nextUsernameSnap.data()?.uid !== currentUser.uid) {
+          throw new Error('USERNAME_TAKEN');
+        }
+
+        if (prevKey && prevKey !== nextKey) {
+          const prevUsernameRef = doc(db, 'usernames', prevKey);
+          const prevUsernameSnap = await tx.get(prevUsernameRef);
+          if (prevUsernameSnap.exists() && prevUsernameSnap.data()?.uid === currentUser.uid) {
+            tx.delete(prevUsernameRef);
+          }
+        }
+
+        tx.set(
+          nextUsernameRef,
+          {
+            uid: currentUser.uid,
+            username: cleanName,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+      });
+
       const finalAvatarUrl = editAvatar ? await uploadAvatarToCloudinary(editAvatar) : '';
 
       await updateDoc(userRef, {
-        name: newName,
+        name: cleanName,
+        usernameLower: nextKey,
         avatar: finalAvatarUrl,
       });
 
-      setCurrentUser(prev => (prev ? { ...prev, name: newName, avatar: finalAvatarUrl } : prev));
+      setCurrentUser(prev => (prev ? { ...prev, name: cleanName, avatar: finalAvatarUrl } : prev));
       setEditAvatar(finalAvatarUrl);
+      setEditNameError(null);
 
       const postsQuery = query(collection(db, 'posts'), where('userId', '==', currentUser.uid));
       const postsSnapshot = await getDocs(postsQuery);
@@ -1368,8 +1427,8 @@ export default function ProfileScreen() {
           postsSnapshot.docs.map(postDoc =>
             updateDoc(doc(db, 'posts', postDoc.id), {
               avatarUrl: finalAvatarUrl,
-              userName: newName,
-              authorName: newName,
+              userName: cleanName,
+              authorName: cleanName,
             }).catch(() => {})
           )
         );
@@ -1380,6 +1439,12 @@ export default function ProfileScreen() {
         Alert.alert('Success', 'Profile updated successfully! 🚀');
       }, 150);
     } catch (error: any) {
+      if (error?.message === 'USERNAME_TAKEN') {
+        const takenMsg = 'This username is already taken.';
+        setEditNameError(takenMsg);
+        Alert.alert(tr('error', 'Error'), takenMsg);
+        return;
+      }
       console.error('Error updating profile:', error);
       Alert.alert(
         tr('error', 'Error'),
@@ -2835,18 +2900,30 @@ export default function ProfileScreen() {
               </View>
 
               <BidiText
-                text={tr('usernameLabel', 'Username / Full Name')}
+                text={tr('usernameLabel', 'Username (no spaces)')}
                 style={[styles.label, themedStyles.label]}
                 isRTL={isRTL}
               />
               <TextInput
-                style={[styles.input, themedStyles.input, alignStyle]}
+                style={[
+                  styles.input,
+                  themedStyles.input,
+                  alignStyle,
+                  editNameError ? { borderColor: palette.danger } : null,
+                ]}
                 value={editName}
-                onChangeText={setEditName}
+                onChangeText={handleEditNameChange}
                 placeholder="Username"
                 placeholderTextColor={palette.textMuted}
+                autoCapitalize="none"
+                autoCorrect={false}
                 editable={!isSavingProfile}
               />
+              {editNameError ? (
+                <Text style={[styles.usernameErrorText, { color: palette.danger }, alignStyle]}>
+                  {editNameError}
+                </Text>
+              ) : null}
 
               <TouchableOpacity
                 style={[styles.saveBtn, isSavingProfile && { opacity: 0.7 }]}
@@ -4368,8 +4445,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     height: 46,
     color: '#FAFAFA',
-    marginBottom: 14,
+    marginBottom: 6,
     fontSize: 13,
+  },
+  usernameErrorText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    marginBottom: 10,
   },
   saveBtn: {
     backgroundColor: '#EAB308',

@@ -23,6 +23,10 @@ function writeIfChanged(filePath, content) {
   }
 }
 
+function stripQuotes(value) {
+  return String(value || '').replace(/^"|"$/g, '').trim();
+}
+
 function getWidgetInfoPlistXml() {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -237,7 +241,7 @@ function ensureSourceInTarget(xcodeProject, fullRelPathFromIos, targetUuid, grou
     const bf = buildFiles[entry.value];
     if (!bf || !bf.fileRef) return false;
     const fr = fileRefs[bf.fileRef];
-    const refPath = String(fr?.path || '').replace(/^"|"$/g, '');
+    const refPath = stripQuotes(fr?.path);
     return refPath.endsWith(fileName);
   });
 
@@ -335,34 +339,39 @@ function findTeamId(configurations, mainBundleId, projectRoot) {
   Object.keys(configurations).forEach((key) => {
     const item = configurations[key];
     if (!item || !item.buildSettings) return;
-    const bundleId = String(item.buildSettings.PRODUCT_BUNDLE_IDENTIFIER || '').replace(/^"|"$/g, '');
+    const bundleId = stripQuotes(item.buildSettings.PRODUCT_BUNDLE_IDENTIFIER);
     if (bundleId === mainBundleId && item.buildSettings.DEVELOPMENT_TEAM) {
-      detectedTeam = String(item.buildSettings.DEVELOPMENT_TEAM).replace(/^"|"$/g, '');
+      detectedTeam = stripQuotes(item.buildSettings.DEVELOPMENT_TEAM);
     }
   });
   return detectedTeam || readTeamFromEasJson(projectRoot) || DEFAULT_TEAM_ID;
 }
 
+function getTargetConfigKeysByUuid(xcodeProject, targetUuid) {
+  const keys = new Set();
+  if (!targetUuid) return keys;
+  const nativeTargets = xcodeProject.pbxNativeTargetSection();
+  const configLists = xcodeProject.pbxXCConfigurationList();
+  const targetObj = nativeTargets[targetUuid];
+  if (targetObj?.buildConfigurationList) {
+    const configList = configLists[targetObj.buildConfigurationList];
+    (configList?.buildConfigurations || []).forEach((cfgEntry) => {
+      if (cfgEntry?.value) keys.add(cfgEntry.value);
+    });
+  }
+  return keys;
+}
+
 function getTargetConfigKeys(xcodeProject, targetName) {
   const keys = new Set();
   const nativeTargets = xcodeProject.pbxNativeTargetSection();
-  const configLists = xcodeProject.pbxXCConfigurationList();
-
   Object.keys(nativeTargets).forEach((targetKey) => {
     const targetObj = nativeTargets[targetKey];
     if (!targetObj || typeof targetObj !== 'object') return;
-    const cleanName = String(targetObj.name || '').replace(/^"|"$/g, '');
-    if (cleanName === targetName && targetObj.buildConfigurationList) {
-      const configList = configLists[targetObj.buildConfigurationList];
-      const buildConfigs = configList?.buildConfigurations || [];
-      buildConfigs.forEach((cfgEntry) => {
-        if (cfgEntry?.value) {
-          keys.add(cfgEntry.value);
-        }
-      });
+    if (stripQuotes(targetObj.name) === targetName) {
+      getTargetConfigKeysByUuid(xcodeProject, targetKey).forEach((k) => keys.add(k));
     }
   });
-
   return keys;
 }
 
@@ -377,8 +386,8 @@ function applyWidgetBuildSettings(settings, { deploymentTarget, targetName, widg
   settings.TARGETED_DEVICE_FAMILY = '"1"';
   settings.SKIP_INSTALL = 'YES';
   settings.APPLICATION_EXTENSION_API_ONLY = 'YES';
-  settings.PRODUCT_NAME = `"$(TARGET_NAME)"`;
-  settings.PRODUCT_BUNDLE_IDENTIFIER = `"${widgetBundleId}"`;
+  settings.PRODUCT_NAME = '$(TARGET_NAME)';
+  settings.PRODUCT_BUNDLE_IDENTIFIER = widgetBundleId;
   settings.LD_RUNPATH_SEARCH_PATHS = '"$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"';
   settings.CODE_SIGN_STYLE = 'Automatic';
   settings.DEVELOPMENT_TEAM = teamId;
@@ -457,14 +466,15 @@ function withWidgetXcodeConfiguration(config) {
 
     const configurations = xcodeProject.pbxXCBuildConfigurationSection();
     const teamId = findTeamId(configurations, mainBundleId, mod.modRequest.projectRoot);
+    const mainConfigKeys = getTargetConfigKeysByUuid(xcodeProject, mainTargetUuid);
     const widgetConfigKeys = getTargetConfigKeys(xcodeProject, targetName);
 
     Object.keys(configurations).forEach((key) => {
       const item = configurations[key];
       if (!item || !item.buildSettings) return;
-      const bundleId = String(item.buildSettings.PRODUCT_BUNDLE_IDENTIFIER || '').replace(/^"|"$/g, '');
+      const bundleId = stripQuotes(item.buildSettings.PRODUCT_BUNDLE_IDENTIFIER);
 
-      if (bundleId === mainBundleId) {
+      if (mainConfigKeys.has(key) || bundleId === mainBundleId) {
         item.buildSettings.SWIFT_OBJC_BRIDGING_HEADER = bridgingHeaderRelPath;
         item.buildSettings.SWIFT_VERSION = item.buildSettings.SWIFT_VERSION || '5.0';
         if (!item.buildSettings.DEVELOPMENT_TEAM) {

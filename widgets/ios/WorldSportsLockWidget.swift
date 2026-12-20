@@ -51,6 +51,7 @@ struct MatchProvider: TimelineProvider {
     private func loadMatch() -> MatchWidgetData? {
         guard let defaults = UserDefaults(suiteName: appGroupId),
               let rawString = defaults.string(forKey: storageKey),
+              !rawString.isEmpty,
               let data = rawString.data(using: .utf8) else {
             return nil
         }
@@ -60,6 +61,11 @@ struct MatchProvider: TimelineProvider {
 
 struct LockScreenMatchView: View {
     var entry: MatchEntry
+
+    private func matchURL(for matchId: String) -> URL? {
+        let encodedId = matchId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? matchId
+        return URL(string: "worldsports://radar?matchId=\(encodedId)")
+    }
 
     var body: some View {
         if let match = entry.match {
@@ -92,7 +98,7 @@ struct LockScreenMatchView: View {
                 }
                 .font(.caption)
             }
-            .widgetURL(URL(string: "worldsports://radar?matchId=\(match.matchId)"))
+            .widgetURL(matchURL(for: match.matchId))
         } else {
             VStack(alignment: .leading, spacing: 2) {
                 Text("WORLD SPORTS")

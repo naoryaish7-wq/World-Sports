@@ -1,16 +1,18 @@
-import React, { useEffect } from 'react';
-import { Platform, I18nManager } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { Platform, I18nManager, View } from 'react-native';
 import { Slot } from 'expo-router';
 import { AuthProvider } from '../context/AuthContext';
 import { LanguageProvider } from '../context/LanguageContext';
 import Purchases from 'react-native-purchases';
 import Constants, { ExecutionEnvironment } from 'expo-constants';
+import { WorldSportsSplash } from '../components/WorldSportsSplash';
 
 I18nManager.allowRTL(false);
 I18nManager.forceRTL(false);
 
-
 export default function RootLayout() {
+  const [splashVisible, setSplashVisible] = useState(true);
+
   useEffect(() => {
     const isExpoGo = Constants.executionEnvironment === ExecutionEnvironment.StoreClient;
 
@@ -31,7 +33,14 @@ export default function RootLayout() {
   return (
     <AuthProvider>
       <LanguageProvider>
-        <Slot />
+        <View style={{ flex: 1 }}>
+          <Slot />
+          <WorldSportsSplash
+  visible={splashVisible}
+  durationMs={5000}
+  onFinish={() => setSplashVisible(false)}
+/>
+        </View>
       </LanguageProvider>
     </AuthProvider>
   );

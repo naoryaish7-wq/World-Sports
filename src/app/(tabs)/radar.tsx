@@ -93,6 +93,66 @@ const getRadarTheme = (isLight: boolean) => ({
   pillBg: isLight ? 'rgba(255,255,255,0.95)' : 'rgba(14,14,18,0.92)',
 });
 
+const PLAYER_CHIP_COLORS = [
+  '#22C55E',
+  '#3B82F6',
+  '#F97316',
+  '#A855F7',
+  '#EC4899',
+  '#06B6D4',
+  '#EF4444',
+  '#14B8A6',
+  '#6366F1',
+  '#84CC16',
+  '#F43F5E',
+  '#0EA5E9',
+  '#8B5CF6',
+  '#10B981',
+  '#D946EF',
+  '#F59E0B',
+  '#2563EB',
+  '#16A34A',
+  '#EA580C',
+  '#9333EA',
+  '#DB2777',
+  '#0891B2',
+  '#DC2626',
+  '#0D9488',
+  '#4F46E5',
+  '#65A30D',
+  '#E11D48',
+  '#0284C7',
+  '#7C3AED',
+  '#059669',
+  '#C026D3',
+  '#D97706',
+];
+
+const getPlayerChipColor = (key: string, usedColors?: Set<string>) => {
+  const cleanKey = (key || 'guest').trim().toLowerCase();
+  let hash = 0;
+  for (let i = 0; i < cleanKey.length; i++) {
+    hash = cleanKey.charCodeAt(i) + ((hash << 5) - hash);
+  }
+  const baseIdx = Math.abs(hash) % PLAYER_CHIP_COLORS.length;
+  let chosen = PLAYER_CHIP_COLORS[baseIdx];
+
+  if (usedColors) {
+    if (usedColors.has(chosen)) {
+      for (let offset = 1; offset < PLAYER_CHIP_COLORS.length; offset++) {
+        const candidate = PLAYER_CHIP_COLORS[(baseIdx + offset) % PLAYER_CHIP_COLORS.length];
+        if (!usedColors.has(candidate)) {
+          chosen = candidate;
+          break;
+        }
+      }
+    }
+    usedColors.add(chosen);
+  }
+
+  return chosen;
+};
+
 type ChatMessage = {
   id: string;
   senderId?: string;
@@ -376,9 +436,11 @@ const resolvePlayerInfo = (playerEntry: any, allUsersList: UserProfile[]) => {
     const uName = (u.name || '').toLowerCase();
     const uUserName = (u.userName || '').toLowerCase();
     const uDisplay = (u.displayName || '').toLowerCase();
+    const uEmail = ((u as any).email || '').toLowerCase();
 
     return (
-      (uUid && cleanKey.includes(uUid)) ||
+      (uUid && (cleanKey === uUid || cleanKey.includes(uUid))) ||
+      (uEmail && cleanKey === uEmail) ||
       (uName && cleanKey === uName) ||
       (uUserName && cleanKey === uUserName) ||
       (uDisplay && cleanKey === uDisplay) ||
@@ -590,11 +652,6 @@ export default function RadarScreen() {
     [isRTL]
   );
 
-  const currentLangObj = useMemo(
-    () => SUPPORTED_LANGUAGES.find(l => l.code === (language as LanguageCode)) || SUPPORTED_LANGUAGES[0],
-    [language]
-  );
-
   const [isLightMode, setIsLightMode] = useState(false);
   const theme = useMemo(() => getRadarTheme(isLightMode), [isLightMode]);
   const styles = useMemo(() => createStyles(theme), [theme]);
@@ -608,6 +665,17 @@ export default function RadarScreen() {
   const [currentUserId, setCurrentUserId] = useState('');
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [userName, setUserName] = useState('Player');
+
+  const activeCurrentUserName = useMemo(() => {
+    const candidate =
+      currentUser?.name ||
+      currentUser?.userName ||
+      currentUser?.displayName ||
+      userName ||
+      'Player';
+    return candidate.replace(/👑|\(me\)/g, '').trim() || 'Player';
+  }, [currentUser, userName]);
+
   const [userAvatar, setUserAvatar] = useState('');
   const [userCoords, setUserCoords] = useState<{ latitude: number; longitude: number } | null>(null);
   const [locationMode, setLocationMode] = useState<'when_in_use' | 'always'>('when_in_use');
@@ -720,13 +788,17 @@ export default function RadarScreen() {
     let isMounted = true;
     const syncSavedThemeAndUser = async () => {
       try {
-        const [savedEmail, savedTheme] = await Promise.all([
+        const [savedEmail, savedTheme, savedName] = await Promise.all([
           AsyncStorage.getItem('@saved_user_email'),
           AsyncStorage.getItem('@world_sports_theme_mode'),
+          AsyncStorage.getItem('@saved_user_name'),
         ]);
         if (!isMounted) return;
         if (savedTheme === 'light' || savedTheme === 'dark') {
           setIsLightMode(savedTheme === 'light');
+        }
+        if (savedName) {
+          setUserName(prev => (prev === 'Player' ? savedName : prev));
         }
         if (savedEmail) {
           const computedId = savedEmail.toLowerCase().replace(/[^a-z0-9]/g, '_');
@@ -1111,8 +1183,15 @@ export default function RadarScreen() {
           setUserSports(ALL_AVAILABLE_SPORTS);
         }
 
-        const resolvedName = data.name || data.userName || data.displayName || 'Player';
-        setUserName(resolvedName);
+        const resolvedName = (
+          data.name ||
+          data.userName ||
+          data.displayName ||
+          'Player'
+        ).replace(/👑|\(me\)/g, '').trim();
+        setUserName(resolvedName || 'Player');
+        AsyncStorage.setItem('@saved_user_name', resolvedName || 'Player').catch(() => {});
+
         if (data.avatar) setUserAvatar(data.avatar);
         setFollowingIds(Array.isArray(data.following) ? data.following : []);
         setFollowersIds(Array.isArray(data.followers) ? data.followers : []);
@@ -1237,7 +1316,7 @@ export default function RadarScreen() {
 
           let userAge: number | undefined = undefined;
 
-          const myNameStr = (currentUser?.name || currentUser?.userName || currentUser?.displayName || userName || '').trim().toLowerCase();
+          const myNameStr = activeCurrentUserName.trim().toLowerCase();
           if (currentUser && currentUser.age && (cleanName === myNameStr || cleanName === 'me')) {
             userAge = Number(currentUser.age);
           }
@@ -1275,7 +1354,7 @@ export default function RadarScreen() {
     };
 
     calculateAverageAge();
-  }, [selectedGame, allUsersList, currentUser, userName]);
+  }, [selectedGame, allUsersList, currentUser, activeCurrentUserName]);
 
   useEffect(() => {
     const unsubscribe = onSnapshot(collection(db, 'games'), (snapshot) => {
@@ -1433,7 +1512,7 @@ export default function RadarScreen() {
 
       const gameDoc = snap.docs[0];
       let gameData: GameItem = { id: gameDoc.id, ...(gameDoc.data() as Omit<GameItem, 'id'>) };
-      const activeName = userName || 'Player';
+      const activeName = activeCurrentUserName;
       const currentPlayers = gameData.players || [];
 
       const isAlreadyJoined = currentPlayers.some(
@@ -1506,7 +1585,7 @@ export default function RadarScreen() {
   const openUserProfileById = useCallback((userId?: string, playerName?: string) => {
     const cleanUserId = (userId || '').trim();
     const cleanPlayerName = (playerName || '').trim().toLowerCase();
-    const myCurrentName = (userName || '').trim().toLowerCase();
+    const myCurrentName = activeCurrentUserName.trim().toLowerCase();
 
     if (cleanUserId && currentUserId && cleanUserId === currentUserId) {
       return;
@@ -1553,7 +1632,7 @@ export default function RadarScreen() {
       setTargetProfileUser(foundUser);
     }
     setSelectedUserModalId(resolvedTargetId);
-  }, [allUsersList, currentUserId, userName]);
+  }, [allUsersList, currentUserId, activeCurrentUserName]);
 
   const handleToggleFollowTarget = async () => {
     if (!targetProfileUser || !currentUserId) return;
@@ -1568,7 +1647,7 @@ export default function RadarScreen() {
     const isApproved = targetProfileUser.followers?.includes(currentUserId);
     const hasRequested = targetProfileUser.pendingRequests?.includes(currentUserId);
     const isPrivateAccount = targetProfileUser.isPrivate === true;
-    const activeFollowerName = userName || currentUser?.name || currentUser?.userName || currentUser?.displayName || 'Player';
+    const activeFollowerName = activeCurrentUserName;
 
     try {
       const myRef = doc(db, 'users', currentUserId);
@@ -1758,7 +1837,7 @@ export default function RadarScreen() {
     const newComment: Comment = {
       id: Date.now().toString(),
       userId: currentUserId,
-      user: userName,
+      user: activeCurrentUserName,
       avatarUrl: userAvatar || '',
       text: text.trim(),
       createdAt: serverTimestamp()
@@ -1795,8 +1874,8 @@ export default function RadarScreen() {
 
     setSubmittingReportPostId(targetPost.id);
     const reportEntry = {
-      reportedBy: currentUserId || userName || 'anonymous',
-      reporterName: userName || 'Player',
+      reportedBy: currentUserId || activeCurrentUserName || 'anonymous',
+      reporterName: activeCurrentUserName,
       reason: 'inappropriate content',
       createdAt: new Date().toISOString(),
     };
@@ -1813,7 +1892,7 @@ export default function RadarScreen() {
         postOwnerName: targetPost.userName || targetPost.authorName || '',
         postCaption: targetPost.caption || targetPost.text || '',
         reportedByUid: currentUserId || '',
-        reportedByName: userName || 'Player',
+        reportedByName: activeCurrentUserName,
         reason: 'inappropriate content',
         sourceScreen: 'Radar',
         createdAt: serverTimestamp(),
@@ -1830,13 +1909,13 @@ export default function RadarScreen() {
     } finally {
       setSubmittingReportPostId(null);
     }
-  }, [pendingReportPost, currentUserId, userName, submittingReportPostId, tr]);
+  }, [pendingReportPost, currentUserId, activeCurrentUserName, submittingReportPostId, tr]);
 
   const isUserAdmin = useCallback((game: GameItem) => {
     const cName = (game.creatorName || '').trim().toLowerCase();
-    const uName = (userName || '').trim().toLowerCase();
+    const uName = activeCurrentUserName.trim().toLowerCase();
     return cName === uName || (!!currentUserId && game.creator === currentUserId);
-  }, [userName, currentUserId]);
+  }, [activeCurrentUserName, currentUserId]);
 
   const handleRunAutoDraw = async () => {
     if (!studioGame) return;
@@ -2129,7 +2208,7 @@ export default function RadarScreen() {
     try {
       const gameLat = pickedLocation ? pickedLocation.latitude : (userCoords ? userCoords.latitude : 32.3215);
       const gameLon = pickedLocation ? pickedLocation.longitude : (userCoords ? userCoords.longitude : 34.8532);
-      const activeName = userName || 'Player';
+      const activeName = activeCurrentUserName;
       const titleToSave = newTitle.trim();
       const venueToSave = newVenue.trim();
       const timeToSave = newTime.trim();
@@ -2237,7 +2316,7 @@ export default function RadarScreen() {
   };
 
   const handleJoinGame = async (game: GameItem) => {
-    const activeName = userName || 'Player';
+    const activeName = activeCurrentUserName;
     const activeNameLower = activeName.trim().toLowerCase();
     const playersList = game.players || [];
     const isAlreadyJoined = playersList.some(
@@ -2503,7 +2582,7 @@ export default function RadarScreen() {
   };
 
   const handleLeaveGame = async (game: GameItem) => {
-    const activeName = userName || 'Player';
+    const activeName = activeCurrentUserName;
     const activeNameLower = activeName.trim().toLowerCase();
     try {
       const updatedPlayers = (game.players || []).filter(
@@ -2589,39 +2668,42 @@ export default function RadarScreen() {
     if (!chatMessage.trim()) return;
     const trimmedMsg = chatMessage.trim();
     const newMessage: ChatMessage = {
-      id: Date.now().toString(),
+      id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       senderId: currentUserId,
-      sender: userName || 'Player',
+      sender: activeCurrentUserName,
       text: trimmedMsg,
-      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
 
     try {
       const gameRef = doc(db, 'games', gameId);
-      const updatedChat = selectedGame ? [...(selectedGame.chat || []), newMessage] : [newMessage];
-      await setDoc(gameRef, { chat: updatedChat }, { merge: true });
+      await updateDoc(gameRef, { chat: arrayUnion(newMessage) });
+
       if (selectedGame) {
         await notifyGamePlayers(
           selectedGame.players || [],
           'game_chat',
-          `${userName || 'A player'} sent a message in "${selectedGame.title}": ${trimmedMsg.slice(0, 60)} 💬`,
+          `${activeCurrentUserName} sent a message in "${selectedGame.title}": ${trimmedMsg.slice(0, 60)} 💬`,
           gameId,
           currentUserId,
           `${selectedGame.title} 💬`
         );
       }
+
       setChatMessage('');
       setTimeout(() => {
         chatScrollRef.current?.scrollToEnd({ animated: true });
       }, 100);
-    } catch (e) { console.error(e); }
+    } catch (e) {
+      console.error(e);
+    }
   };
 
   const filteredGames = useMemo(() => {
     const filtered = gamesList.filter(game => {
       if (isBlockedBidirectional(game.creator, game.creatorName)) return false;
 
-      const activeNameLower = (userName || '').trim().toLowerCase();
+      const activeNameLower = activeCurrentUserName.trim().toLowerCase();
       const isPlayerInGame = (game.players || []).some(
         p => resolvePlayerInfo(p, allUsersList).name.trim().toLowerCase() === activeNameLower
       );
@@ -2682,7 +2764,7 @@ export default function RadarScreen() {
   }, [
     gamesList,
     isBlockedBidirectional,
-    userName,
+    activeCurrentUserName,
     allUsersList,
     isUserAdmin,
     isAllSelected,
@@ -2902,12 +2984,12 @@ export default function RadarScreen() {
                     {userAvatar ? (
                       <Image source={{ uri: userAvatar }} style={{ width: '100%', height: '100%' }} />
                     ) : (
-                      <Text style={styles.myLocationAvatarText}>{userName ? userName[0] : 'P'}</Text>
+                      <Text style={styles.myLocationAvatarText}>{activeCurrentUserName ? activeCurrentUserName[0] : 'P'}</Text>
                     )}
                   </View>
                 </View>
                 <View style={styles.markerNamePill}>
-                  <Text style={styles.myLocationNameText}>{userName}</Text>
+                  <Text style={styles.myLocationNameText}>{activeCurrentUserName}</Text>
                   {currentUser?.isVip && <Ionicons name="checkmark-circle" size={10} color="#EAB308" />}
                 </View>
               </View>
@@ -3053,9 +3135,6 @@ export default function RadarScreen() {
           <Text style={[styles.sheetTitle, alignStyle]}>
             {tr('radar.nearbyGamesTitle', 'Nearby Games & Meetups 🏟️')}
           </Text>
-          <Text style={styles.sheetSubtitle}>
-            {nearbyMutualFriends.length > 0 ? `${nearbyMutualFriends.length} friends • ` : ''}{filteredGames.length} active
-          </Text>
         </View>
 
         <View style={[styles.searchAndFilterRow, rowDir]}>
@@ -3122,7 +3201,7 @@ export default function RadarScreen() {
                   </View>
                   <Text style={[styles.gameTitle, alignStyle]}>{game.title}</Text>
                   <Text style={[styles.venueText, alignStyle]}>
-                    🏟️ {game.venueName} | Admin: {game.creatorName} | ⏰ {game.time}
+                     {game.venueName} 🏟️ | Admin: {game.creatorName} | ⏰ {game.time}
                   </Text>
 
                   <View style={[styles.gameTimerRow, rowDir]}>
@@ -3272,12 +3351,28 @@ export default function RadarScreen() {
               const timeRemainingStr = getRemainingTime(selectedGame.createdAt);
               const sportStyle = getSportIconAndColor(selectedGame.sport, isLightMode);
 
-              const activeNameLower = (userName || 'Player').trim().toLowerCase();
+              const activeNameLower = activeCurrentUserName.trim().toLowerCase();
               const isAlreadyPending = (selectedGame.pendingPlayers || []).some(
                 p => resolvePlayerInfo(p, allUsersList).name.trim().toLowerCase() === activeNameLower
               );
               const isAlreadyJoined = (selectedGame.players || []).some(
                 p => resolvePlayerInfo(p, allUsersList).name.trim().toLowerCase() === activeNameLower
+              );
+
+              const usedChipColors = new Set<string>();
+              const currentUserAliases = new Set(
+                [
+                  currentUserId,
+                  currentUser?.uid,
+                  userName,
+                  activeCurrentUserName,
+                  currentUser?.name,
+                  currentUser?.userName,
+                  currentUser?.displayName,
+                  (currentUser as any)?.email,
+                ]
+                  .filter(Boolean)
+                  .map(v => String(v).trim().toLowerCase())
               );
 
               return (
@@ -3350,7 +3445,7 @@ export default function RadarScreen() {
                   </TouchableOpacity>
 
                   <Text style={[styles.detailVenue, alignStyle]}>
-                    📍 {selectedGame.venueName}, {normalizeCity(selectedGame.city)} | ⏰ {selectedGame.time}
+                     {selectedGame.venueName}🏟️ | {normalizeCity(selectedGame.city)} | ⏰ {selectedGame.time} 📍
                   </Text>
 
                   <View style={styles.detailBox}>
@@ -3428,29 +3523,90 @@ export default function RadarScreen() {
                     <View style={[styles.playersGridContainerSmall, rowDir]}>
                       {selectedGame.players?.map((playerEntry, index) => {
                         const info = resolvePlayerInfo(playerEntry, allUsersList);
+                        const rawEntryStr =
+                          typeof playerEntry === 'string'
+                            ? playerEntry.replace(/👑|\(me\)/g, '').trim().toLowerCase()
+                            : String(
+                                playerEntry?.uid ||
+                                  playerEntry?.email ||
+                                  playerEntry?.name ||
+                                  playerEntry?.userName ||
+                                  playerEntry?.displayName ||
+                                  ''
+                              )
+                                .trim()
+                                .toLowerCase();
 
-                        const myNameStr = (userName || '').trim().toLowerCase();
-                        const isMe = info.name.toLowerCase() === myNameStr || info.name.toLowerCase() === 'me';
-                        const isCreatorAdmin = index === 0 || info.name.toLowerCase() === (selectedGame.creatorName || '').trim().toLowerCase();
+                        const isMe =
+                          (!!currentUserId && info.uid === currentUserId) ||
+                          currentUserAliases.has(info.name.trim().toLowerCase()) ||
+                          currentUserAliases.has(rawEntryStr) ||
+                          info.name.trim().toLowerCase() === 'me';
+
+                        const displayPlayerName = isMe ? activeCurrentUserName : info.name;
+
+                        const isCreatorAdmin =
+                          index === 0 ||
+                          (!!selectedGame.creator && info.uid === selectedGame.creator) ||
+                          info.name.toLowerCase() === (selectedGame.creatorName || '').trim().toLowerCase();
+
+                        const colorKey =
+                          info.uid ||
+                          rawEntryStr ||
+                          `${info.name.trim().toLowerCase()}_${index}`;
+                        const chipColor = getPlayerChipColor(colorKey, usedChipColors);
+                        const showVerifiedBadge = Boolean(info.isVip || (isMe && currentUser?.isVip));
 
                         return (
                           <TouchableOpacity
                             key={`player_${index}`}
-                            style={[styles.playerChipSmallGrid, rowDir, { borderColor: sportStyle.color + '66', backgroundColor: sportStyle.bg }, isMe && { borderColor: '#EAB308', backgroundColor: isLightMode ? '#FEF9C3' : '#2E280D' }]}
+                            style={[
+                              styles.playerChipSmallGrid,
+                              rowDir,
+                              {
+                                borderColor: chipColor + 'AA',
+                                backgroundColor: isLightMode ? chipColor + '18' : chipColor + '24',
+                              },
+                              isMe && { borderWidth: 1.5, borderColor: '#EAB308' }
+                            ]}
                             activeOpacity={0.7}
                             onPress={() => {
                               if (info.uid) {
-                                openUserProfileById(info.uid, info.name);
+                                openUserProfileById(info.uid, displayPlayerName);
                               } else {
-                                openUserProfileById(undefined, info.name);
+                                openUserProfileById(undefined, displayPlayerName);
                               }
                             }}
                           >
-                            <View style={[rowDir, { alignItems: 'center', gap: 4 }]}>
-                              <Text style={[styles.playerChipTextSmallGrid, { color: isMe ? '#EAB308' : sportStyle.color }]}>
-                                {info.name} {isCreatorAdmin ? '👑' : ''} {isMe ? '(me)' : ''}
+                            <View style={[styles.playerNameCluster, rowDir]}>
+                              <Text
+                                style={[
+                                  styles.playerChipTextSmallGrid,
+                                  { color: isLightMode ? '#0F172A' : '#F8FAFC' }
+                                ]}
+                                numberOfLines={1}
+                              >
+                                {displayPlayerName}
                               </Text>
-                              {info.isVip && <Ionicons name="checkmark-circle" size={10} color="#EAB308" />}
+                              {isCreatorAdmin && <Text style={styles.playerCrownText}>👑</Text>}
+                              {showVerifiedBadge && (
+                                <Ionicons
+                                  name="checkmark-circle"
+                                  size={12}
+                                  color="#EAB308"
+                                  style={styles.verifiedNextToName}
+                                />
+                              )}
+                              {isMe && (
+                                <Text
+                                  style={[
+                                    styles.meTagText,
+                                    { color: isLightMode ? '#A16207' : '#FACC15' }
+                                  ]}
+                                >
+                                  (me)
+                                </Text>
+                              )}
                             </View>
 
                             {isUserAdmin(selectedGame) && !isMe && (
@@ -3695,8 +3851,7 @@ export default function RadarScreen() {
                         ) : (
                           <View style={{ gap: 8 }}>
                             {teams.map(team => {
-                              const teamColors = ['#22C55E', '#F97316', '#3B82F6', '#A855F7', '#EF4444', '#EAB308'];
-                              const accentCol = teamColors[(team.id - 1) % teamColors.length];
+                              const accentCol = PLAYER_CHIP_COLORS[(team.id - 1) % PLAYER_CHIP_COLORS.length];
                               return (
                                 <View key={team.id} style={[styles.studioTeamBox, { borderTopColor: accentCol }]}>
                                   <View style={[styles.studioTeamHeader, rowDir]}>
@@ -4805,8 +4960,12 @@ const createStyles = (theme: ReturnType<typeof getRadarTheme>) => StyleSheet.cre
   winnerPickBtnText: { color: '#22C55E', fontSize: 9, fontWeight: '800' },
 
   playersGridContainerSmall: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  playerChipSmallGrid: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 7, borderRadius: 10, borderWidth: 1.5, alignSelf: 'flex-start' },
+  playerChipSmallGrid: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, paddingVertical: 7, borderRadius: 10, borderWidth: 1.5, alignSelf: 'flex-start' },
+  playerNameCluster: { alignItems: 'center', flexShrink: 1, gap: 3 },
   playerChipTextSmallGrid: { fontSize: 12, fontWeight: 'bold' },
+  playerCrownText: { fontSize: 11 },
+  verifiedNextToName: { marginHorizontal: 1 },
+  meTagText: { fontSize: 11, fontWeight: '700' },
 
   listItem: { flexDirection: 'row', alignItems: 'center', backgroundColor: theme.surfaceDeep, padding: 12, borderRadius: 12, marginBottom: 8, borderWidth: 1, borderColor: theme.border },
   listAvatar: { width: 36, height: 36, borderRadius: 18, backgroundColor: theme.surfaceAlt, justifyContent: 'center', alignItems: 'center', marginRight: 12, borderWidth: 1, borderColor: '#EAB308', overflow: 'hidden' },

@@ -21,6 +21,7 @@ import {
 import { TRANSLATIONS } from '../i18n/translations';
 
 const STORAGE_LANG_KEY = '@world_sports_app_language';
+const STORAGE_MANUAL_KEY = '@world_sports_lang_manual';
 const STORAGE_DEVICE_LANG_KEY = '@world_sports_last_device_lang';
 
 function normalizeLanguageCode(raw?: string | null): LanguageCode | null {
@@ -56,7 +57,10 @@ function formatTranslation(
 
   if (params) {
     Object.entries(params).forEach(([paramKey, paramValue]) => {
-      text = text.replace(new RegExp(`\\{\\{\\s*${paramKey}\\s*\\}\\}`, 'g'), String(paramValue));
+      text = text.replace(
+        new RegExp(`\\{\\{\\s*${paramKey}\\s*\\}\\}`, 'g'),
+        String(paramValue)
+      );
     });
   }
   return text;
@@ -66,7 +70,9 @@ interface LanguageContextValue {
   language: LanguageCode;
   languageInfo: AppLanguage;
   isRTL: boolean;
+  isManualLanguage: boolean;
   setLanguage: (code: LanguageCode) => Promise<void>;
+  resetToDeviceLanguage: () => Promise<void>;
   t: (key: string, params?: Record<string, string | number>) => string;
   tForLanguage: (
     code: LanguageCode,
@@ -79,7 +85,9 @@ const LanguageContext = createContext<LanguageContextValue>({
   language: DEFAULT_LANGUAGE,
   languageInfo: SUPPORTED_LANGUAGES[0],
   isRTL: false,
+  isManualLanguage: false,
   setLanguage: async () => {},
+  resetToDeviceLanguage: async () => {},
   t: (key: string, params?: Record<string, string | number>) =>
     formatTranslation(DEFAULT_LANGUAGE, key, params),
   tForLanguage: (code, key, params) => formatTranslation(code, key, params),
@@ -87,64 +95,54 @@ const LanguageContext = createContext<LanguageContextValue>({
 
 export function LanguageProvider({ children }: { children: React.ReactNode }) {
   const [language, setLanguageState] = useState<LanguageCode>(DEFAULT_LANGUAGE);
+  const [isManualLanguage, setIsManualLanguage] = useState<boolean>(false);
   const [currentUserId, setCurrentUserId] = useState<string>('');
   const lastLocalChangeRef = useRef<number>(0);
 
-  const resolveAndSyncLanguage = useCallback(async (forceFromDeviceIfChanged: boolean) => {
+  const resolveLanguage = useCallback(async () => {
     try {
-      const [savedLang, lastDeviceLang, savedEmail] = await Promise.all([
+      const [savedLang, manualFlag, lastDeviceLang, savedEmail] = await Promise.all([
         AsyncStorage.getItem(STORAGE_LANG_KEY),
+        AsyncStorage.getItem(STORAGE_MANUAL_KEY),
         AsyncStorage.getItem(STORAGE_DEVICE_LANG_KEY),
         AsyncStorage.getItem('@saved_user_email'),
       ]);
 
       const normalizedSaved = normalizeLanguageCode(savedLang);
-      const currentDeviceLang = getDeviceSupportedLanguage();
-      const deviceLangChanged =
-        Boolean(currentDeviceLang) && currentDeviceLang !== lastDeviceLang;
+      const manual = manualFlag === 'true' || Boolean(normalizedSaved);
+      setIsManualLanguage(manual);
 
+      const currentDeviceLang = getDeviceSupportedLanguage();
       if (currentDeviceLang && currentDeviceLang !== lastDeviceLang) {
         await AsyncStorage.setItem(STORAGE_DEVICE_LANG_KEY, currentDeviceLang).catch(() => {});
       }
 
-      let nextLang: LanguageCode;
-      if (forceFromDeviceIfChanged && deviceLangChanged && currentDeviceLang) {
-        nextLang = currentDeviceLang;
-        lastLocalChangeRef.current = Date.now();
+      // עדיפות מלאה לשפה שנשמרה מקומית; אם אין בכלל — ברירת המחדל (אנגלית)
+      const nextLang: LanguageCode = normalizedSaved || DEFAULT_LANGUAGE;
+
+      if (!normalizedSaved) {
         await AsyncStorage.setItem(STORAGE_LANG_KEY, nextLang).catch(() => {});
-      } else if (normalizedSaved) {
-        nextLang = normalizedSaved;
-      } else if (currentDeviceLang) {
-        nextLang = currentDeviceLang;
-      } else {
-        nextLang = DEFAULT_LANGUAGE;
       }
 
       setLanguageState(prev => (prev !== nextLang ? nextLang : prev));
 
-      if (savedEmail) {
-        const uid = savedEmail.toLowerCase().replace(/[^a-z0-9]/g, '_');
-        setCurrentUserId(prev => (prev !== uid ? uid : prev));
-
-        if (forceFromDeviceIfChanged && deviceLangChanged && currentDeviceLang) {
-          await setDoc(doc(db, 'users', uid), { language: nextLang }, { merge: true }).catch(
-            () => {}
-          );
-        }
-      }
+      const uid = savedEmail
+        ? savedEmail.toLowerCase().replace(/[^a-z0-9]/g, '_')
+        : '';
+      setCurrentUserId(prev => (prev !== uid ? uid : prev));
     } catch (e) {
-      console.error('Error loading/syncing language:', e);
+      console.error('Error resolving language:', e);
     }
   }, []);
 
   useEffect(() => {
     let mounted = true;
-    resolveAndSyncLanguage(true).catch(() => {});
+    resolveLanguage().catch(() => {});
 
     const subscription = AppState.addEventListener('change', nextAppState => {
       if (!mounted) return;
       if (nextAppState === 'active') {
-        resolveAndSyncLanguage(true).catch(() => {});
+        resolveLanguage().catch(() => {});
       }
     });
 
@@ -152,14 +150,21 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
       mounted = false;
       subscription.remove();
     };
-  }, [resolveAndSyncLanguage]);
+  }, [resolveLanguage]);
 
   useEffect(() => {
     if (!currentUserId) return;
-    const unsub = onSnapshot(doc(db, 'users', currentUserId), snap => {
+    const unsub = onSnapshot(doc(db, 'users', currentUserId), async snap => {
       if (!snap.exists()) return;
-      // Ignore stale snapshot updates right after a local language change
-      if (Date.now() - lastLocalChangeRef.current < 3000) return;
+      if (Date.now() - lastLocalChangeRef.current < 4000) return;
+
+      const [manualFlag, savedLang] = await Promise.all([
+        AsyncStorage.getItem(STORAGE_MANUAL_KEY).catch(() => null),
+        AsyncStorage.getItem(STORAGE_LANG_KEY).catch(() => null),
+      ]);
+
+      // אם כבר קיימת שפה שמורה מקומית או בחירה ידנית — אל תדרוס אותה מ-Firestore
+      if (manualFlag === 'true' || normalizeLanguageCode(savedLang)) return;
 
       const data = snap.data() as { language?: string };
       const remoteLang = normalizeLanguageCode(data.language);
@@ -177,9 +182,13 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
 
     lastLocalChangeRef.current = Date.now();
     setLanguageState(normalized);
+    setIsManualLanguage(true);
 
     try {
-      await AsyncStorage.setItem(STORAGE_LANG_KEY, normalized);
+      await Promise.all([
+        AsyncStorage.setItem(STORAGE_LANG_KEY, normalized),
+        AsyncStorage.setItem(STORAGE_MANUAL_KEY, 'true'),
+      ]);
 
       const savedEmail = await AsyncStorage.getItem('@saved_user_email');
       if (savedEmail) {
@@ -191,6 +200,32 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
       }
     } catch (e) {
       console.error('Error persisting language:', e);
+    }
+  }, []);
+
+  const resetToDeviceLanguage = useCallback(async () => {
+    lastLocalChangeRef.current = Date.now();
+    setIsManualLanguage(false);
+
+    const deviceLang = getDeviceSupportedLanguage() || DEFAULT_LANGUAGE;
+    setLanguageState(deviceLang);
+
+    try {
+      await Promise.all([
+        AsyncStorage.removeItem(STORAGE_MANUAL_KEY),
+        AsyncStorage.setItem(STORAGE_LANG_KEY, deviceLang),
+      ]);
+
+      const savedEmail = await AsyncStorage.getItem('@saved_user_email');
+      if (savedEmail) {
+        const uid = savedEmail.toLowerCase().replace(/[^a-z0-9]/g, '_');
+        setCurrentUserId(prev => (prev !== uid ? uid : prev));
+        await setDoc(doc(db, 'users', uid), { language: deviceLang }, { merge: true }).catch(
+          () => {}
+        );
+      }
+    } catch (e) {
+      console.error('Error resetting language to device:', e);
     }
   }, []);
 
@@ -218,11 +253,22 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
       language,
       languageInfo,
       isRTL,
+      isManualLanguage,
       setLanguage,
+      resetToDeviceLanguage,
       t,
       tForLanguage,
     }),
-    [language, languageInfo, isRTL, setLanguage, t, tForLanguage]
+    [
+      language,
+      languageInfo,
+      isRTL,
+      isManualLanguage,
+      setLanguage,
+      resetToDeviceLanguage,
+      t,
+      tForLanguage,
+    ]
   );
 
   return <LanguageContext.Provider value={value}>{children}</LanguageContext.Provider>;
