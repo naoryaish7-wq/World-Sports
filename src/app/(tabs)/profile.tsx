@@ -556,7 +556,10 @@ export default function ProfileScreen() {
   };
 
   const currentUserId = currentUser?.uid || '';
-  const blockedUsersList = Array.isArray(currentUser?.blockedUsers) ? currentUser.blockedUsers : [];
+  const blockedUsersList = useMemo(
+    () => (Array.isArray(currentUser?.blockedUsers) ? currentUser.blockedUsers : []),
+    [currentUser?.blockedUsers]
+  );
 
   useEffect(() => {
     if (isEditModalVisible && currentUser && !isSavingProfile) {
@@ -701,7 +704,7 @@ export default function ProfileScreen() {
             try {
               if (currentUserId) {
                 await addDoc(collection(db, 'reports'), {
-                  postId: postId,
+                  postId,
                   reporterId: currentUserId,
                   createdAt: serverTimestamp(),
                   status: 'pending',
@@ -890,9 +893,9 @@ export default function ProfileScreen() {
   useEffect(() => {
     if (!currentUser) return;
 
-    const postsRef = collection(db, 'posts');
-    const unsubscribe = onSnapshot(postsRef, snapshot => {
-      const allPosts: PostItem[] = snapshot.docs.map(docSnap => {
+    const postsQuery = query(collection(db, 'posts'), where('userId', '==', currentUser.uid));
+    const unsubscribe = onSnapshot(postsQuery, snapshot => {
+      const filtered: PostItem[] = snapshot.docs.map(docSnap => {
         const data = docSnap.data();
         const likesList = data.likesList || [];
         return {
@@ -900,23 +903,15 @@ export default function ProfileScreen() {
           ...(data as any),
           likesList,
           likes: likesList.length,
-          isLiked: currentUser ? likesList.includes(currentUser.uid) : false,
+          isLiked: likesList.includes(currentUser.uid),
           comments: data.comments || [],
         };
       });
 
-      const filtered = allPosts.filter(
-        p =>
-          p.userId === currentUser.uid ||
-          p.userEmail === currentUser.email ||
-          p.userName === currentUser.name ||
-          p.authorName === currentUser.name
-      );
-
       setUserPosts(filtered);
 
       if (selectedPostModal) {
-        const updated = allPosts.find(p => p.id === selectedPostModal.id);
+        const updated = filtered.find(p => p.id === selectedPostModal.id);
         if (updated) {
           setSelectedPostModal(updated);
         } else {
@@ -924,7 +919,7 @@ export default function ProfileScreen() {
         }
       }
       if (commentsModalPost) {
-        const updated = allPosts.find(p => p.id === commentsModalPost.id);
+        const updated = filtered.find(p => p.id === commentsModalPost.id);
         if (updated) {
           setCommentsModalPost(updated);
         } else {
@@ -934,7 +929,7 @@ export default function ProfileScreen() {
     });
 
     return () => unsubscribe();
-  }, [currentUser, selectedPostModal?.id, commentsModalPost?.id]);
+  }, [currentUser?.uid, selectedPostModal?.id, commentsModalPost?.id]);
 
   useEffect(() => {
     if (!selectedUserModalId) {
@@ -962,16 +957,40 @@ export default function ProfileScreen() {
     return () => unsubscribe();
   }, [selectedUserModalId]);
 
+  const isViewingMyOwnProfile = !!currentUser?.uid && targetProfileUser?.uid === currentUser.uid;
+  const isTargetBlockedByMe = targetProfileUser?.uid
+    ? blockedUsersList.includes(targetProfileUser.uid)
+    : false;
+  const isTargetBlockingMe =
+    Array.isArray(targetProfileUser?.blockedUsers) && currentUser?.uid
+      ? targetProfileUser.blockedUsers.includes(currentUser.uid)
+      : false;
+  const isAnyBlockBetweenUs = !isViewingMyOwnProfile && (isTargetBlockedByMe || isTargetBlockingMe);
+
+  const isApprovedFollower = !!targetProfileUser?.followers?.includes(currentUser?.uid || '');
+  const hasRequestedFollow = !!targetProfileUser?.pendingRequests?.includes(currentUser?.uid || '');
+  const isPrivateAccount = targetProfileUser?.isPrivate === true;
+
+  const canViewFullProfile =
+    !isAnyBlockBetweenUs && (isViewingMyOwnProfile || !isPrivateAccount || isApprovedFollower);
+
   useEffect(() => {
-    if (!targetProfileUser) return;
-    if (isBlockedBidirectional(targetProfileUser.uid, targetProfileUser.name)) {
-      setTargetUserPosts([]);
+    if (!targetProfileUser) {
+      setTargetUserPosts(prev => (prev.length === 0 ? prev : []));
       return;
     }
 
-    const postsRef = collection(db, 'posts');
-    const unsubscribe = onSnapshot(postsRef, snapshot => {
-      const allPosts: PostItem[] = snapshot.docs.map(docSnap => {
+    if (
+      isBlockedBidirectional(targetProfileUser.uid, targetProfileUser.name) ||
+      !canViewFullProfile
+    ) {
+      setTargetUserPosts(prev => (prev.length === 0 ? prev : []));
+      return;
+    }
+
+    const postsQuery = query(collection(db, 'posts'), where('userId', '==', targetProfileUser.uid));
+    const unsubscribe = onSnapshot(postsQuery, snapshot => {
+      const filtered: PostItem[] = snapshot.docs.map(docSnap => {
         const data = docSnap.data();
         const likesList = data.likesList || [];
         return {
@@ -984,18 +1003,17 @@ export default function ProfileScreen() {
         };
       });
 
-      const filtered = allPosts.filter(
-        p =>
-          p.userId === targetProfileUser.uid ||
-          p.userName === targetProfileUser.name ||
-          p.authorName === targetProfileUser.name
-      );
-
       setTargetUserPosts(filtered);
     });
 
     return () => unsubscribe();
-  }, [targetProfileUser, currentUser, isBlockedBidirectional]);
+  }, [
+    targetProfileUser?.uid,
+    targetProfileUser?.name,
+    currentUser?.uid,
+    isBlockedBidirectional,
+    canViewFullProfile,
+  ]);
 
   const handleTogglePrivacy = async (value: boolean) => {
     setPrivateAccount(value);
@@ -1464,7 +1482,7 @@ export default function ProfileScreen() {
 
     const isApproved = targetProfileUser.followers?.includes(currentUser.uid);
     const hasRequested = targetProfileUser.pendingRequests?.includes(currentUser.uid);
-    const isPrivateAccount = targetProfileUser.isPrivate === true;
+    const isPrivateTarget = targetProfileUser.isPrivate === true;
     const activeFollowerName = currentUser.name || 'Player';
 
     try {
@@ -1484,9 +1502,9 @@ export default function ProfileScreen() {
           ...targetProfileUser,
           pendingRequests: targetProfileUser.pendingRequests?.filter(id => id !== currentUser.uid),
         });
-      } else if (isPrivateAccount) {
+      } else if (isPrivateTarget) {
         await updateDoc(targetRef, { pendingRequests: arrayUnion(currentUser.uid) });
-        const reqMsg = `${activeFollowerName} requested to follow you. 🔒`;
+        const reqMsg = `${activeFollowerName} requested to follow you. `;
         await createInAppNotification(targetProfileUser.uid, 'follow_request', reqMsg, 'Follow Request 🔒');
         setTargetProfileUser({
           ...targetProfileUser,
@@ -1605,6 +1623,26 @@ export default function ProfileScreen() {
     }
   };
 
+  const handleOpenTargetFollowList = (type: 'followers' | 'following') => {
+    if (isAnyBlockBetweenUs) return;
+    if (!canViewFullProfile) {
+      Alert.alert(
+        tr('privateAccountTitle', 'Private Account'),
+        tr(
+          'privateAccountSub',
+          'Follow and wait for approval to view followers and following.'
+        )
+      );
+      return;
+    }
+    if (isViewingMyOwnProfile) {
+      setSelectedUserModalId(null);
+      setActiveModalList(type);
+    } else {
+      setTargetActiveModalList(type);
+    }
+  };
+
   const postOwner =
     allUsers.find(
       u =>
@@ -1616,23 +1654,6 @@ export default function ProfileScreen() {
   const userSportsList = currentUser?.sports || (currentUser?.sport ? [currentUser.sport] : ['Football']);
   const targetSportsList =
     targetProfileUser?.sports || (targetProfileUser?.sport ? [targetProfileUser.sport] : ['Football']);
-
-  const isViewingMyOwnProfile = !!currentUser?.uid && targetProfileUser?.uid === currentUser.uid;
-  const isTargetBlockedByMe = targetProfileUser?.uid
-    ? blockedUsersList.includes(targetProfileUser.uid)
-    : false;
-  const isTargetBlockingMe =
-    Array.isArray(targetProfileUser?.blockedUsers) && currentUser?.uid
-      ? targetProfileUser.blockedUsers.includes(currentUser.uid)
-      : false;
-  const isAnyBlockBetweenUs = !isViewingMyOwnProfile && (isTargetBlockedByMe || isTargetBlockingMe);
-
-  const isApprovedFollower = targetProfileUser?.followers?.includes(currentUser?.uid || '');
-  const hasRequestedFollow = targetProfileUser?.pendingRequests?.includes(currentUser?.uid || '');
-  const isPrivateAccount = targetProfileUser?.isPrivate === true;
-
-  const canViewFullProfile =
-    !isAnyBlockBetweenUs && (isViewingMyOwnProfile || !isPrivateAccount || isApprovedFollower);
 
   return (
     <View style={[styles.container, themedStyles.container]}>
@@ -1879,7 +1900,7 @@ export default function ProfileScreen() {
         )}
       </ScrollView>
 
-      {/* Language Selector Modal (All 17 Supported Languages, English Default) */}
+      {/* Language Selector Modal */}
       <Modal
         visible={languageModalVisible}
         animationType="slide"
@@ -2498,7 +2519,7 @@ export default function ProfileScreen() {
               <TouchableOpacity
                 style={[styles.igSettingItem, themedStyles.igSettingItem, rowDir]}
                 onPress={() =>
-                  Alert.alert('About App', 'World Sports Hub v1.0.12\nAll rights reserved.')
+                  Alert.alert('About App', 'World Sports Hub v1.0.13\nAll rights reserved.')
                 }
                 activeOpacity={0.7}
               >
@@ -2523,7 +2544,7 @@ export default function ProfileScreen() {
                   <Text
                     style={[styles.igSettingValue, themedStyles.igSettingValue, { writingDirection: 'ltr' }]}
                   >
-                    v1.0.12
+                    v1.0.13
                   </Text>
                   <Ionicons
                     name={isRTL ? 'chevron-back' : 'chevron-forward'}
@@ -2944,7 +2965,7 @@ export default function ProfileScreen() {
         </View>
       </Modal>
 
-      {/* Followers / Following Modal */}
+      {/* Followers / Following Full-Size Modal (My Profile) */}
       <Modal
         visible={!!activeModalList}
         animationType="slide"
@@ -2952,17 +2973,24 @@ export default function ProfileScreen() {
         onRequestClose={() => setActiveModalList(null)}
       >
         <View style={[styles.modalOverlayCenter, themedStyles.modalOverlayCenter]}>
-          <View style={[styles.modalContentCenter, themedStyles.modalContentCenter]}>
+          <View style={[styles.modalContentHomeStyle, themedStyles.modalContentHomeStyle]}>
             <View style={[styles.modalHeader, rowDir]}>
-              <BidiText
-                text={
-                  activeModalList === 'followers'
-                    ? tr('followers', 'Followers')
-                    : tr('following', 'Following')
-                }
-                style={[styles.modalTitle, themedStyles.modalTitle, { flex: 1 }]}
-                isRTL={isRTL}
-              />
+              <View>
+                <BidiText
+                  text={tr('tabProfile', 'My Profile').toUpperCase()}
+                  style={styles.homeCategory}
+                  isRTL={isRTL}
+                />
+                <BidiText
+                  text={
+                    activeModalList === 'followers'
+                      ? tr('followers', 'Followers')
+                      : tr('following', 'Following')
+                  }
+                  style={[styles.modalTitle, themedStyles.modalTitle]}
+                  isRTL={isRTL}
+                />
+              </View>
               <TouchableOpacity
                 onPress={() => setActiveModalList(null)}
                 activeOpacity={0.8}
@@ -2972,7 +3000,7 @@ export default function ProfileScreen() {
               </TouchableOpacity>
             </View>
 
-            <ScrollView style={{ maxHeight: 350 }} showsVerticalScrollIndicator={false}>
+            <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false}>
               {(activeModalList === 'followers' ? followersList : followingList).map(item => (
                 <View key={item.uid} style={[styles.listItem, themedStyles.listItem, rowDir]}>
                   <TouchableOpacity
@@ -3039,25 +3067,32 @@ export default function ProfileScreen() {
         </View>
       </Modal>
 
-      {/* Target User Followers / Following Modal */}
+      {/* Target User Followers / Following Full-Size Modal */}
       <Modal
-        visible={!!targetActiveModalList}
+        visible={!!targetActiveModalList && canViewFullProfile}
         animationType="slide"
         transparent={true}
         onRequestClose={() => setTargetActiveModalList(null)}
       >
         <View style={[styles.modalOverlayCenter, themedStyles.modalOverlayCenter]}>
-          <View style={[styles.modalContentCenter, themedStyles.modalContentCenter]}>
+          <View style={[styles.modalContentHomeStyle, themedStyles.modalContentHomeStyle]}>
             <View style={[styles.modalHeader, rowDir]}>
-              <BidiText
-                text={
-                  targetActiveModalList === 'followers'
-                    ? tr('followers', 'Followers')
-                    : tr('following', 'Following')
-                }
-                style={[styles.modalTitle, themedStyles.modalTitle, { flex: 1 }]}
-                isRTL={isRTL}
-              />
+              <View>
+                <BidiText
+                  text={targetProfileUser?.name || tr('playerProfile', 'Player Profile')}
+                  style={styles.homeCategory}
+                  isRTL={isRTL}
+                />
+                <BidiText
+                  text={
+                    targetActiveModalList === 'followers'
+                      ? tr('followers', 'Followers')
+                      : tr('following', 'Following')
+                  }
+                  style={[styles.modalTitle, themedStyles.modalTitle]}
+                  isRTL={isRTL}
+                />
+              </View>
               <TouchableOpacity
                 onPress={() => setTargetActiveModalList(null)}
                 activeOpacity={0.8}
@@ -3067,7 +3102,7 @@ export default function ProfileScreen() {
               </TouchableOpacity>
             </View>
 
-            <ScrollView style={{ maxHeight: 350 }} showsVerticalScrollIndicator={false}>
+            <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false}>
               {(targetActiveModalList === 'followers'
                 ? targetFollowersList
                 : targetFollowingList
@@ -3176,16 +3211,16 @@ export default function ProfileScreen() {
                     onPress={() => {
                       if (
                         targetProfileUser.avatar &&
-                        !isAnyBlockBetweenUs &&
+                        canViewFullProfile &&
                         isValidMediaUri(targetProfileUser.avatar)
                       ) {
                         setZoomedAvatarUri(targetProfileUser.avatar);
                       }
                     }}
-                    activeOpacity={0.7}
+                    activeOpacity={canViewFullProfile ? 0.7 : 1}
                   >
                     <SafeImage
-                      uri={!isAnyBlockBetweenUs ? targetProfileUser.avatar : undefined}
+                      uri={canViewFullProfile ? targetProfileUser.avatar : undefined}
                       style={styles.avatarImage}
                       placeholderText={targetProfileUser.name || 'P'}
                       placeholderStyle={themedStyles.avatarLarge}
@@ -3258,18 +3293,12 @@ export default function ProfileScreen() {
                   <View style={[styles.statsRow, themedStyles.statsRow, rowDir]}>
                     <TouchableOpacity
                       style={styles.statBox}
-                      onPress={() => {
-                        if (!canViewFullProfile) return;
-                        if (isViewingMyOwnProfile) {
-                          setSelectedUserModalId(null);
-                          setActiveModalList('followers');
-                        } else {
-                          setTargetActiveModalList('followers');
-                        }
-                      }}
-                      activeOpacity={canViewFullProfile ? 0.8 : 1}
+                      onPress={() => handleOpenTargetFollowList('followers')}
+                      activeOpacity={0.8}
                     >
-                      <Text style={[styles.statNumber, { color: palette.accent, writingDirection: 'ltr' }]}>
+                      <Text
+                        style={[styles.statNumber, { color: palette.accent, writingDirection: 'ltr' }]}
+                      >
                         {targetFollowersList.length}
                       </Text>
                       <BidiText
@@ -3281,18 +3310,12 @@ export default function ProfileScreen() {
 
                     <TouchableOpacity
                       style={styles.statBox}
-                      onPress={() => {
-                        if (!canViewFullProfile) return;
-                        if (isViewingMyOwnProfile) {
-                          setSelectedUserModalId(null);
-                          setActiveModalList('following');
-                        } else {
-                          setTargetActiveModalList('following');
-                        }
-                      }}
-                      activeOpacity={canViewFullProfile ? 0.8 : 1}
+                      onPress={() => handleOpenTargetFollowList('following')}
+                      activeOpacity={0.8}
                     >
-                      <Text style={[styles.statNumber, { color: palette.accent, writingDirection: 'ltr' }]}>
+                      <Text
+                        style={[styles.statNumber, { color: palette.accent, writingDirection: 'ltr' }]}
+                      >
                         {targetFollowingList.length}
                       </Text>
                       <BidiText
@@ -3304,7 +3327,7 @@ export default function ProfileScreen() {
 
                     <View style={styles.statBox}>
                       <Text style={[styles.statNumber, { color: palette.accent, writingDirection: 'ltr' }]}>
-                        {targetUserPosts.length}
+                        {canViewFullProfile ? targetUserPosts.length : 0}
                       </Text>
                       <BidiText
                         text={tr('posts', 'Posts')}
@@ -3387,30 +3410,7 @@ export default function ProfileScreen() {
                   </View>
                 )}
 
-                {isAnyBlockBetweenUs ? (
-                  <View style={[styles.privateAccountBox, themedStyles.privateAccountBox]}>
-                    <Ionicons
-                      name="ban"
-                      size={40}
-                      color={palette.danger}
-                      style={{ marginBottom: 8 }}
-                    />
-                    <BidiText
-                      text={isTargetBlockedByMe ? 'You Blocked This User' : 'Content Unavailable'}
-                      style={[styles.privateAccountTitle, themedStyles.privateAccountTitle]}
-                      isRTL={isRTL}
-                    />
-                    <BidiText
-                      text={
-                        isTargetBlockedByMe
-                          ? 'Unblock this user to view their profile or posts.'
-                          : 'You cannot view this profile.'
-                      }
-                      style={[styles.privateAccountText, themedStyles.privateAccountText]}
-                      isRTL={isRTL}
-                    />
-                  </View>
-                ) : canViewFullProfile ? (
+                {canViewFullProfile && (
                   <>
                     <View style={[styles.postsSectionHeader, themedStyles.postsSectionHeader, rowDir]}>
                       <Ionicons name="grid-outline" size={18} color={palette.accent} />
@@ -3488,28 +3488,6 @@ export default function ProfileScreen() {
                       </View>
                     )}
                   </>
-                ) : (
-                  <View style={[styles.privateAccountBox, themedStyles.privateAccountBox]}>
-                    <Ionicons
-                      name="lock-closed"
-                      size={40}
-                      color={palette.accent}
-                      style={{ marginBottom: 8 }}
-                    />
-                    <BidiText
-                      text={tr('privateAccountTitle', 'This Account is Private')}
-                      style={[styles.privateAccountTitle, themedStyles.privateAccountTitle]}
-                      isRTL={isRTL}
-                    />
-                    <BidiText
-                      text={tr(
-                        'privateAccountSub',
-                        'Follow this player to see their posts, stories, and connections.'
-                      )}
-                      style={[styles.privateAccountText, themedStyles.privateAccountText]}
-                      isRTL={isRTL}
-                    />
-                  </View>
                 )}
               </ScrollView>
             )}
@@ -3995,9 +3973,6 @@ const createThemedStyles = (palette: ThemePalette) =>
     },
     blockProfileBtn: { backgroundColor: palette.bgElevated, borderColor: palette.danger },
     unblockProfileBtn: { backgroundColor: palette.bgElevated, borderColor: palette.border },
-    privateAccountBox: { backgroundColor: palette.bgElevated, borderColor: palette.border },
-    privateAccountTitle: { color: palette.textPrimary },
-    privateAccountText: { color: palette.textSecondary },
     postCard: { backgroundColor: palette.bgSurface, borderColor: palette.border },
     postAvatarBox: { backgroundColor: palette.bgElevated },
     postUserName: { color: palette.textPrimary },
@@ -4333,20 +4308,6 @@ const styles = StyleSheet.create({
     borderColor: '#27272A',
   },
   emptyPostsText: { color: '#A1A1AA', fontSize: 12, marginTop: 6 },
-
-  privateAccountBox: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 40,
-    paddingHorizontal: 20,
-    backgroundColor: '#18181B',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#27272A',
-    marginTop: 10,
-  },
-  privateAccountTitle: { color: '#FAFAFA', fontSize: 16, fontWeight: 'bold', marginBottom: 6 },
-  privateAccountText: { color: '#D4D4D8', fontSize: 12, textAlign: 'center', lineHeight: 18 },
 
   modalOverlayCenter: {
     flex: 1,

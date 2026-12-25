@@ -625,7 +625,7 @@ export default function DiscoverScreen() {
         ...extraData,
         createdAt: serverTimestamp(),
         isRead: false,
-        status: 'unread',
+        status: type === 'follow_request' ? 'pending' : 'unread',
       });
 
       await sendPushNotificationToUser(targetUid, subTitle, message, {
@@ -684,8 +684,27 @@ export default function DiscoverScreen() {
     return () => unsubscribe();
   }, [selectedUserModalId]);
 
+  const isViewingMyOwnProfile = !!currentUserId && targetProfileUser?.uid === currentUserId;
+  const isTargetBlockedByMe = targetProfileUser?.uid
+    ? blockedUsersList.includes(targetProfileUser.uid)
+    : false;
+  const isTargetBlockingMe =
+    Array.isArray(targetProfileUser?.blockedUsers) && currentUserId
+      ? targetProfileUser.blockedUsers.includes(currentUserId)
+      : false;
+  const isAnyBlockBetweenUs = !isViewingMyOwnProfile && (isTargetBlockedByMe || isTargetBlockingMe);
+
+  const isApprovedFollower =
+    !!targetProfileUser?.followers?.includes(currentUserId || '') ||
+    (!!targetProfileUser?.uid && !!currentUser?.following?.includes(targetProfileUser.uid));
+  const hasRequestedFollow = !!targetProfileUser?.pendingRequests?.includes(currentUserId || '');
+  const isPrivateAccount = targetProfileUser?.isPrivate === true;
+
+  const canViewFullProfile =
+    !isAnyBlockBetweenUs && (isViewingMyOwnProfile || !isPrivateAccount || isApprovedFollower);
+
   const targetUserPosts = useMemo(() => {
-    if (!targetProfileUser) return [];
+    if (!targetProfileUser || !canViewFullProfile) return [];
     if (isBlockedBidirectional(targetProfileUser.uid, targetProfileUser.name)) {
       return [];
     }
@@ -718,7 +737,7 @@ export default function DiscoverScreen() {
     };
 
     return [...list].sort((a, b) => getPostTime(b.createdAt) - getPostTime(a.createdAt));
-  }, [targetProfileUser, allPosts, isBlockedBidirectional]);
+  }, [targetProfileUser, canViewFullProfile, allPosts, isBlockedBidirectional]);
 
   const targetFollowersList = useMemo(() => {
     if (!targetProfileUser?.followers?.length) return [];
@@ -769,6 +788,21 @@ export default function DiscoverScreen() {
     }, 60);
   };
 
+  const handleOpenTargetFollowList = (type: 'followers' | 'following') => {
+    if (isAnyBlockBetweenUs) return;
+    if (!canViewFullProfile) {
+      Alert.alert(
+        tr('privateAccountTitle', 'Private Account'),
+        tr(
+          'privateAccountSub',
+          'Follow and wait for approval to view followers and following.'
+        )
+      );
+      return;
+    }
+    setTargetActiveModalList(type);
+  };
+
   const handleToggleFollowTarget = async () => {
     if (!targetProfileUser || !currentUserId) return;
     if (isBlockedBidirectional(targetProfileUser.uid, targetProfileUser.name)) {
@@ -783,7 +817,7 @@ export default function DiscoverScreen() {
       !!targetProfileUser.followers?.includes(currentUserId) ||
       !!currentUser?.following?.includes(targetProfileUser.uid);
     const hasRequested = !!targetProfileUser.pendingRequests?.includes(currentUserId);
-    const isPrivateAccount = targetProfileUser.isPrivate === true;
+    const isPrivateTarget = targetProfileUser.isPrivate === true;
     const activeFollowerName = currentUser?.name || 'Player';
 
     try {
@@ -795,7 +829,7 @@ export default function DiscoverScreen() {
         await updateDoc(myRef, { following: arrayRemove(targetProfileUser.uid) });
       } else if (hasRequested) {
         await updateDoc(targetRef, { pendingRequests: arrayRemove(currentUserId) });
-      } else if (isPrivateAccount) {
+      } else if (isPrivateTarget) {
         await updateDoc(targetRef, { pendingRequests: arrayUnion(currentUserId) });
         const reqMsg = `${activeFollowerName} requested to follow you.`;
         await createInAppNotification(
@@ -1067,25 +1101,6 @@ export default function DiscoverScreen() {
   const targetSportsList =
     targetProfileUser?.sports || (targetProfileUser?.sport ? [targetProfileUser.sport] : ['Football']);
 
-  const isViewingMyOwnProfile = !!currentUserId && targetProfileUser?.uid === currentUserId;
-  const isTargetBlockedByMe = targetProfileUser?.uid
-    ? blockedUsersList.includes(targetProfileUser.uid)
-    : false;
-  const isTargetBlockingMe =
-    Array.isArray(targetProfileUser?.blockedUsers) && currentUserId
-      ? targetProfileUser.blockedUsers.includes(currentUserId)
-      : false;
-  const isAnyBlockBetweenUs = !isViewingMyOwnProfile && (isTargetBlockedByMe || isTargetBlockingMe);
-
-  const isApprovedFollower =
-    !!targetProfileUser?.followers?.includes(currentUserId || '') ||
-    (!!targetProfileUser?.uid && !!currentUser?.following?.includes(targetProfileUser.uid));
-  const hasRequestedFollow = !!targetProfileUser?.pendingRequests?.includes(currentUserId || '');
-  const isPrivateAccount = targetProfileUser?.isPrivate === true;
-
-  const canViewPostsContent =
-    !isAnyBlockBetweenUs && (isViewingMyOwnProfile || !isPrivateAccount || isApprovedFollower);
-
   return (
     <View style={[styles.container, themedStyles.container]}>
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
@@ -1262,7 +1277,7 @@ export default function DiscoverScreen() {
         )}
       </ScrollView>
 
-      {/* Player Profile Modal (1:1 HomeScreen Style) */}
+      {/* Player Profile Modal */}
       <Modal
         visible={
           !!selectedUserModalId &&
@@ -1312,16 +1327,16 @@ export default function DiscoverScreen() {
                     onPress={() => {
                       if (
                         targetProfileUser.avatar &&
-                        !isAnyBlockBetweenUs &&
+                        canViewFullProfile &&
                         isValidMediaUri(targetProfileUser.avatar)
                       ) {
                         setZoomedAvatarUri(targetProfileUser.avatar);
                       }
                     }}
-                    activeOpacity={0.7}
+                    activeOpacity={canViewFullProfile ? 0.7 : 1}
                   >
                     <SafeImage
-                      uri={!isAnyBlockBetweenUs ? targetProfileUser.avatar : undefined}
+                      uri={canViewFullProfile ? targetProfileUser.avatar : undefined}
                       style={styles.avatarImage}
                       placeholderText={targetProfileUser.name || 'P'}
                       placeholderStyle={themedStyles.avatarPlaceholder}
@@ -1391,13 +1406,13 @@ export default function DiscoverScreen() {
                   <View style={[styles.statsRow, themedStyles.statsRow, rowDir]}>
                     <TouchableOpacity
                       style={styles.statBox}
-                      onPress={() => setTargetActiveModalList('followers')}
+                      onPress={() => handleOpenTargetFollowList('followers')}
                       activeOpacity={0.8}
                     >
                       <Text
                         style={[styles.statNumber, { color: palette.accent, writingDirection: 'ltr' }]}
                       >
-                        {targetProfileUser.followers?.length || 0}
+                        {targetFollowersList.length}
                       </Text>
                       <BidiText
                         text={tr('followers', 'Followers')}
@@ -1408,13 +1423,13 @@ export default function DiscoverScreen() {
 
                     <TouchableOpacity
                       style={styles.statBox}
-                      onPress={() => setTargetActiveModalList('following')}
+                      onPress={() => handleOpenTargetFollowList('following')}
                       activeOpacity={0.8}
                     >
                       <Text
                         style={[styles.statNumber, { color: palette.accent, writingDirection: 'ltr' }]}
                       >
-                        {targetProfileUser.following?.length || 0}
+                        {targetFollowingList.length}
                       </Text>
                       <BidiText
                         text={tr('following', 'Following')}
@@ -1427,7 +1442,7 @@ export default function DiscoverScreen() {
                       <Text
                         style={[styles.statNumber, { color: palette.accent, writingDirection: 'ltr' }]}
                       >
-                        {targetUserPosts.length}
+                        {canViewFullProfile ? targetUserPosts.length : 0}
                       </Text>
                       <BidiText
                         text={tr('posts', 'Posts')}
@@ -1468,6 +1483,8 @@ export default function DiscoverScreen() {
                             ? tr('following', 'Following')
                             : hasRequestedFollow
                             ? tr('requestedStatus', 'Requested')
+                            : isPrivateAccount
+                            ? 'Request Follow'
                             : tr('followPlayer', 'Follow Player')}
                         </Text>
                       </TouchableOpacity>
@@ -1506,34 +1523,7 @@ export default function DiscoverScreen() {
                   </View>
                 )}
 
-                {isAnyBlockBetweenUs ? (
-                  <View style={[styles.privateAccountBox, themedStyles.privateAccountBox]}>
-                    <Ionicons
-                      name="ban"
-                      size={40}
-                      color={palette.danger}
-                      style={{ marginBottom: 8 }}
-                    />
-                    <BidiText
-                      text={
-                        isTargetBlockedByMe
-                          ? tr('youBlockedUserTitle', 'You Blocked This User')
-                          : tr('contentUnavailableTitle', 'Content Unavailable')
-                      }
-                      style={[styles.privateAccountTitle, themedStyles.postUserName]}
-                      isRTL={isRTL}
-                    />
-                    <BidiText
-                      text={
-                        isTargetBlockedByMe
-                          ? tr('youBlockedUserDesc', 'Unblock this user to view their profile or posts.')
-                          : tr('cannotViewProfileDesc', 'You cannot view this profile.')
-                      }
-                      style={[styles.privateAccountText, themedStyles.postUserMeta]}
-                      isRTL={isRTL}
-                    />
-                  </View>
-                ) : canViewPostsContent ? (
+                {canViewFullProfile && (
                   <>
                     <View style={[styles.postsSectionHeader, themedStyles.postsSectionHeader, rowDir]}>
                       <Ionicons name="grid-outline" size={18} color={palette.accent} />
@@ -1614,28 +1604,6 @@ export default function DiscoverScreen() {
                       </View>
                     )}
                   </>
-                ) : (
-                  <View style={[styles.privateAccountBox, themedStyles.privateAccountBox]}>
-                    <Ionicons
-                      name="lock-closed"
-                      size={40}
-                      color={palette.accent}
-                      style={{ marginBottom: 8 }}
-                    />
-                    <BidiText
-                      text={tr('privateAccountTitle', 'This Account is Private')}
-                      style={[styles.privateAccountTitle, themedStyles.postUserName]}
-                      isRTL={isRTL}
-                    />
-                    <BidiText
-                      text={tr(
-                        'privateAccountSub',
-                        'Follow this account to see their photos and videos.'
-                      )}
-                      style={[styles.privateAccountText, themedStyles.postUserMeta]}
-                      isRTL={isRTL}
-                    />
-                  </View>
                 )}
               </ScrollView>
             )}
@@ -1643,7 +1611,7 @@ export default function DiscoverScreen() {
         </View>
       </Modal>
 
-      {/* Post Details Modal (1:1 HomeScreen Style) */}
+      {/* Post Details Modal */}
       <Modal
         visible={!!selectedPostModal}
         animationType="slide"
@@ -1868,7 +1836,7 @@ export default function DiscoverScreen() {
         </View>
       </Modal>
 
-      {/* Comments Modal (1:1 HomeScreen Style) */}
+      {/* Comments Modal */}
       <Modal
         visible={!!commentsModalPost}
         animationType="slide"
@@ -2023,25 +1991,32 @@ export default function DiscoverScreen() {
         </KeyboardAvoidingView>
       </Modal>
 
-      {/* Followers / Following Modal (1:1 HomeScreen Style) */}
+      {/* Followers / Following Full-Size Modal */}
       <Modal
-        visible={!!targetActiveModalList}
+        visible={!!targetActiveModalList && canViewFullProfile}
         animationType="slide"
         transparent={true}
         onRequestClose={() => setTargetActiveModalList(null)}
       >
         <View style={[styles.modalOverlayCenter, themedStyles.modalOverlayCenter]}>
-          <View style={[styles.modalContentCenter, themedStyles.modalContentCenter]}>
+          <View style={[styles.modalContentHomeStyle, themedStyles.modalContentHomeStyle]}>
             <View style={[styles.modalHeader, rowDir]}>
-              <BidiText
-                text={
-                  targetActiveModalList === 'followers'
-                    ? tr('followers', 'Followers')
-                    : tr('following', 'Following')
-                }
-                style={[styles.modalTitle, themedStyles.modalTitle, { flex: 1 }]}
-                isRTL={isRTL}
-              />
+              <View>
+                <BidiText
+                  text={targetProfileUser?.name || tr('playerProfile', 'Player Profile')}
+                  style={styles.discoverCategory}
+                  isRTL={isRTL}
+                />
+                <BidiText
+                  text={
+                    targetActiveModalList === 'followers'
+                      ? tr('followers', 'Followers')
+                      : tr('following', 'Following')
+                  }
+                  style={[styles.modalTitle, themedStyles.modalTitle]}
+                  isRTL={isRTL}
+                />
+              </View>
               <TouchableOpacity
                 onPress={() => setTargetActiveModalList(null)}
                 activeOpacity={0.8}
@@ -2051,7 +2026,7 @@ export default function DiscoverScreen() {
               </TouchableOpacity>
             </View>
 
-            <ScrollView style={{ maxHeight: 350 }} showsVerticalScrollIndicator={false}>
+            <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false}>
               {(targetActiveModalList === 'followers'
                 ? targetFollowersList
                 : targetFollowingList
@@ -2121,7 +2096,7 @@ export default function DiscoverScreen() {
         </View>
       </Modal>
 
-      {/* Zoomed Avatar Modal (1:1 HomeScreen Style) */}
+      {/* Zoomed Avatar Modal */}
       <Modal
         visible={!!zoomedAvatarUri}
         transparent={true}
@@ -2188,7 +2163,6 @@ const createThemedStyles = (palette: ThemePalette) =>
     postsSectionHeader: { borderTopColor: palette.border },
     emptyPostsBox: { backgroundColor: palette.bgElevated, borderColor: palette.border },
     postThumbnailBox: { backgroundColor: palette.bgSurface },
-    privateAccountBox: { backgroundColor: palette.bgElevated, borderColor: palette.border },
     postCard: { backgroundColor: palette.bgSurface, borderColor: palette.border },
     postUserName: { color: palette.textPrimary },
     postUserMeta: { color: palette.textMuted },
@@ -2532,20 +2506,6 @@ const styles = StyleSheet.create({
     borderColor: '#27272A',
   },
   emptyPostsText: { color: '#71717A', fontSize: 12, marginTop: 6 },
-
-  privateAccountBox: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 40,
-    paddingHorizontal: 20,
-    backgroundColor: '#18181B',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#27272A',
-    marginTop: 10,
-  },
-  privateAccountTitle: { color: '#FAFAFA', fontSize: 16, fontWeight: 'bold', marginBottom: 6 },
-  privateAccountText: { color: '#A1A1AA', fontSize: 12, textAlign: 'center', lineHeight: 18 },
 
   postCard: {
     backgroundColor: '#121215',

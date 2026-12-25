@@ -2,33 +2,33 @@
   "expo": {
     "name": "World Sports",
     "slug": "WorldSport",
-    "version": "1.0.13",
+    "version": "1.0.14",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
     "scheme": "worldsports",
     "locales": {
-      "en": "./locales/en.json",
-      "he": "./locales/he.json",
-      "ar": "./locales/ar.json",
-      "es": "./locales/es.json",
-      "fr": "./locales/fr.json",
-      "de": "./locales/de.json",
-      "it": "./locales/it.json",
-      "pt": "./locales/pt.json",
-      "ru": "./locales/ru.json",
-      "tr": "./locales/tr.json",
-      "ja": "./locales/ja.json",
-      "ko": "./locales/ko.json",
-      "zh": "./locales/zh.json",
-      "hi": "./locales/hi.json",
-      "nl": "./locales/nl.json",
-      "pl": "./locales/pl.json",
-      "sv": "./locales/sv.json"
+      "en": { "ios": "./locales/en.json" },
+      "he": { "ios": "./locales/he.json" },
+      "ar": { "ios": "./locales/ar.json" },
+      "es": { "ios": "./locales/es.json" },
+      "fr": { "ios": "./locales/fr.json" },
+      "de": { "ios": "./locales/de.json" },
+      "it": { "ios": "./locales/it.json" },
+      "pt": { "ios": "./locales/pt.json" },
+      "ru": { "ios": "./locales/ru.json" },
+      "tr": { "ios": "./locales/tr.json" },
+      "ja": { "ios": "./locales/ja.json" },
+      "ko": { "ios": "./locales/ko.json" },
+      "zh": { "ios": "./locales/zh.json" },
+      "hi": { "ios": "./locales/hi.json" },
+      "nl": { "ios": "./locales/nl.json" },
+      "pl": { "ios": "./locales/pl.json" },
+      "sv": { "ios": "./locales/sv.json" }
     },
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.naor823.WorldSports",
-      "buildNumber": "22",
+      "buildNumber": "23",
       "deploymentTarget": "16.4",
       "icon": "./assets/notification-icon.png",
       "entitlements": {
@@ -74,13 +74,10 @@
         "foregroundImage": "./assets/notification-icon.png",
         "backgroundColor": "#030703"
       },
-      "versionCode": 18,
+      "versionCode": 23,
       "permissions": [
         "ACCESS_FINE_LOCATION",
-        "ACCESS_COARSE_LOCATION",
-        "ACCESS_BACKGROUND_LOCATION",
-        "FOREGROUND_SERVICE",
-        "FOREGROUND_SERVICE_LOCATION"
+        "ACCESS_COARSE_LOCATION"
       ],
       "intentFilters": [
         {
@@ -89,21 +86,6 @@
           "data": [
             {
               "scheme": "worldsports"
-            }
-          ],
-          "category": [
-            "BROWSABLE",
-            "DEFAULT"
-          ]
-        },
-        {
-          "action": "VIEW",
-          "autoVerify": true,
-          "data": [
-            {
-              "scheme": "https",
-              "host": "YOUR_DOMAIN.COM",
-              "pathPrefix": "/"
             }
           ],
           "category": [
@@ -120,7 +102,7 @@
           "locationWhenInUsePermission": "Allow WorldSport to use your location to find nearby football matches.",
           "locationAlwaysAndWhenInUsePermission": "Allow WorldSport to access your location in the background so nearby friends can see you on the Radar.",
           "isIosBackgroundLocationEnabled": true,
-          "isAndroidBackgroundLocationEnabled": true
+          "isAndroidBackgroundLocationEnabled": false
         }
       ],
       [

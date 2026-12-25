@@ -1029,7 +1029,7 @@ export default function MessagesScreen() {
   const [savingGroupInfo, setSavingGroupInfo] = useState(false);
   const [purchasingBoost, setPurchasingBoost] = useState(false);
   const [leavingOrClosingGroup, setLeavingOrClosingGroup] = useState(false);
-
+  const [listsModalUser, setListsModalUser] = useState<UserProfile | null>(null);
   const [profileModalUser, setProfileModalUser] = useState<UserProfile | null>(null);
   const [profileReturnAfterPost, setProfileReturnAfterPost] = useState<UserProfile | null>(null);
   const [targetActiveModalList, setTargetActiveModalList] = useState<'followers' | 'following' | null>(null);
@@ -1811,6 +1811,19 @@ export default function MessagesScreen() {
     setProfileModalUser(null);
   }, [clearAllTransientOverlays]);
 
+  const closeTargetListsModal = useCallback(() => {
+    const returnProfile = profileReturnAfterPost || listsModalUser;
+    setTargetActiveModalList(null);
+    setSelectedPostModal(null);
+    setCommentsModalPost(null);
+    setListsModalUser(null);
+    setProfileReturnAfterPost(null);
+
+    if (returnProfile) {
+      setProfileModalUser(returnProfile);
+    }
+  }, [profileReturnAfterPost, listsModalUser]);
+
   const handleReportPostFromDetail = useCallback(
     async (postItem: UserPostSummary) => {
       if (!currentUserId || !postItem?.id) return;
@@ -1920,7 +1933,7 @@ export default function MessagesScreen() {
           targetUser.uid,
           {
             type: 'follow_request',
-            message: tr('messages_notif_follow_request', '{name} requested to follow you. 🔒', {
+            message: tr('messages_notif_follow_request', '{name} requested to follow you. ', {
               name: getDisplayName(currentUser),
             }),
             status: 'pending',
@@ -4079,15 +4092,17 @@ export default function MessagesScreen() {
       if (clean === 'tennis') return tr('sport_tennis', 'Tennis');
       return sport;
     };
-    const isMe = !!currentUserId && profileTarget.uid === currentUserId;
+    const syncedTarget = allUsers.find(u => u.uid === profileTarget.uid) || profileTarget;
+    const isMe = !!currentUserId && syncedTarget.uid === currentUserId;
     const isFollowing =
-      Array.isArray(profileTarget.followers) &&
-      profileTarget.followers.includes(currentUserId);
+      Array.isArray(syncedTarget.followers) &&
+      syncedTarget.followers.includes(currentUserId);
     const hasRequested =
-      Array.isArray(profileTarget.pendingRequests) &&
-      profileTarget.pendingRequests.includes(currentUserId);
-    const isPrivate = profileTarget.isPrivate === true;
-    const canSeePosts = !options.isAnyBlock && (isMe || !isPrivate || isFollowing);
+      Array.isArray(syncedTarget.pendingRequests) &&
+      syncedTarget.pendingRequests.includes(currentUserId);
+    const isPrivate = syncedTarget.isPrivate === true;
+    const canSeePrivateContent = !options.isAnyBlock && (isMe || !isPrivate || isFollowing);
+    const canOpenFollowLists = !options.isAnyBlock && (isMe || !isPrivate || isFollowing);
 
     return (
       <ScrollView
@@ -4153,29 +4168,43 @@ export default function MessagesScreen() {
           <View style={styles.homeProfileStatsRow}>
             <TouchableOpacity
               style={styles.homeProfileStatBox}
-              activeOpacity={canSeePosts ? 0.8 : 1}
+              activeOpacity={canOpenFollowLists ? 0.8 : 1}
+              disabled={!canOpenFollowLists}
               onPress={() => {
-                if (canSeePosts) options.onOpenFollowersList();
+                if (canOpenFollowLists) options.onOpenFollowersList();
               }}
             >
-              <Text style={styles.homeProfileStatNumber}>{options.followersCount}</Text>
-              <Text style={styles.homeProfileStatLabel}>{tr('messages_followers_label', 'Followers')}</Text>
+              <Text style={styles.homeProfileStatNumber}>
+                {options.followersCount ?? profileTarget.followers?.length ?? 0}
+              </Text>
+              <Text style={styles.homeProfileStatLabel}>
+                {tr('messages_followers_label', 'Followers')}
+              </Text>
             </TouchableOpacity>
 
             <TouchableOpacity
               style={styles.homeProfileStatBox}
-              activeOpacity={canSeePosts ? 0.8 : 1}
+              activeOpacity={canOpenFollowLists ? 0.8 : 1}
+              disabled={!canOpenFollowLists}
               onPress={() => {
-                if (canSeePosts) options.onOpenFollowingList();
+                if (canOpenFollowLists) options.onOpenFollowingList();
               }}
             >
-              <Text style={styles.homeProfileStatNumber}>{options.followingCount}</Text>
-              <Text style={styles.homeProfileStatLabel}>{tr('messages_following_label', 'Following')}</Text>
+              <Text style={styles.homeProfileStatNumber}>
+                {options.followingCount ?? profileTarget.following?.length ?? 0}
+              </Text>
+              <Text style={styles.homeProfileStatLabel}>
+                {tr('messages_following_label', 'Following')}
+              </Text>
             </TouchableOpacity>
 
             <View style={styles.homeProfileStatBox}>
-              <Text style={styles.homeProfileStatNumber}>{options.postsList.length}</Text>
-              <Text style={styles.homeProfileStatLabel}>{tr('messages_posts_label', 'Posts')}</Text>
+              <Text style={styles.homeProfileStatNumber}>
+                {options.postsList.length}
+              </Text>
+              <Text style={styles.homeProfileStatLabel}>
+                {tr('messages_posts_label', 'Posts')}
+              </Text>
             </View>
           </View>
         )}
@@ -4283,14 +4312,17 @@ export default function MessagesScreen() {
                 : tr('messages_cannot_view_profile_hint', 'You cannot view this profile.')}
             </Text>
           </View>
-        ) : !canSeePosts ? (
+        ) : !canSeePrivateContent ? (
           <View style={styles.homeProfilePrivateBox}>
             <Ionicons name="lock-closed" size={40} color="#EAB308" style={{ marginBottom: 8 }} />
             <Text style={styles.homeProfilePrivateTitle}>
               {tr('messages_private_account_title', 'This Account is Private')}
             </Text>
             <Text style={styles.homeProfilePrivateText}>
-              {tr('messages_private_account_hint', 'Follow this account to see their photos and videos.')}
+              {tr(
+                'messages_private_account_hint',
+                'Follow this account and wait for approval to see their followers, following, and posts.'
+              )}
             </Text>
           </View>
         ) : (
@@ -4443,21 +4475,34 @@ export default function MessagesScreen() {
     }
 
     if (inRoomFollowersListMode) {
-      const listUsers = inRoomFollowersListMode === 'followers' ? roomFollowers : roomFollowing;
+      const profileName = getDisplayName(profileTarget);
+      const isFollowingTarget =
+        Array.isArray(profileTarget.followers) &&
+        profileTarget.followers.includes(currentUserId);
+      const canViewRoomLists = isMe || !profileTarget.isPrivate || isFollowingTarget;
+      const listUsers = canViewRoomLists
+        ? inRoomFollowersListMode === 'followers'
+          ? roomFollowers
+          : roomFollowing
+        : [];
+
       return (
-        <View style={{ flex: 1 }}>
-          <View style={[styles.modalHeader, rowDir]}>
-            <Text style={[styles.modalTitle, alignStyle]}>
-              {inRoomFollowersListMode === 'followers'
-                ? tr('messages_followers_modal_title', 'Followers 👥')
-                : tr('messages_following_modal_title', 'Following 🤝')}
-            </Text>
+        <View style={styles.homeProfileModalCard}>
+          <View style={[styles.homeProfileModalHeader, rowDir]}>
+            <View style={{ alignItems: isRTL ? 'flex-end' : 'flex-start' }}>
+              <Text style={styles.homeProfileEyebrow}>{profileName}</Text>
+              <Text style={styles.homeProfileBrand}>
+                {inRoomFollowersListMode === 'followers'
+                  ? tr('messages_followers_modal_title', 'Followers 👥')
+                  : tr('messages_following_modal_title', 'Following 🤝')}
+              </Text>
+            </View>
             <TouchableOpacity
-              style={styles.closeProfileCircleBtn}
+              style={styles.homeProfileCloseBtn}
               onPress={() => setInRoomFollowersListMode(null)}
               activeOpacity={0.8}
             >
-              <Ionicons name="close" size={20} color="#FAFAFA" />
+              <Ionicons name="close" size={22} color="#FAFAFA" />
             </TouchableOpacity>
           </View>
 
@@ -4466,7 +4511,20 @@ export default function MessagesScreen() {
             showsVerticalScrollIndicator={false}
             contentContainerStyle={{ paddingBottom: 24 }}
           >
-            {listUsers.length === 0 ? (
+            {!canViewRoomLists ? (
+              <View style={styles.homeProfilePrivateBox}>
+                <Ionicons name="lock-closed" size={36} color="#EAB308" style={{ marginBottom: 8 }} />
+                <Text style={styles.homeProfilePrivateTitle}>
+                  {tr('messages_private_account_title', 'This Account is Private')}
+                </Text>
+                <Text style={styles.homeProfilePrivateText}>
+                  {tr(
+                    'messages_private_lists_hint',
+                    'Follow this account and wait for approval to view their followers and following.'
+                  )}
+                </Text>
+              </View>
+            ) : listUsers.length === 0 ? (
               <Text style={[styles.mutedNote, alignStyle]}>
                 {tr('messages_empty_list', 'No users in this list yet.')}
               </Text>
@@ -7887,8 +7945,24 @@ export default function MessagesScreen() {
                     Array.isArray(liveProfileUser.blockedUsers) && currentUserId
                       ? liveProfileUser.blockedUsers.includes(currentUserId)
                       : false,
-                  onOpenFollowersList: () => setTargetActiveModalList('followers'),
-                  onOpenFollowingList: () => setTargetActiveModalList('following'),
+                  onOpenFollowersList: () => {
+  const target = liveProfileUser;
+  setListsModalUser(target);
+  setProfileReturnAfterPost(target);
+  setProfileModalUser(null);
+  setTimeout(() => {
+    setTargetActiveModalList('followers');
+  }, 160);
+},
+onOpenFollowingList: () => {
+  const target = liveProfileUser;
+  setListsModalUser(target);
+  setProfileReturnAfterPost(target);
+  setProfileModalUser(null);
+  setTimeout(() => {
+    setTargetActiveModalList('following');
+  }, 160);
+},
                   onOpenPost: postObj => {
                     // Switch from the profile modal to the post modal.
                     // Keeping both React Native Modals visible can leave the post behind the profile on Android.
@@ -7917,77 +7991,167 @@ export default function MessagesScreen() {
         visible={!!targetActiveModalList}
         transparent
         animationType="slide"
-        onRequestClose={() => setTargetActiveModalList(null)}
+        onRequestClose={() => {
+  const back = profileReturnAfterPost || listsModalUser;
+  setTargetActiveModalList(null);
+  setListsModalUser(null);
+  setProfileReturnAfterPost(null);
+  if (back) {
+    setTimeout(() => {
+      setProfileModalUser(back);
+    }, 160);
+  }
+}}
       >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalSheet}>
-            <View style={[styles.modalHeader, rowDir]}>
-              <Text style={[styles.modalTitle, alignStyle]}>
-                {targetActiveModalList === 'followers'
-                  ? tr('messages_followers_modal_title', 'Followers 👥')
-                  : tr('messages_following_modal_title', 'Following 🤝')}
-              </Text>
-              <TouchableOpacity
-                style={styles.closeProfileCircleBtn}
-                onPress={() => setTargetActiveModalList(null)}
-                activeOpacity={0.8}
-              >
-                <Ionicons name="close" size={20} color="#FAFAFA" />
-              </TouchableOpacity>
-            </View>
-            <ScrollView showsVerticalScrollIndicator={false}>
-              {(targetActiveModalList === 'followers' ? targetFollowersList : targetFollowingList)
-                .length === 0 ? (
-                <Text style={[styles.mutedNote, alignStyle]}>
-                  {tr('messages_empty_list', 'No users in this list yet.')}
-                </Text>
-              ) : (
-                (targetActiveModalList === 'followers' ? targetFollowersList : targetFollowingList).map(
-                  item => {
-                    const itemName = getDisplayName(item);
-                    return (
-                      <TouchableOpacity
-                        key={item.uid}
-                        style={[styles.listItem, rowDir]}
-                        onPress={() => {
-                          setTargetActiveModalList(null);
-                          handleOpenUserProfile(item.uid, itemName);
-                        }}
-                        activeOpacity={0.85}
-                      >
-                        <View style={styles.smallAvatar}>
-                          {item.avatar ? (
-                            <Image source={{ uri: item.avatar }} style={styles.avatarImg} />
-                          ) : (
-                            <Text style={styles.avatarLetter}>
-                              {itemName[0]?.toUpperCase() || 'P'}
-                            </Text>
+        <View style={styles.homeProfileModalOverlay}>
+          <View style={styles.homeProfileModalCard}>
+            {(() => {
+              const rawListUser = listsModalUser || profileReturnAfterPost || liveProfileUser;
+              const listTargetUser = rawListUser
+                ? allUsers.find(u => u.uid === rawListUser.uid) || rawListUser
+                : null;
+
+              const isMeTarget = !!currentUserId && listTargetUser?.uid === currentUserId;
+              const isFollowingTarget =
+                !!listTargetUser &&
+                Array.isArray(listTargetUser.followers) &&
+                listTargetUser.followers.includes(currentUserId);
+              const isListBlocked = listTargetUser
+                ? isBlockedBidirectional(listTargetUser.uid, getDisplayName(listTargetUser))
+                : false;
+
+              const canViewTargetLists =
+                !!listTargetUser &&
+                !isListBlocked &&
+                (isMeTarget || listTargetUser.isPrivate !== true || isFollowingTarget);
+
+              const listFollowers = listTargetUser
+                ? allUsers.filter(
+                    u =>
+                      Array.isArray(listTargetUser.followers) &&
+                      listTargetUser.followers.includes(u.uid) &&
+                      !isBlockedBidirectional(u.uid, getDisplayName(u))
+                  )
+                : [];
+
+              const listFollowing = listTargetUser
+                ? allUsers.filter(
+                    u =>
+                      Array.isArray(listTargetUser.following) &&
+                      listTargetUser.following.includes(u.uid) &&
+                      !isBlockedBidirectional(u.uid, getDisplayName(u))
+                  )
+                : [];
+
+              const activeListUsers = canViewTargetLists
+                ? targetActiveModalList === 'followers'
+                  ? listFollowers
+                  : listFollowing
+                : [];
+              
+
+              const handleCloseListsNow = () => {
+               const returnProfile = profileReturnAfterPost || listsModalUser;
+               setTargetActiveModalList(null);
+               setSelectedPostModal(null);
+               setCommentsModalPost(null);
+               setListsModalUser(null);
+               setProfileReturnAfterPost(null);
+               if (returnProfile) {
+                 setProfileModalUser(returnProfile);
+             }
+           };
+              return (
+                <>
+                  <View style={[styles.homeProfileModalHeader, rowDir]}>
+                    <View style={{ alignItems: isRTL ? 'flex-end' : 'flex-start' }}>
+                      <Text style={styles.homeProfileEyebrow}>
+  {listTargetUser ? getDisplayName(listTargetUser) : ''}
+</Text>
+                      <Text style={styles.homeProfileBrand}>
+                      {targetActiveModalList === 'followers'
+                        ? tr('messages_followers_modal_title', 'Followers')
+                        : tr('messages_following_modal_title', 'Following')}
+                    </Text>
+                    </View>
+                    <TouchableOpacity
+                      style={styles.homeProfileCloseBtn}
+                      onPress={closeTargetListsModal}
+                      activeOpacity={0.8}
+                    >
+                      <Ionicons name="close" size={22} color="#FAFAFA" />
+                    </TouchableOpacity>
+                  </View>
+
+                  <ScrollView showsVerticalScrollIndicator={false}>
+                    {!canViewTargetLists ? (
+                      <View style={styles.homeProfilePrivateBox}>
+                        <Ionicons name="lock-closed" size={36} color="#EAB308" style={{ marginBottom: 8 }} />
+                        <Text style={styles.homeProfilePrivateTitle}>
+                          {tr('messages_private_account_title', 'This Account is Private')}
+                        </Text>
+                        <Text style={styles.homeProfilePrivateText}>
+                          {tr(
+                            'messages_private_lists_hint',
+                            'Follow this account and wait for approval to view their followers and following.'
                           )}
-                        </View>
-                        <View style={{ flex: 1 }}>
-                          <View style={[rowDir, { alignItems: 'center', gap: 4 }]}>
-                            <Text style={[styles.cardTitle, alignStyle]}>{itemName}</Text>
-                            {item.isVip && (
-                              <Ionicons name="checkmark-circle" size={14} color="#EAB308" />
-                            )}
-                          </View>
-                          <Text style={[styles.cardSubtitle, ltrMetaStyle]} numberOfLines={1}>
-                            {`📍 ${normalizeCountry(item.country)}, ${normalizeCity(item.city)}${
-                              item.age ? ` | ${tr('messages_age_label', 'Age')}: ${item.age}` : ''
-                            }`}
-                          </Text>
-                        </View>
-                        <Ionicons
-                          name={isRTL ? 'chevron-back' : 'chevron-forward'}
-                          size={18}
-                          color={theme.textSubtle}
-                        />
-                      </TouchableOpacity>
-                    );
-                  }
-                )
-              )}
-            </ScrollView>
+                        </Text>
+                      </View>
+                    ) : activeListUsers.length === 0 ? (
+                      <Text style={[styles.mutedNote, alignStyle]}>
+                        {tr('messages_empty_list', 'No users in this list yet.')}
+                      </Text>
+                    ) : (
+                      activeListUsers.map(item => {
+                        const itemName = getDisplayName(item);
+                      
+                        return (
+                          <TouchableOpacity
+                            key={item.uid}
+                            style={[styles.listItem, rowDir]}
+                            onPress={() => {
+                              setTargetActiveModalList(null);
+                              setListsModalUser(null);
+                              setProfileReturnAfterPost(null);
+                              handleOpenUserProfile(item.uid, itemName);
+                            }}
+                            activeOpacity={0.85}
+                          >
+                            <View style={styles.smallAvatar}>
+                              {item.avatar ? (
+                                <Image source={{ uri: item.avatar }} style={styles.avatarImg} />
+                              ) : (
+                                <Text style={styles.avatarLetter}>
+                                  {itemName[0]?.toUpperCase() || 'P'}
+                                </Text>
+                              )}
+                            </View>
+                            <View style={{ flex: 1 }}>
+                              <View style={[rowDir, { alignItems: 'center', gap: 4 }]}>
+                                <Text style={[styles.cardTitle, alignStyle]}>{itemName}</Text>
+                                {item.isVip && (
+                                  <Ionicons name="checkmark-circle" size={14} color="#EAB308" />
+                                )}
+                              </View>
+                              <Text style={[styles.cardSubtitle, ltrMetaStyle]} numberOfLines={1}>
+                                {`📍 ${normalizeCountry(item.country)}, ${normalizeCity(item.city)}${
+                                  item.age ? ` | ${tr('messages_age_label', 'Age')}: ${item.age}` : ''
+                                }`}
+                              </Text>
+                            </View>
+                            <Ionicons
+                              name={isRTL ? 'chevron-back' : 'chevron-forward'}
+                              size={18}
+                              color={theme.textSubtle}
+                            />
+                          </TouchableOpacity>
+                        );
+                      })
+                    )}
+                  </ScrollView>
+                </>
+              );
+            })()}
           </View>
         </View>
       </Modal>
@@ -9597,7 +9761,6 @@ const createStyles = (
       fontSize: 11,
       fontWeight: '800',
       letterSpacing: 1,
-      textTransform: 'uppercase',
     },
     homeProfileBrand: {
       color: '#FAFAFA',
